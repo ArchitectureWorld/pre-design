@@ -34,6 +34,8 @@ export function compositionSamplePages(pkg){
    let bodyLeft=fit.maxBodyCharacters;item.points=item.points.map(s=>{const out=shorten(s,bodyLeft);bodyLeft-=Array.from(out).length;return out}).filter(Boolean)
    if(item.table){item.table.columns=item.table.columns.slice(0,fit.maxTableColumns);item.table.rows=item.table.rows.map(row=>row.slice(0,fit.maxTableColumns))}
   }
+  // Explicit demonstration on generated synthetic text only; never infer spans in project content.
+  for(const b of item.textBlocks??[]){const s=layout.slots.find(s=>s.role==='text'&&s.binding===b.key);if(s?.style?.presentationVersion===1&&s.style.textMarker==='disc'&&s.style.emphasisColor){const quote=Array.from(b.text).slice(0,2).join('');if(quote)b.spans=[{start:0,end:Array.from(quote).length,quote,style:'accent-strong'}]}}
   const page={id:`sample-${layout.id}-${density}`,number:pages.length+1,chapterTitle:'合成内容试排',sectionTitle:layout.label,item}
   if(imageCount)for(const [index,figure]of item.figures.entries()){const slot=layout.slots.find(s=>s.role==='image'&&(s.index===index||s.range&&index>=s.range.start&&index<s.range.end||s.index===undefined&&!s.range));if(slot?.style?.presentationVersion===1&&slot.style.captionPolicy==='when-present'){figure.description=figure.caption;figure.caption='';figure.captionStatus='absent'}}
   if(imageCount)page.nativeAssets={images:item.figures.map((f,i)=>({dataUrl:REVIEW_IMAGES[i%REVIEW_IMAGES.length],materialId:f.materialId,sha256:'synthetic-fixture'}))}
