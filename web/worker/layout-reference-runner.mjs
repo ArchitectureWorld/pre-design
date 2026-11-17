@@ -24,9 +24,18 @@ export function layoutReferenceExecution(events,{sessionId,policy,modelRole='par
   const window=boundary<0?following:following.slice(0,boundary),end=window.find(e=>e.type==='assistant/attempt'||e.type==='turn/end'||e.type==='llm/retry')
   return {provider:request.provider,model:request.model,startedAt:request.time,nextRequestAfterMs:Number.isFinite(next?.time)&&next.time>=request.time?next.time-request.time:null,elapsedMs:Number.isFinite(end?.time)&&end.time>=request.time?end.time-request.time:null,endedBy:end?.type??null,failure:end?eventFailure(end):null}
  })
+ const seenUsage=new Set(),usage={inputTokens:0,outputTokens:0,totalTokens:0,coverage:'reported-assistant-messages-only',reportedMessages:0,currencyCost:null}
+ for(const event of events){
+  if(event.type!=='assistant/message'||!Number.isSafeInteger(event.seq)||seenUsage.has(event.seq))continue
+  const u=event.data?.usage
+  if(!u||!['inputTokens','outputTokens','totalTokens'].every(k=>Number.isSafeInteger(u[k])&&u[k]>=0)||u.inputTokens+u.outputTokens!==u.totalTokens)continue
+  seenUsage.add(event.seq);usage.reportedMessages++
+  for(const k of ['inputTokens','outputTokens','totalTokens'])usage[k]+=u[k]
+ }
+ const actualUsage=usage.reportedMessages&&['inputTokens','outputTokens','totalTokens'].every(k=>Number.isSafeInteger(usage[k]))?usage:null
  return {scope:'layout-library',sessionId,requestedRole:modelRole,requestedPolicyRevision:policy.revision,requestedRoute:policy.routes[modelRole].primary,
   actualRoute:last?{provider:last.provider,model:last.model}:null,parent:{status:last?'recorded':'not_recorded',requests},
-  attempts,actualUsage:null,eventCount:events.length,toolPolicy:events.some(e=>e.type==='request/header'&&e.data?.header?.tools?.length)?'present':'none',outcome:outcome?.kind??'incomplete',failure:failures.at(-1)??null}
+  attempts,actualUsage,eventCount:events.length,toolPolicy:events.some(e=>e.type==='request/header'&&e.data?.header?.tools?.length)?'present':'none',outcome:outcome?.kind??'incomplete',failure:failures.at(-1)??null}
 }
 
 /** Reuses platform model materialization and routing in a project-free session. */

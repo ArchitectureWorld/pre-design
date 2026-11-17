@@ -40,3 +40,10 @@ test('observed table gets an explicit bounded editable table contract, not omitt
  assert.equal(result.layout.slots.find(s=>s.role==='table').style.background,p.designSystem.colors.background);assert.equal(result.layout.contentFitRules.maxTableRows,5);assert.equal(result.layout.slots.filter(s=>s.role==='table').length,1)
  raw.maxTableRows=6;assert.throws(()=>adaptComponentProposal({raw,profile:p,archetype:p.archetypes[0],observation:o,index:0}))
 })
+test('v3 profile omits duplicate coarse regions without truncating the separate component inventory',async()=>{
+ const {componentProfileSchema}=await import('../src/layout-library/component-upload-workflow.mjs'),{referenceProfileSchema}=await import('../src/layout-library/reference-profile.mjs')
+ const p=profile();p.archetypes[0].regions=[{role:'title',rect:{x:.1,y:.1,w:.5,h:.1}}]
+ assert.equal(referenceProfileSchema.safeParse(p).success,true,'legacy profile still accepts its optional coarse regions')
+ assert.equal(componentProfileSchema.safeParse(p).success,false,'v3 never silently strips optional regions')
+ delete p.archetypes[0].regions;assert.equal(componentProfileSchema.safeParse(p).success,true)
+})

@@ -1,3 +1,4 @@
+import {referenceProfileSchema} from './reference-profile.mjs'
 import {z} from 'zod'
 import {validateComponentObservation} from './reference-components.mjs'
 import {adaptObservedComponents} from './component-layout-adapter.mjs'
@@ -62,3 +63,13 @@ export function componentFidelityFeatures(layout,review,observation){
 }
 
 export const componentAdaptationSchema=()=>z.toJSONSchema(schema)
+
+// V3 has an independent per-component geometry inventory. The legacy optional
+// coarse-region list is intentionally absent; never trim component 25 to fit it.
+export const componentProfileSchema=referenceProfileSchema.extend({archetypes:z.array(referenceProfileSchema.shape.archetypes.element.omit({regions:true})).min(1).max(24)})
+export const componentProfileJsonSchema=()=>z.toJSONSchema(componentProfileSchema)
+export function validateComponentProfileFormat(raw){
+ const parsed=componentProfileSchema.safeParse(raw)
+ if(!parsed.success)throw Object.assign(Error('逐组件Profile格式不合法：不得重复输出regions；完整组件几何保存在独立观察清单中。'),{code:'REFERENCE_COMPONENT_PROFILE_FORMAT_INVALID',statusCode:409})
+ return parsed.data
+}

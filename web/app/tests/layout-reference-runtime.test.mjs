@@ -171,3 +171,12 @@ test('retry失败归属当前请求，下一请求仅是上界且诊断采用固
  trace=reference.layoutReferenceExecution(events,{sessionId,policy})
  assert.equal(trace.failure.code,'LAYOUT_MODEL_ERROR');assert.equal(trace.failure.httpStatus,null);assert(!JSON.stringify(trace).includes('PRIVATE_CUSTOMER'))
 })
+test('只记录已报告的数值token用量，不伪造费用或重复计算事件',()=>{
+ const event={type:'assistant/message',seq:1,data:{usage:{inputTokens:10,outputTokens:4,totalTokens:14,secret:'private'},message:{content:'private'}}}
+ const trace=reference.layoutReferenceExecution([event,event],{sessionId:'layout-job',policy:defaultPolicy()})
+ assert.deepEqual(trace.actualUsage,{inputTokens:10,outputTokens:4,totalTokens:14,coverage:'reported-assistant-messages-only',reportedMessages:1,currencyCost:null})
+ assert(!JSON.stringify(trace).includes('private'))
+ for(const usage of [undefined,{inputTokens:-1,outputTokens:4,totalTokens:3},{inputTokens:10,outputTokens:4,totalTokens:99}]){
+  assert.equal(reference.layoutReferenceExecution([{...event,data:{usage}}],{sessionId:'layout-job',policy:defaultPolicy()}).actualUsage,null)
+ }
+})
