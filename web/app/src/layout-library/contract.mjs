@@ -1,3 +1,5 @@
+import {contrast} from './accessible-theme.mjs'
+export {contrast}
 import {createHash} from 'node:crypto'
 import {z} from 'zod'
 import {SCHEMA_V2,RENDERER_V2,compositionCanvasSchema,compositionLayoutSchema,validateCompositionLayout,chooseCompositionLayout,nativeFigures,nativeChartSchema,nativeTimelineSchema,nativeDiagramSchema} from './composition-contract.mjs'
@@ -40,10 +42,6 @@ export function defaultLayouts(){
 }
 export function createPackage(name='清晰蓝灰 · 标准汇报'){
  return {schemaVersion:SCHEMA,name,description:'原生版式资源；预览、试排与项目成果采用相同渲染器。',kind:'set',tags:['汇报','通用'],canvas:{width:1600,height:900},theme:{...defaultTheme},layouts:defaultLayouts(),formats:['html'],source:{kind:'manual',limitations:[]},rights:{basis:'original',shareAllowed:false,note:''}}
-}
-export function contrast(a,b){
- const luminance=h=>{const c=h.slice(1).match(/../g).map(x=>parseInt(x,16)/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4);return .2126*c[0]+.7152*c[1]+.0722*c[2]}
- const x=luminance(a),y=luminance(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)
 }
 export function validateTheme(value){
  const t=themeSchema.parse(value)
@@ -106,14 +104,14 @@ export function resolvePage({page,globalPackage,globalOverrides,local,manual,res
  const theme=validateTheme({...global.theme,...globalPatch.theme,...(local?.package?p.theme:{}),...localPatch.theme,...manualPatch.theme})
  const layout=chooseLayout(p,page.item,manualPatch.layoutId??localPatch.layoutId??(local?.package?undefined:globalPatch.layoutId))
  if([SCHEMA_V2,SCHEMA_V3].includes(p.schemaVersion))validateCompositionLayout(layout,theme,contrast)
- return {schemaVersion:p.schemaVersion,renderer:rendererForPackage(p),canvas:p.canvas,theme,layout,...(p.designProfile?{designProfile:p.designProfile}:{}),...(p.schemaVersion===SCHEMA_V3?Object.fromEntries(['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts'].map(k=>[k,p[k]])):{}),resourceRefs,manual:manualPatch,formats:['html']}
+ return {schemaVersion:p.schemaVersion,renderer:rendererForPackage(p),canvas:p.canvas,theme,layout,...(p.designProfile?{designProfile:p.designProfile}:{}),...(p.schemaVersion===SCHEMA_V3?Object.fromEntries(['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations'].map(k=>[k,p[k]])):{}),resourceRefs,manual:manualPatch,formats:['html']}
 }
 export function exportReusable(page,name){
  if(!page.nativeLayout||![RENDERER,RENDERER_V2,RENDERER_V3].includes(page.nativeLayout.renderer))throw fail('请先应用原生版式后再保存为资源。',409)
  const p=createPackage(name);p.theme={...page.nativeLayout.theme};p.layouts=[structuredClone(page.nativeLayout.layout)];p.kind='page';p.source={kind:'project-page',parents:page.nativeLayout.resourceRefs??[],limitations:['仅保留样式和内容位置；项目正文、图片、表格、身份和原件均不复制。']}
  if([RENDERER_V2,RENDERER_V3].includes(page.nativeLayout.renderer)){p.schemaVersion=page.nativeLayout.renderer===RENDERER_V3?SCHEMA_V3:SCHEMA_V2;p.canvas={...page.nativeLayout.canvas};p.designProfile=structuredClone(page.nativeLayout.designProfile)}
  if(p.schemaVersion===SCHEMA_V3){
-  for(const k of ['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts'])p[k]=structuredClone(page.nativeLayout[k])
+  for(const k of ['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations'])p[k]=structuredClone(page.nativeLayout[k])
   p.designProfile.archetypes=p.designProfile.archetypes.filter(a=>a.id===p.layouts[0].archetypeId)
   const fit=p.layouts[0].contentFitRules,archetype=p.designProfile.archetypes[0]
   const reduced=archetype.capacity.images!==fit.maxImages||archetype.capacity.bodyPoints!==fit.maxBodyPoints||archetype.capacity.tableRows!==fit.maxTableRows

@@ -1,3 +1,4 @@
+import {deriveReadableTheme} from './accessible-theme.mjs'
 import {z} from 'zod'
 import {isDeepStrictEqual} from 'node:util'
 import {compositionLayoutSchema} from './composition-contract.mjs'
@@ -10,13 +11,17 @@ export const UPSTREAM_REVISION='3af3e8ef774c4d67ee57e1306d9256d08c9ee1bf'
 const count=max=>z.number().int().min(0).max(max)
 export const contentFitRulesSchema=z.object({overflow:z.literal('reject'),maxTitleCharacters:count(2000),maxClaimCharacters:count(10000),maxBodyPoints:count(64),maxBodyCharacters:count(50000),maxImages:count(6),maxTableRows:count(40),maxTableColumns:count(8)}).strict()
 export const nativeLayoutSchema=compositionLayoutSchema.extend({prototypeSvg:z.string().min(1).max(512000),contentFitRules:contentFitRulesSchema}).strict()
-export const nativePackageFields={schemaVersion:z.literal(SCHEMA_V3),layouts:z.array(nativeLayoutSchema).min(1).max(24),designSpec:designSpecSchema,compilerVersion:z.literal(COMPILER_V3),upstreamRevision:z.literal(UPSTREAM_REVISION),rendererCompatibility:z.tuple([z.literal(RENDERER_V3)]),validationReceipts:z.array(z.object({kind:z.enum(['native-schema','svg-safety']),version:z.literal(COMPILER_V3),status:z.literal('passed')}).strict()).length(2)}
+const themeDerivation=z.object({key:z.enum(['ink','muted','accent']),source:z.string().regex(/^#[0-9a-fA-F]{6}$/),derived:z.string().regex(/^#[0-9a-fA-F]{6}$/),background:z.string().regex(/^#[0-9a-fA-F]{6}$/),minimum:z.union([z.literal(3),z.literal(4.5)]),method:z.literal('rgb-endpoint-minimum-v1'),reason:z.literal('text-contrast')}).strict()
+export const nativePackageFields={themeDerivations:z.array(themeDerivation).min(1).max(3).optional(),schemaVersion:z.literal(SCHEMA_V3),layouts:z.array(nativeLayoutSchema).min(1).max(24),designSpec:designSpecSchema,compilerVersion:z.literal(COMPILER_V3),upstreamRevision:z.literal(UPSTREAM_REVISION),rendererCompatibility:z.tuple([z.literal(RENDERER_V3)]),validationReceipts:z.array(z.object({kind:z.enum(['native-schema','svg-safety']),version:z.literal(COMPILER_V3),status:z.literal('passed')}).strict()).length(2)}
 const invalid=message=>Object.assign(new Error(message),{statusCode:409,code:'NATIVE_DESIGN_INVALID'})
 export function validateNativeDesignPackage(p,context={}){
  const spec=validateDesignSpec(p.designSpec,context),profile=spec.profile
  if(!isDeepStrictEqual(p.designProfile,profile))throw invalid('V3 设计规范与 Profile 不一致。')
  const system=profile.designSystem
- if(p.canvas.width!==system.canvas.width||p.canvas.height!==system.canvas.height||Object.entries({...system.colors,...system.typography}).some(([k,v])=>p.theme[k]!==v))throw invalid('V3 设计系统与实际画布或主题不一致。')
+ const original={...system.colors,...system.typography},derived=deriveReadableTheme(original)
+ if(p.themeDerivations&&!isDeepStrictEqual(p.themeDerivations,derived.changes))throw invalid('可读性派生记录与原色不一致。')
+ const expected=p.themeDerivations?derived.theme:original
+ if(p.canvas.width!==system.canvas.width||p.canvas.height!==system.canvas.height||Object.entries(expected).some(([k,v])=>p.theme[k]!==v))throw invalid('V3 设计系统与实际画布或主题不一致。')
  for(const layout of p.layouts){
   const a=profile.archetypes.find(a=>a.id===layout.archetypeId)
   if(!a)throw invalid('原型缺少设计证据。')

@@ -2,7 +2,7 @@ import {sanitizePrototypeSvg} from './svg-prototype.mjs'
 import {renderCompositionPage,assertCompositionCoverage,nativeFigures,RENDERER_V2} from './composition-render.mjs'
 export const RENDERER_V3='pre-design-native-html-v3.0'
 export const NATIVE_V3_CSS=`
-.ln-native-v3{isolation:isolate}.ln-native-v3>.ln-native-prototype{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none;z-index:0}.ln-native-v3>.ln-slot{z-index:1}
+.ln-native-v3{isolation:isolate}.ln-native-v3>.ln-native-prototype{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none;z-index:0}.ln-native-v3>.ln-slot{z-index:1}.ln-native-v3 .ln-figure-grid figcaption{background:var(--ln-bg);color:var(--ln-muted)}
 `
 const invalid=(code,message)=>{throw Object.assign(new Error(code+': '+message),{code,statusCode:409})}
 export function assertNativeContentFits(item,layout){

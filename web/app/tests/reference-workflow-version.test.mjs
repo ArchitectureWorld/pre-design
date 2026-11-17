@@ -39,7 +39,7 @@ test('stage output limits are validated before cache access or model calls',asyn
 })
 test('prototype cap binds effective policy to invocation, receipt and checkpoint without changing global policy',async()=>{
  const fixture=workflowFixture();fixture.payload.referencePipeline='native-v3'
- const originalPolicy={revision:41,models:[{provider:'test',model:'test',maxOutputTokens:16000}]},keys=[]
+ const originalPolicy={revision:41,routes:{parent:{primary:{provider:'test',model:'test'},fallbacks:[]},vision:{primary:{provider:'test',model:'test'},fallbacks:[]}},models:[{provider:'test',model:'test',maxOutputTokens:16000}]},keys=[]
  let prototype,execution
  await assert.rejects(runReferenceWorkflow({...fixture,policy:originalPolicy,stageOutputTokenLimits:{'prototype-1':4096},stageCheckpoints:{get:async key=>{keys.push(key)},put:async()=>{}},runModel:async input=>{
   if(input.stage==='prototype-1'){prototype=input;throw Error('stop at prototype boundary')}

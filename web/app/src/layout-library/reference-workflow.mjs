@@ -210,7 +210,7 @@ export async function runReferenceWorkflow({jobId,payload,images=[],policy,signa
  }
  async function stage(kind,input,batchImages,accept){
   check()
-  const stagePolicy=stagePolicyWithOutputLimit(policy,kind,stageOutputTokenLimits)
+  const stagePolicy=stagePolicyWithOutputLimit(policy,kind,stageOutputTokenLimits,batchImages.length?'vision':'parent')
   current={stage:kind,status:'running',modelInvoked:false,modelRole:batchImages.length?'vision':'parent',startedAt:new Date().toISOString(),inputHash:hash(input)}
   if(stageOutputTokenLimits?.[kind]!==undefined)current.outputTokenLimit=stageOutputTokenLimits[kind]
   execution.stages.push(current)
