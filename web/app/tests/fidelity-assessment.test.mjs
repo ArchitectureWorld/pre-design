@@ -30,3 +30,20 @@ test('native import keeps valid assessment metadata and rejects extra unsafe fie
  assert.equal(validatePackage(pkg).fidelityFeatures[0].evidenceKind,'image')
  pkg.fidelityFeatures[0].url='https://evil.example';assert.throws(()=>validatePackage(pkg))
 })
+test('evidence classes and exact source identity are visible, including absent kind as unknown',async()=>{
+ const {pkg,layout,e}=await fixture();const f={layoutId:layout.id,source:{sha256:e.fileSha256,page:e.pageNumber},feature:'typography',observed:'文字外观',representation:'represented',slotIds:[layout.slots[0].id],editability:'text'}
+ pkg.fidelityFeatures=[f]
+ for(const [kind,label]of [[undefined,'证据类型未知'],['inferred','推断'],['ocr','OCR'],['native-text','原生文字']]){f.evidenceKind=kind;const html=reuseGuideHtml(pkg);assert.match(html,new RegExp(label));assert.ok(html.includes(e.fileSha256))}
+})
+test('unsupported editability cannot be claimed without corresponding content slot capability',async()=>{
+ const {pkg,layout,e}=await fixture();const f={layoutId:layout.id,source:{sha256:e.fileSha256,page:e.pageNumber},feature:'typography',observed:'文字',representation:'represented',slotIds:[],editability:'text'}
+ pkg.fidelityFeatures=[f];assert.throws(()=>validateFidelityFeatures(pkg))
+ f.slotIds=[layout.slots.find(s=>s.role==='image').id];assert.throws(()=>validateFidelityFeatures(pkg))
+ f.editability='unknown';assert.doesNotThrow(()=>validateFidelityFeatures(pkg));assert.match(reuseGuideHtml(pkg),/编辑能力待核对/)
+})
+test('apply then reusable export retains source observations for the selected layout',async()=>{
+ const {resolvePage,exportReusable}=await import('../src/layout-library/contract.mjs');const {pkg,layout,e}=await fixture()
+ pkg.fidelityFeatures=[{layoutId:layout.id,source:{sha256:e.fileSha256,page:e.pageNumber},feature:'texture',observed:'纸纹',representation:'missing',reason:'待补',slotIds:[],editability:'none',evidenceKind:'image'}]
+ const page={id:'test',item:{title:'标题',paragraphs:['内容'],points:['要点'],evidenceIndexes:[0],figure:{materialId:'00000000-0000-4000-8000-000000000001',caption:'图'}},nativeAssets:{image:{dataUrl:'data:image/png;base64,eA=='}}}
+ page.nativeLayout=resolvePage({page,globalPackage:pkg});assert.deepEqual(exportReusable(page,'复用').fidelityFeatures,pkg.fidelityFeatures)
+})

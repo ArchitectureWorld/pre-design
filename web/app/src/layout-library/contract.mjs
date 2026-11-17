@@ -105,14 +105,16 @@ export function resolvePage({page,globalPackage,globalOverrides,local,manual,res
  const theme=validateTheme({...global.theme,...globalPatch.theme,...(local?.package?p.theme:{}),...localPatch.theme,...manualPatch.theme})
  const layout=chooseLayout(p,page.item,manualPatch.layoutId??localPatch.layoutId??(local?.package?undefined:globalPatch.layoutId))
  if([SCHEMA_V2,SCHEMA_V3].includes(p.schemaVersion))validateCompositionLayout(layout,theme,contrast)
- return {schemaVersion:p.schemaVersion,renderer:rendererForPackage(p),canvas:p.canvas,theme,layout,...(p.designProfile?{designProfile:p.designProfile}:{}),...(p.schemaVersion===SCHEMA_V3?Object.fromEntries(['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations'].map(k=>[k,p[k]])):{}),resourceRefs,manual:manualPatch,formats:['html']}
+ return {schemaVersion:p.schemaVersion,renderer:rendererForPackage(p),canvas:p.canvas,theme,layout,...(p.designProfile?{designProfile:p.designProfile}:{}),...(p.schemaVersion===SCHEMA_V3?Object.fromEntries(['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations','fidelityFeatures'].map(k=>[k,p[k]])):{}),resourceRefs,manual:manualPatch,formats:['html']}
 }
 export function exportReusable(page,name){
  if(!page.nativeLayout||![RENDERER,RENDERER_V2,RENDERER_V3].includes(page.nativeLayout.renderer))throw fail('请先应用原生版式后再保存为资源。',409)
  const p=createPackage(name);p.theme={...page.nativeLayout.theme};p.layouts=[structuredClone(page.nativeLayout.layout)];p.kind='page';p.source={kind:'project-page',parents:page.nativeLayout.resourceRefs??[],limitations:['仅保留样式和内容位置；项目正文、图片、表格、身份和原件均不复制。']}
  if([RENDERER_V2,RENDERER_V3].includes(page.nativeLayout.renderer)){p.schemaVersion=page.nativeLayout.renderer===RENDERER_V3?SCHEMA_V3:SCHEMA_V2;p.canvas={...page.nativeLayout.canvas};p.designProfile=structuredClone(page.nativeLayout.designProfile)}
  if(p.schemaVersion===SCHEMA_V3){
-  for(const k of ['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations'])p[k]=structuredClone(page.nativeLayout[k])
+  for(const k of ['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations','fidelityFeatures'])p[k]=structuredClone(page.nativeLayout[k])
+  if(p.fidelityFeatures)p.fidelityFeatures=p.fidelityFeatures.filter(f=>f.layoutId===p.layouts[0].id)
+  if(!p.fidelityFeatures?.length)delete p.fidelityFeatures
   p.designProfile.archetypes=p.designProfile.archetypes.filter(a=>a.id===p.layouts[0].archetypeId)
   const fit=p.layouts[0].contentFitRules,archetype=p.designProfile.archetypes[0]
   const reduced=archetype.capacity.images!==fit.maxImages||archetype.capacity.bodyPoints!==fit.maxBodyPoints||archetype.capacity.tableRows!==fit.maxTableRows

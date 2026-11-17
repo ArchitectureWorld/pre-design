@@ -1,4 +1,4 @@
-import {renderStructuredTable} from './layout-library/table-structure.mjs'
+import {renderStructuredTable,expandedTableRows} from './layout-library/table-structure.mjs'
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char])
@@ -36,7 +36,7 @@ const chartRows=chart=>[['分类',...chart.series.map(s=>s.name)],...chart.categ
 function structuredMarkdown(item){
  const diagram=item.diagram,nodes=new Map(diagram?.nodes.map(n=>[n.id,n.label])??[])
  return [
-  item.table?markdownTable([item.table.columns,...item.table.rows]):'',
+  item.table?markdownTable([item.table.columns,...expandedTableRows(item.table)])+(item.table.merges?.length?'\n\n表格显示说明：合并单元格已展开，组标签重复显示以保留归属关系；原结构未修改。':''):'',
   ...itemFigures(item).map(figure=>`图像：${markdownValue(figure.caption)}（资料ID：${markdownValue(figure.materialId)}）`),
   item.chart?`图表：${markdownValue(item.chart.title??(item.chart.type==='line'?'折线图':'条形图'))}${item.chart.unit?'（单位：'+markdownValue(item.chart.unit)+'）':''}\n\n${markdownTable(chartRows(item.chart))}`:'',
   item.timeline?`时间轴${item.timeline.title?'：'+markdownValue(item.timeline.title):''}\n\n${item.timeline.events.map(e=>'- '+markdownValue(e.label)+(e.description?'：'+markdownValue(e.description):'')).join('\n')}`:'',

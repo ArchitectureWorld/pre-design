@@ -24,3 +24,9 @@ test('real composition and draft-preview paths share merged table rendering',asy
  for(const value of [html,renderWorkflowItem(page.item)]){assert.match(value,/rowspan="2"/);assert.equal((value.match(/>甲</g)??[]).length,1);assert.match(value,/>2</)}
  page.item.table.rows[1][0]='保护内容';assert.throws(()=>renderNativePage(page,resolvePage({page,globalPackage:compositionPackage()})))
 })
+test('Markdown and plain text retain merged-group meaning and disclose flattening',async()=>{
+ const {workflowBodyMarkdown,workflowItemText}=await import('../src/workflow-content.mjs')
+ const item={title:'测试',paragraphs:[],points:[],table:table()}
+ for(const value of [workflowBodyMarkdown([item]),workflowItemText(item)]){assert.match(value,/合并单元格已展开/);assert.match(value,/甲 \| 1/);assert.match(value,/甲 \| 2/)}
+ assert.equal(item.table.rows[1][0],'')
+})

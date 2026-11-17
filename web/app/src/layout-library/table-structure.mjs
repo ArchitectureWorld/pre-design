@@ -19,3 +19,10 @@ export function renderStructuredTable(table,{className=''}={}){
  const merged=tableMergeMap(table)
  return `<table${className?' class="'+esc(className)+'"':''}><thead><tr>${table.columns.map(c=>`<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${table.rows.map((row,r)=>`<tr>${row.map((c,col)=>{const key=r+':'+col;if(merged.has(key)&&merged.get(key)===null)return '';const m=merged.get(key);return `<td${m?' rowspan="'+m.rowSpan+'" colspan="'+m.colSpan+'"':''}>${esc(c)}</td>`}).join('')}</tr>`).join('')}</tbody></table>`
 }
+/** Flat formats repeat the merged anchor value, preserving group membership without mutating source. */
+export function expandedTableRows(table){
+ tableMergeMap(table)
+ const rows=table.rows.map(row=>[...row])
+ for(const m of table.merges??[])for(let r=m.row;r<m.row+m.rowSpan;r++)for(let c=m.column;c<m.column+m.colSpan;c++)rows[r][c]=table.rows[m.row][m.column]
+ return rows
+}
