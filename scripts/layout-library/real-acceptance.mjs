@@ -7,7 +7,8 @@ import {privateCheckpointStore} from './private-checkpoints.mjs'
 import {validateStageOutputLimits} from '../../web/app/src/layout-library/reference-stage-policy.mjs'
 export function acceptanceWorkflowOptions(c){
  validateStageOutputLimits(c.stageOutputTokenLimits)
- return {payload:{...(c.referenceWorkflowVersion!==undefined?{referenceWorkflowVersion:c.referenceWorkflowVersion}:{}),...(c.prototypeContractVersions!==undefined?{prototypeContractVersions:c.prototypeContractVersions}:{})},stageOutputTokenLimits:c.stageOutputTokenLimits}
+ if(c.referenceComponentVersion!==undefined&&c.referenceComponentVersion!==1)throw Error('REFERENCE_COMPONENT_VERSION_INVALID')
+ return {payload:{...(c.referenceComponentVersion!==undefined?{referenceComponentVersion:c.referenceComponentVersion}:{}),...(c.referenceWorkflowVersion!==undefined?{referenceWorkflowVersion:c.referenceWorkflowVersion}:{}),...(c.prototypeContractVersions!==undefined?{prototypeContractVersions:c.prototypeContractVersions}:{})},stageOutputTokenLimits:c.stageOutputTokenLimits}
 }
 const digest=x=>createHash('sha256').update(x).digest('hex')
 export function acceptanceSummary(results){
