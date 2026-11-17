@@ -36,13 +36,16 @@ export function validateComponentProfile(profile,observations){
 }
 const rect=z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),w:z.number().positive().max(1),h:z.number().positive().max(1)}).strict()
 const shortId=z.string().regex(/^[a-z][a-z0-9-]{0,47}$/)
+// Preserve existing model prompt/schema/checkpoint identity. Presentation v1 is
+// currently a manual opt-in; a future model observation version must enable it.
+const modelStyleSchema=compositionStyleSchema.omit({presentationVersion:true,textMarker:true,captionPolicy:true})
 const schema=z.object({
- styles:z.record(shortId,compositionStyleSchema),
+ styles:z.record(shortId,modelStyleSchema),
  maxTextCharacters:z.number().int().min(0).max(50000),
  maxTableRows:z.number().int().min(0).max(100).optional(),maxTableColumns:z.number().int().min(0).max(12).optional(),
  adjustments:z.record(shortId,z.object({rect,reason:z.enum(['readable-text-height','reusable-title-capacity','content-width'])}).strict()),
  decorations:z.array(z.object({componentId:shortId,shape:z.enum(['rect','diamond']),fill:z.string().regex(/^#[0-9a-fA-F]{6}$/),provenance:z.literal('derived-adaptation')}).strict()).max(64),
- componentStyles:z.record(shortId,compositionStyleSchema)
+ componentStyles:z.record(shortId,modelStyleSchema)
 }).strict()
 export function adaptComponentProposal({raw,profile,archetype,observation,index,titleReuse=false,contentFitPolicy=false}){
  const input=schema.parse(raw),system=profile.designSystem,theme=deriveReadableTheme({...system.colors,...system.typography}).theme
