@@ -3,6 +3,8 @@ import {mkdir,writeFile} from 'node:fs/promises'
 import {resolve} from 'node:path'
 import {chromium} from 'playwright-core'
 import sharp from 'sharp'
+import {resolvePage} from '../src/layout-library/contract.mjs'
+import {verifyPages,measureHtml} from '../src/layout-library/validation.mjs'
 import {fullLayoutFixture} from './layout-library/full-fixture.mjs'
 import {referenceStageFixture} from './fixtures/reference-workflow.mjs'
 import {resolveBrowserExecutable} from '../../../src/report/browser-executable.ts'
@@ -54,9 +56,15 @@ try{
  assert.equal(await view.locator('.ln-text-list').count(),1)
  for(const v of source.sources)assert((await view.locator('body').textContent()).includes(v.quote))
  await view.screenshot({path:resolve(out,'component-bound-project.png')})
+ assert.deepEqual((await measureHtml(preview.html)).issues,[])
+ const excessive={id:'long-source',number:1,chapterTitle:'长章节标题'.repeat(24),item:{title:'合成标题',paragraphs:[],points:[],textBlocks:source.sources.map((v,i)=>({key:i?'detail':'label',text:v.quote})),evidenceIndexes:Array.from({length:64},(_,i)=>i)}}
+ excessive.nativeLayout=resolvePage({page:excessive,globalPackage:resource.package})
+ await assert.rejects(verifyPages([excessive]),e=>e.code==='LAYOUT_PAGE_UNFIT'&&e.message.includes('source'))
+ assert.equal(excessive.item.evidenceIndexes.length,64)
+
  const exported=await f.request('GET',path+'/export');const serialized=JSON.stringify(exported)
  for(const v of source.sources)assert(!serialized.includes(v.quote),'reusable export must not leak project text')
  assert.equal((await f.request('GET',path)).visibility,'private');assert.equal(f.modelCalls.length,6)
- await writeFile(resolve(out,'result.json'),JSON.stringify({passed:true,realBrowser:true,realUpload:true,realPostgres:true,model:'controlled-no-remote-calls',stages:f.modelCalls.map(c=>c.stage),private:true,reviewGate:true,explicitReview:'test-simulated-not-user-approval',binding:true,export:true,remoteModelCalls:0,visualFidelity:'not-evaluated'},null,2))
+ await writeFile(resolve(out,'result.json'),JSON.stringify({passed:true,realBrowser:true,realUpload:true,realPostgres:true,model:'controlled-no-remote-calls',stages:f.modelCalls.map(c=>c.stage),private:true,reviewGate:true,explicitReview:'test-simulated-not-user-approval',binding:true,export:true,longSourceRejected:true,remoteModelCalls:0,visualFidelity:'not-evaluated'},null,2))
  console.log('component upload browser PASS (controlled model, not visual fidelity)')
 }finally{await browser.close();await f.close()}
