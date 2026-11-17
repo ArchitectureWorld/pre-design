@@ -1,3 +1,4 @@
+import {renderStructuredTable} from './layout-library/table-structure.mjs'
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char])
@@ -60,7 +61,7 @@ export function renderWorkflowItem(item, headingLevel = 3) {
   const lines = text => escape(text).replaceAll('\n', '<br>')
   const paragraphs = item.paragraphs.map(paragraph => `<p>${lines(paragraph)}</p>`).join('')
   const points = item.points.length ? `<ul>${item.points.map(point => `<li>${lines(point)}</li>`).join('')}</ul>` : ''
-  const table=item.table?`<table class="workflow-script-table"><thead><tr>${item.table.columns.map(v=>`<th>${escape(v)}</th>`).join('')}</tr></thead><tbody>${item.table.rows.map(row=>`<tr>${row.map(v=>`<td>${escape(v)}</td>`).join('')}</tr>`).join('')}</tbody></table>`:''
+  const table=item.table?renderStructuredTable(item.table,{className:'workflow-script-table'}):''
   const figure=itemFigures(item).map(f=>`<p class="workflow-script-figure">图像：${escape(f.caption)}（资料ID：${escape(f.materialId)}；输出前核验原件）</p>`).join('')
   const chart=item.chart?`<section class="workflow-script-chart"><strong>图表：${escape(item.chart.title??(item.chart.type==='line'?'折线图':'条形图'))}${item.chart.unit?' · 单位：'+escape(item.chart.unit):''}</strong><table class="workflow-script-table">${chartRows(item.chart).map((row,i)=>`<tr>${row.map(value=>i?`<td>${escape(value)}</td>`:`<th>${escape(value)}</th>`).join('')}</tr>`).join('')}</table></section>`:''
   const timeline=item.timeline?`<section class="workflow-script-timeline"><strong>时间轴${item.timeline.title?'：'+escape(item.timeline.title):''}</strong><ol>${item.timeline.events.map(e=>`<li>${escape(e.label)}${e.description?'：'+escape(e.description):''}</li>`).join('')}</ol></section>`:''

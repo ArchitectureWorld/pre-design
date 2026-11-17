@@ -1,3 +1,4 @@
+import {renderStructuredTable} from './table-structure.mjs'
 // Browser-safe rendering of declarative V2 content. No resource text becomes markup or CSS.
 export const RENDERER_V2='pre-design-native-html-v2.0'
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -46,7 +47,7 @@ function imageContent(page,slot){
   return `<figure data-figure-index="${index}">${asset&&dataImage(asset.dataUrl)?`<img src="${asset.dataUrl}" alt="${esc(figure.caption)}" style="object-fit:${slot.style?.fit==='cover'?'cover':'contain'}">`:'<div class="ln-missing">缺少已核对的项目图片</div>'}<figcaption>${esc(figure.caption)}</figcaption></figure>`
  }).join('')}</div>`
 }
-function tableContent(table){return `<table><thead><tr>${table.columns.map(c=>`<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${table.rows.map(row=>`<tr>${row.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`}
+const tableContent=renderStructuredTable
 function chartContent(chart){
  const values=chart.series.flatMap(s=>s.values),low=Math.min(0,...values),high=Math.max(0,...values),span=high-low||1,zero=(0-low)/span*100
  const percent=value=>(value-low)/span*100

@@ -11,7 +11,7 @@ const target=z.object({requestId,id,version}).strict()
 const mutation=z.object({requestId}).strict()
 const ref=z.object({resourceId:id,version}).strict().nullable()
 const binding=z.object({requestId,baseRevision:z.number().int().nonnegative(),draftId:id,expectedRevision:z.number().int().nonnegative(),scope:z.enum(['global','local','manual']),pageIds:z.array(z.string().max(150)).min(1).max(200).refine(a=>new Set(a).size===a.length).optional(),resource:ref.optional(),overrides:patchSchema.optional(),remove:z.boolean().optional()}).strict()
-export function registerLayoutRoutes({app,library,uploads,project,workflows,serial,event,enqueueReference,listReferenceJobs,cancelReference,referenceConfiguration,retryReference,listConversations,getConversation,recordReferenceImport,resolveLayoutAssets=async pages=>pages,validator=validatePublication}){
+export function registerLayoutRoutes({app,library,annotations,uploads,project,workflows,serial,event,enqueueReference,listReferenceJobs,cancelReference,referenceConfiguration,retryReference,listConversations,getConversation,recordReferenceImport,resolveLayoutAssets=async pages=>pages,validator=validatePublication}){
  if(uploads){
   app.post('/api/layout-library/reference-files',{bodyLimit:Math.ceil(MAX_REFERENCE_UPLOAD_BYTES/3)*4+16384},async(req,reply)=>{
    const controller=new AbortController(),abort=()=>controller.abort(),closed=()=>{if(!reply.raw.writableEnded)abort()}
@@ -31,6 +31,22 @@ export function registerLayoutRoutes({app,library,uploads,project,workflows,seri
   app.get('/api/layout-library/reference-files/:fileId/download',async(req,reply)=>{
    const file=await uploads.download(req.user,id.parse(req.params.fileId))
    reply.header('Content-Disposition',`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`).header('Content-Security-Policy',"sandbox; default-src 'none'").type('application/octet-stream');return file.data
+  })
+ }
+
+ if(annotations){
+  app.get('/api/layout-library/:resourceId/:version/annotations',async req=>({annotations:await annotations.list(req.user,id.parse(req.params.resourceId),version.parse(Number(req.params.version)))}))
+  app.post('/api/layout-library/:resourceId/:version/annotations',async req=>{
+   const b=mutation.extend({packageHash:z.string().regex(/^[a-f0-9]{64}$/),layoutId:z.string().min(1).max(48),slotId:z.string().min(1).max(48).optional(),text:z.string().trim().min(1).max(5000)}).strict().parse(req.body)
+   const {requestId,text,...anchor}=b;return annotations.create(req.user,{requestId,text,anchor:{...anchor,resourceId:id.parse(req.params.resourceId),version:version.parse(Number(req.params.version))}})
+  })
+  for(const operation of ['edit','delete'])app.post('/api/layout-library/:resourceId/annotations/:annotationId/'+operation,async req=>{
+   const change=mutation.extend({expectedRevision:z.number().int().nonnegative()});const b=(operation==='edit'?change.extend({text:z.string().trim().min(1).max(5000)}):change).strict().parse(req.body)
+   return annotations.change(req.user,{...b,resourceId:id.parse(req.params.resourceId),noteId:id.parse(req.params.annotationId)},operation)
+  })
+  app.post('/api/layout-library/:resourceId/:version/annotations/batch-submit',async req=>{
+   const b=mutation.extend({packageHash:z.string().regex(/^[a-f0-9]{64}$/),annotationIds:z.array(id).min(1).max(50).refine(ids=>new Set(ids).size===ids.length),annotationRevisions:z.record(id,z.number().int().nonnegative()),allowModel:z.literal(true)}).strict().parse(req.body)
+   return enqueueReference(req,{...b,mode:'conversation',resourceId:id.parse(req.params.resourceId),resourceVersion:version.parse(Number(req.params.version)),files:[],text:'',referencePipeline:'native-v3'})
   })
  }
  app.get('/api/layout-library',async req=>({resources:await library.list(req.user)}))
@@ -165,7 +181,7 @@ export function registerLayoutRoutes({app,library,uploads,project,workflows,seri
    const b=mutation.extend({conversationId:id.optional(),resourceId:id.optional(),resourceVersion:version.optional(),package:z.unknown().optional(),
     referencePipeline:z.enum(['native-v3','legacy-v2']).optional(),referenceScope:z.enum(['brand','style','layout','deck']).optional(),referenceFidelity:z.enum(['standard','fidelity']).optional(),referenceIntent:z.enum(['style','structure']).optional(),name:z.string().trim().min(1).max(100).optional(),text:z.string().trim().max(16000).default(''),
     files:z.array(z.union([z.object({id}).strict(),z.object({name:z.string().min(1).max(180),text:z.string().min(1).max(16000)}).strict()])).max(8).default([]),
-    selection:z.object({layoutId:z.string().max(48),slot:z.enum(['title','claim','body','image','table','chart','timeline','diagram','source'])}).strict().nullable().optional(),
+    selection:z.object({layoutId:z.string().max(48),slot:z.enum(['title','claim','body','image','table','chart','timeline','diagram','source']),slotId:z.string().min(1).max(48).optional()}).strict().nullable().optional(),
     allowModel:z.literal(true)}).strict().refine(b=>b.text||b.files.length,'请输入消息或上传参考文件').refine(b=>!b.resourceId||b.resourceVersion,'请选择具体版式版本').parse(req.body)
    return enqueueReference(req,{...b,mode:'conversation'})
   })

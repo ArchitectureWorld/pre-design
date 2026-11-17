@@ -16,6 +16,11 @@ export function createLayoutConversations(db,library,uploads){
   if(!root)throw fail('会话不存在。',404)
   return query("SELECT * FROM jobs WHERE owner_id=$1 AND kind='layout-reference' AND (id=$2 OR payload->>'conversationId'=$2::text) ORDER BY created_at,id",[actor.id,conversationId],c)
  }
+ async function forResource(actor,resourceId,version,c){
+  // Only a successful native result for this exact owner/resource/version can supply source history.
+  const [row]=await query("SELECT id,payload FROM jobs WHERE owner_id=$1 AND kind='layout-reference' AND status='completed' AND result->>'id'=$2 AND CAST(result->>'version' AS text)=$3 ORDER BY created_at DESC,id DESC LIMIT 1",[actor.id,resourceId,String(version)],c)
+  return row?(row.payload?.conversationId??row.id):undefined
+ }
  async function prepare(actor,input,jobId,c){
   if(input.conversationId&&await library.isRemoved('conversation',input.conversationId,c))throw fail('此版式草稿已删除，请先撤销删除。',409)
   const history=input.conversationId?await rows(actor,input.conversationId,c):[]
@@ -28,7 +33,7 @@ export function createLayoutConversations(db,library,uploads){
   const files=uploads?await uploads.resolveFiles(actor,input.files??[],c):input.files??[]
   const name=(input.name??input.package?.name??resource?.package.name??files[0]?.name.replace(/\.[^.]+$/u,'').slice(0,100)??'我的版式').trim()||'我的版式'
   const basePackage=validatePackage({...input.package??resource?.package??history.at(-1)?.payload.basePackage??createPackage(name),name})
-  if(input.selection&&!basePackage.layouts.some(l=>l.id===input.selection.layoutId&&l.slots.some(s=>s.role===input.selection.slot)))throw fail('引用的版式位置已变化，请重新选择。',409)
+  if(input.selection&&!basePackage.layouts.some(l=>l.id===input.selection.layoutId&&l.slots.some(s=>s.role===input.selection.slot&&(!input.selection.slotId||s.id===input.selection.slotId))))throw fail('引用的版式位置已变化，请重新选择。',409)
   const references=new Map((history.at(-1)?.payload.referenceFiles??[]).map(f=>[fileKey(f),f]))
   if(history.length&&!history[0].payload.mode)references.set('text:先前文字参考',{name:'先前文字参考',text:history[0].payload.text})
   for(const file of files)references.set(fileKey(file),{...file,sha256:file.id?file.sha256:createHash('sha256').update(file.text).digest('hex')})
@@ -68,5 +73,5 @@ export function createLayoutConversations(db,library,uploads){
    ...(!resource&&history.at(-1)?.payload.providedPackage?{draftPackage:history.at(-1).payload.basePackage}:{}),
    referenceFiles:(history.at(-1)?.payload.referenceFiles??[]).map(referenceFileSummary),turns:history.map(publicTurn)}
  }
- return {prepare,list,get}
+ return {prepare,list,get,forResource}
 }

@@ -16,7 +16,7 @@ import {referenceFileSummary} from './reference-uploads.mjs'
 import {runPptMasterQualityCheck} from './ppt-master-quality.mjs'
 const skill=await readFile(new URL('../skills/layout-reference/SKILL.md',import.meta.url),'utf8')
 export const layoutSkillHash=createHash('sha256').update(skill).digest('hex')
-export function createLayoutJobs({db,platform,workers,library,uploads,serial,controllers,kick}){
+export function createLayoutJobs({db,platform,workers,library,uploads,serial,controllers,kick,annotations}){
  const query=async(sql,args=[],c=db)=>(await c.query(sql,args)).rows
  const conversations=createLayoutConversations(db,library,uploads)
  let checkpointStores
@@ -48,12 +48,15 @@ export function createLayoutJobs({db,platform,workers,library,uploads,serial,con
     if(count.n>=currentPolicy.limits.maxQueuedPerUser)throw fail('等待中的任务已达到上限。',429)
     const [used]=await query("SELECT count(*)::int AS n FROM job_reservations WHERE owner_id=$1 AND day=(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date AND status<>'released'",[req.user.id],c)
     if(currentPolicy.limits.maxDailyJobsPerUser!==null&&used.n>=currentPolicy.limits.maxDailyJobsPerUser)throw fail('今日模型任务额度已用完。',429)
-    const id=randomUUID(),context=b.mode==='conversation'?await conversations.prepare(req.user,b,id,c):null
+    const id=randomUUID(),batch=b.annotationIds?await annotations.prepareBatch(req.user,b,c):null
+    const sourceConversation=batch&&!b.conversationId?await conversations.forResource(req.user,b.resourceId,b.resourceVersion,c):undefined
+    const effective=batch?{...b,...batch,...(sourceConversation?{conversationId:sourceConversation}:{})}:b,context=effective.mode==='conversation'?await conversations.prepare(req.user,effective,id,c):null
     const role=context?.modelRole??'parent',roles=role==='vision'&&context?.referenceAnalysisRequired?['parent','vision']:[role],policy=validateSnapshot(currentPolicy,roles)
     for(const required of roles)await workers.validateTaskConfiguration?.(policy,[required],{parentRole:required})
-    const {package:_package,...input}=b
+    const {package:_package,...input}=effective
     const payload={...input,...context,skillHash:layoutSkillHash}
     await c.query("INSERT INTO jobs(id,owner_id,request_id,fingerprint,kind,payload,status,policy_snapshot) VALUES($1,$2,$3,$4,'layout-reference',$5,'queued',$6)",[id,req.user.id,b.requestId,fingerprint,payload,policy])
+    if(batch)await annotations.submit(req.user,b.annotationIds,id,c)
     await c.query("INSERT INTO job_reservations(job_id,owner_id,day,status) VALUES($1,$2,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date,'reserved')",[id,req.user.id]);await c.query('COMMIT');void kick();return {id,status:'queued',...(context?{conversationId:context.conversationId}:{})}
    }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
   })
@@ -163,7 +166,7 @@ export function createLayoutJobs({db,platform,workers,library,uploads,serial,con
   if(!['failed','interrupted','cancelled'].includes(previous.status))throw fail('此任务仍在运行或已经生成版式。',409)
   const p=previous.payload
   return enqueue(req,{requestId:body.requestId,name:p.name,text:p.text,allowModel:true,mode:'conversation',conversationId:p.conversationId??req.params.jobId,
-   resourceId:p.baseResource?.id,resourceVersion:p.baseResource?.version,package:p.basePackage,files:p.files,selection:p.selection,referenceIntent:p.referenceIntent,referencePipeline:p.referencePipeline,referenceScope:p.referenceScope,referenceFidelity:p.referenceFidelity})
+   resourceId:p.baseResource?.id,resourceVersion:p.baseResource?.version,package:p.basePackage,files:p.files,selection:p.selection,referenceIntent:p.referenceIntent,referencePipeline:p.referencePipeline,referenceScope:p.referenceScope,referenceFidelity:p.referenceFidelity,...(p.annotationIds?{annotationIds:p.annotationIds,annotationRevisions:p.annotationRevisions,packageHash:p.packageHash}:{})})
  }
  async function cancel(req){
   const id=req.params.jobId;if(!/^[a-f0-9-]{36}$/.test(id))throw fail('任务编号不合法。')

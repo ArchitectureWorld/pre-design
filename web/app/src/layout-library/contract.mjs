@@ -1,3 +1,4 @@
+import {tableMergeMap} from './table-structure.mjs'
 import {contrast} from './accessible-theme.mjs'
 export {contrast}
 import {createHash} from 'node:crypto'
@@ -26,7 +27,7 @@ const resourceSchemaV2=resourceSchema.extend({schemaVersion:z.literal(SCHEMA_V2)
 const resourceSchemaV3=resourceSchemaV2.extend(nativePackageFields).strict()
 export const nativeFigureSchema=z.object({materialId:z.uuid(),caption:text(160)}).strict()
 export const nativeFiguresSchema=z.array(nativeFigureSchema).min(1).max(6)
-export const nativeTableSchema=z.object({columns:z.array(text(100)).min(2).max(8),rows:z.array(z.array(z.string().max(300)).min(2).max(8)).min(1).max(40)}).strict().refine(t=>t.rows.every(r=>r.length===t.columns.length),'每行列数须与表头一致')
+export const nativeTableSchema=z.object({columns:z.array(text(100)).min(2).max(8),rows:z.array(z.array(z.string().max(300)).min(2).max(8)).min(1).max(40),merges:z.array(z.object({row:z.number().int().min(0).max(39),column:z.number().int().min(0).max(7),rowSpan:z.number().int().min(1).max(40),colSpan:z.number().int().min(1).max(8)}).strict()).max(160).optional()}).strict().superRefine((t,ctx)=>{try{tableMergeMap(t)}catch{ctx.addIssue({code:'custom',message:'表格行列或合并结构无效，不得覆盖非空内容。'})}})
 export const defaultTheme=Object.freeze({background:'#f7f9fc',ink:'#24364c',accent:'#3454a0',muted:'#53647c',fontFamily:'sans',titleSize:48,bodySize:30,captionSize:18,lineHeight:1.5})
 const s=(role,x,y,w,h)=>({role,rect:{x,y,w,h}})
 export function defaultLayouts(){
