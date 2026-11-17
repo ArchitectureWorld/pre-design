@@ -1,3 +1,4 @@
+import {requestBudgetGuard} from './layout-request-budget.mjs'
 import {DeepSeekHarness} from '@deepseek-ai/dsh-sdk-client'
 import {mkdir,writeFile,realpath} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
@@ -32,14 +33,26 @@ export function layoutReferenceExecution(events,{sessionId,policy,modelRole='par
   seenUsage.add(event.seq);usage.reportedMessages++
   for(const k of ['inputTokens','outputTokens','totalTokens'])usage[k]+=u[k]
  }
+ const reportedMessages=[],reportedSequences=new Set()
+ for(const event of events){
+  if(event.type!=='assistant/message'||!Number.isSafeInteger(event.seq)||reportedSequences.has(event.seq)||reportedMessages.length>=100)continue
+  const raw=event.data?.usage;if(!raw||typeof raw!=='object')continue
+  const values=Object.fromEntries(['inputTokens','outputTokens','totalTokens','cacheReadTokens','cacheWriteTokens'].filter(k=>Number.isSafeInteger(raw[k])&&raw[k]>=0).map(k=>[k,raw[k]]))
+  if(!Object.keys(values).length)continue
+  reportedSequences.add(event.seq);reportedMessages.push({seq:event.seq,...values})
+ }
+ const reportedUsage=reportedMessages.length?{coverage:'reported-assistant-messages-only',arithmetic:'provider-defined-not-recomputed',messages:reportedMessages,currencyCost:null}:null
  const actualUsage=usage.reportedMessages&&['inputTokens','outputTokens','totalTokens'].every(k=>Number.isSafeInteger(usage[k]))?usage:null
  return {scope:'layout-library',sessionId,requestedRole:modelRole,requestedPolicyRevision:policy.revision,requestedRoute:policy.routes[modelRole].primary,
   actualRoute:last?{provider:last.provider,model:last.model}:null,parent:{status:last?'recorded':'not_recorded',requests},
-  attempts,actualUsage,eventCount:events.length,toolPolicy:events.some(e=>e.type==='request/header'&&e.data?.header?.tools?.length)?'present':'none',outcome:outcome?.kind??'incomplete',failure:failures.at(-1)??null}
+  attempts,actualUsage,reportedUsage,eventCount:events.length,toolPolicy:events.some(e=>e.type==='request/header'&&e.data?.header?.tools?.length)?'present':'none',outcome:outcome?.kind??'incomplete',failure:failures.at(-1)??null}
 }
 
+export function layoutSdkDependencies({requestBudget,wireBudget}={}){return ['sdkAppStartup','loader','preLayoutReferenceReady',...(requestBudget?['preLayoutRequestBudgetReady']:[]),...(wireBudget?['preLayoutWireBudgetReady']:[])]}
+
 /** Reuses platform model materialization and routing in a project-free session. */
-export async function runLayoutReference(workers,{jobId,prompt,policy,images=[],modelRole=images.length?'vision':'parent',signal,onEvent=()=>{}}){
+export async function runLayoutReference(workers,{jobId,prompt,policy,images=[],modelRole=images.length?'vision':'parent',signal,onEvent=()=>{},requestBudget,wireBudget}){
+ if(requestBudget!==undefined)requestBudgetGuard(requestBudget)
  if(!/^[a-f0-9-]{36}$/.test(jobId))throw new Error('LAYOUT_JOB_ID')
  if(!['parent','vision'].includes(modelRole)||images.length&&modelRole!=='vision')throw new Error('LAYOUT_VISION_ROLE_REQUIRED')
  if(images.length>MAX_REFERENCE_IMAGES)throw new Error('LAYOUT_REFERENCE_IMAGE_LIMIT')
@@ -57,12 +70,14 @@ export async function runLayoutReference(workers,{jobId,prompt,policy,images=[],
   {id:'llm-pi-ai',config:{providers:model.providers}},
   {id:'attachment-local',config:{maxImagesPerMessage:MAX_REFERENCE_IMAGES,maxMessageImageBytes:MAX_REFERENCE_IMAGE_BYTES}},
   {insert:[{id:'layout-reference-guard',name:new URL('./layout-reference-guard.mjs',import.meta.url).pathname}]},
-  {id:'sdk-jsonrpc-server',inject:['sdkAppStartup','loader','preLayoutReferenceReady']},
+  ...(wireBudget?[{insert:[{id:'layout-wire-budget',name:new URL('./layout-wire-budget.mjs',import.meta.url).pathname}]}]:[]),
+  ...(requestBudget?[{insert:[{id:'layout-request-budget',name:new URL('./layout-request-budget.mjs',import.meta.url).pathname}]}]:[]),
+  {id:'sdk-jsonrpc-server',inject:layoutSdkDependencies({requestBudget,wireBudget})},
  ]),{mode:0o600})
  const selected=policy.models.find(m=>m.provider===policy.routes[modelRole].primary.provider&&m.model===policy.routes[modelRole].primary.model)
  const harness=new DeepSeekHarness({profile:'sdk',patches:[patch],dshHome:join(folder,'dsh'),cwd:folder,processCwd:folder,
   ...model.parent,...(selected?.maxOutputTokens?{maxTokens:selected.maxOutputTokens}:{}),initializeTimeoutMs:60000,
-  env:{...isolatedEnvironment(),...model.env,PRE_WEB_LAYOUT_POLICY_FILE:policyFile,PRE_WEB_LAYOUT_SESSION_ID:sessionId,PRE_WEB_LAYOUT_MODEL_ROLE:modelRole,DSH_MAX_TOKENS_AS_SUCCESS:'false'}})
+  env:{...isolatedEnvironment(),...model.env,...(wireBudget?{PRE_WEB_LAYOUT_WIRE_BUDGET:JSON.stringify(wireBudget)}:{}),...(requestBudget?{PRE_WEB_LAYOUT_REQUEST_BUDGET:JSON.stringify(requestBudget)}:{}),PRE_WEB_LAYOUT_POLICY_FILE:policyFile,PRE_WEB_LAYOUT_SESSION_ID:sessionId,PRE_WEB_LAYOUT_MODEL_ROLE:modelRole,DSH_MAX_TOKENS_AS_SUCCESS:'false'}})
  workers.layoutRuns??=new Map()
  workers.layoutRuns.set(jobId,harness)
  let events=[]

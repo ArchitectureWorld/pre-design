@@ -68,11 +68,16 @@ export function adaptComponentProposal({raw,profile,archetype,observation,index,
  return result
 }
 /** Safe reusable review summary: no source text, images, credentials or rights claims. */
-export function componentFidelityFeatures(layout,review,observation){
+export function componentFidelityFeatures(layout,review,observation,{emphasisCandidates=false}={}){
  const base={layoutId:layout.id,source:{sha256:observation.source.fileSha256,page:observation.source.pageNumber},evidenceKind:'image'},features=[]
  for(const [roles,feature,editability]of [[['title','text'],'hierarchy','text'],[['image'],'image-group','replaceable-image'],[['table'],'table-structure','structured-data']]){
   const slots=layout.slots.filter(s=>roles.includes(s.role))
   for(let offset=0;offset<slots.length;offset+=32)features.push({...base,feature,observed:'逐组件图像观察：'+slots.length+' 个对应内容区；源位置保留于私有观察记录。',representation:'derived',reason:'以独立可替换内容槽表达；字体、配色及可读空间属于派生适配，未证明原稿视觉一致或原表合并关系；项目真实结构必须另行映射。',slotIds:slots.slice(offset,offset+32).map(s=>s.id),editability})
+ }
+ for(const candidate of emphasisCandidates?(review.visualSemantics?.emphasisCandidates??[]):[]){
+  const slot=layout.slots.find(s=>s.id===candidate.componentId)
+  if(!slot||!['text','title'].includes(slot.role))continue
+  features.push({...base,feature:'rich-text',observed:'图像观察的局部强调候选：'+candidate.regions.length+' 个原页区域。',representation:'unverified',reason:'区域不等于文字字符位置；必须在项目原文中显式选择片段，样式为用户选择，不能推断原字体/色值或视觉合格。',slotIds:[slot.id],editability:'unknown',emphasisCandidate:structuredClone(candidate)})
  }
  const total=observation.components.filter(c=>c.kind==='decoration').length,mapped=review.mappedDecorations.length
  if(total)features.push({...base,feature:'decoration',observed:'观察到 '+total+' 个装饰区，参数化适配 '+mapped+' 个，未表达 '+(total-mapped)+' 个。',representation:mapped?'derived':'missing',reason:'仅支持已观察矩形/菱形的参数化派生；源纹理、形状、颜色和缺失特征仍需对照，不代表完整还原。',slotIds:[],editability:mapped?'unknown':'none'})

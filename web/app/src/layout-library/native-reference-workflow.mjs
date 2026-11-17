@@ -146,7 +146,7 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
   for(const review of analysis.componentReviews)if(review.titleReuse)pkg.source.limitations.push('标题采用可复用宽度派生，保留源位置，不缩小字体或截断；容量'+review.titleReuse.maxTitleCharacters+'字为保守估计，仍须真实内容浏览器试排；并非原稿标题几何还原。')
   if(payload.referenceProjectSourceVersion===1)pkg.source.limitations.push('底部项目来源栏为平台派生，用于完整显示当前项目引用，不是原稿提取特征；不移动原组件，没有独立空白则拒绝生成，仍需真实内容试排。')
   if(payload.referenceVisualSemanticsVersion===1)pkg.source.limitations.push('视觉语义v1仅从页面图像推导列表与图注策略；不自动转录强调词或生成文字绑定。未知、未映射强调和整体视觉均待人工审阅，已提供图注不会移除。')
-  pkg.fidelityFeatures=pkg.layouts.flatMap((layout,index)=>componentFidelityFeatures(layout,analysis.componentReviews[index],componentSourceForArchetype(analysis.profile,analysis.profile.archetypes.find(a=>a.id===layout.archetypeId),analysis.componentObservations)))
+  pkg.fidelityFeatures=pkg.layouts.flatMap((layout,index)=>componentFidelityFeatures(layout,analysis.componentReviews[index],componentSourceForArchetype(analysis.profile,analysis.profile.archetypes.find(a=>a.id===layout.archetypeId),analysis.componentObservations),{emphasisCandidates:payload.referenceEmphasisCandidateVersion===1}))
   validatePackage(pkg)
  }
  return {reply:'已生成原生 SVG 设计候选，请以真实内容试排并与参考原页对照确认。',package:pkg}

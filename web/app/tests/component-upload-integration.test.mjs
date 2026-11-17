@@ -106,3 +106,9 @@ test('versioned platform source footer preserves profile and old caches while co
  assert.throws(()=>resolvePage({page,globalPackage:old.response.package}),/覆盖|版式/)
  f.payload.referenceProjectSourceVersion=2;await assert.rejects(runReferenceWorkflow({...f,jobId:'bad',stageCheckpoints:{get:async()=>calls.push('cache')},runModel:model(calls)}),e=>e.code==='REFERENCE_PROJECT_SOURCE_VERSION_INVALID');assert.deepEqual(calls,[])
 })
+test('explicit emphasis candidate version preserves old outputs and adds source-traceable pending slot metadata',async()=>{
+ const f=fixture();f.payload.referenceVisualSemanticsVersion=1;const run=model([]),runModel=async x=>x.stage==='semantics-1'?{response:{version:1,source:{fileSha256:sourceSha256,pageNumber:1},components:[{componentId:'label',emphasis:{status:'present',regions:[{x:.1,y:.31,w:.1,h:.1}]}}]}}:run(x)
+ const old=await runReferenceWorkflow({...f,jobId:'old',runModel});assert(!old.response.package.fidelityFeatures.some(x=>x.emphasisCandidate))
+ f.payload.referenceEmphasisCandidateVersion=1;const current=await runReferenceWorkflow({...f,jobId:'new',runModel}),feature=current.response.package.fidelityFeatures.find(x=>x.emphasisCandidate);assert.equal(feature.emphasisCandidate.status,'pending-text-binding');assert.deepEqual(feature.slotIds,['label']);assert.equal(feature.source.sha256,sourceSha256)
+})
+test('unknown or incompatible emphasis version rejects before cache or model',async()=>{for(const [version,semantics]of [[2,1],[1,undefined]]){const f=fixture();f.payload.referenceEmphasisCandidateVersion=version;if(semantics)f.payload.referenceVisualSemanticsVersion=semantics;let called=0;await assert.rejects(runReferenceWorkflow({...f,jobId:'bad',stageCheckpoints:{get:async()=>called++},runModel:async()=>called++}),e=>e.code==='REFERENCE_EMPHASIS_CANDIDATE_VERSION_INVALID');assert.equal(called,0)}})

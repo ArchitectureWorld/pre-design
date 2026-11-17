@@ -50,3 +50,9 @@ test('HTTP source options and preview use the same exact mapping as saved bindin
  const result=await post('/layout-bindings',{...body,baseRevision:0});assert.equal(result.statusCode,200,result.body)
  const forged=await post('/layout-bindings',{...body,requestId:'forged',expectedRevision:1,baseRevision:0,contentMapping:{...body.contentMapping,entries:[{...body.contentMapping.entries[0],quote:'伪造'}]}});assert.equal(forged.statusCode,409,forged.body)
 })
+test('explicit emphasis is exact in project projection, rejects forged spans, and never exports project text',async t=>{
+ const {store,draft,body}=await fixture(t),before=structuredClone(draft);body.contentMapping.entries[0].spans=[{start:0,end:2,quote:'局部',style:'accent-strong'}]
+ await store.saveBindings(actor,project,body,draft);const config=await store.bindings(project),rendered=store.compilePages([{id:'visual-page-i',item:source()}],config);assert.deepEqual(rendered[0].item.textBlocks[0].spans,body.contentMapping.entries[0].spans);assert.deepEqual(draft,before)
+ const exported=JSON.stringify(exportReusable(rendered[0],'复用版式'));assert(!exported.includes('局部标题'));assert(!exported.includes('"spans"'))
+ const forged=structuredClone(body);forged.requestId='wrong-span';forged.expectedRevision=1;forged.contentMapping.entries[0].spans[0].quote='猜词';await assert.rejects(store.saveBindings(actor,project,forged,draft));assert.equal((await store.bindings(project)).revision,1)
+})

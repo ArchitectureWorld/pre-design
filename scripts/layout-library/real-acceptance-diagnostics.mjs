@@ -10,7 +10,7 @@ export function acceptanceErrorRecord(error,signal){
 }
 export async function timedAcceptanceModel(input,run,records,{now=Date.now}={}){
  const start=now(),trace={stage:input.stage,startedAt:new Date(start).toISOString(),status:'running',firstActivityAfterMs:null,actualRequests:0,actualUsage:null};records.push(trace)
- const capture=execution=>{trace.actualRoute=execution?.actualRoute??null;trace.actualRequests=execution?.parent?.requests?.length??0;trace.actualUsage=execution?.actualUsage??null}
+ const capture=execution=>{trace.actualRoute=execution?.actualRoute??null;trace.actualRequests=execution?.parent?.requests?.length??0;trace.actualUsage=execution?.actualUsage??null;trace.reportedUsage=execution?.reportedUsage??null}
  try{
   const result=await run({...input,onEvent:event=>{if(trace.firstActivityAfterMs===null)trace.firstActivityAfterMs=Math.max(0,now()-start);input.onEvent?.(event)}})
   capture(result?.execution);trace.status='returned';return result

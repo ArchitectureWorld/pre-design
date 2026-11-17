@@ -148,7 +148,8 @@ export function mountCanvasLayouts({nodeLayer,viewport,getProject,request,notify
   if(!layouts.length){if(effective().contentMappings?.[snapshot.pageId])return offerRestore(snapshot,body);return save(snapshot,body)}
   if(!snapshot.pageId||body.pageIds.length!==1){notify('包含独立文字组件的版式请逐页映射原文，不能批量猜测。');return}
   const item=pages().find(p=>p.id===snapshot.pageId)?.item
-  const required=layouts.map(l=>({...l,slots:l.slots.filter(s=>s.role!=='text'||!item?.textBlocks?.some(b=>b.key===s.binding))})).filter(l=>l.slots.some(s=>s.role==='text'))
+  const mappedKeys=new Set((effective().contentMappings?.[snapshot.pageId]?.entries??[]).map(e=>e.targetKey))
+  const required=layouts.map(l=>({...l,slots:l.slots.filter(s=>s.role!=='text'||mappedKeys.has(s.binding)||!item?.textBlocks?.some(b=>b.key===s.binding))})).filter(l=>l.slots.some(s=>s.role==='text'))
   if(!required.length)return save(snapshot,body)
   if(!panel||target?.pageId!==snapshot.pageId)await open(snapshot.pageId)
   assertTarget(snapshot)
@@ -157,7 +158,7 @@ export function mountCanvasLayouts({nodeLayer,viewport,getProject,request,notify
   const source=latest.contentSources?.[snapshot.pageId]
   if(!source)throw Error('当前原文映射信息不可用，请刷新。')
   mappingHandle?.dispose()
-  mappingHandle=mountContentMapping(panel.querySelector('[data-content-mapping-host]'),{layouts:required,source,onSave:({layoutId,contentMapping})=>save(snapshot,{...body,scope:'content',overrides:{...body.overrides,layoutId},contentMapping})})
+  mappingHandle=mountContentMapping(panel.querySelector('[data-content-mapping-host]'),{layouts:required,source,features:record.package.fidelityFeatures??[],initialMapping:latest.contentMappings?.[snapshot.pageId],onSave:({layoutId,contentMapping})=>save(snapshot,{...body,scope:'content',overrides:{...body.overrides,layoutId},contentMapping})})
   setStatus('请选择每个独立文字组件的原文来源。');position()
  }
  function save(snapshot,body){

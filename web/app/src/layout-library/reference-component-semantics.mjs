@@ -41,6 +41,6 @@ export function proposeVisualPresentation(raw,observation,allowedSources){
   }else if(row.caption==='absent')hints.push({componentId:c.id,style:{presentationVersion:1,captionPolicy:'when-present'},provenance:'derived-adaptation',reason:'image-observed-caption-absence',constraint:'never-remove-supplied-caption'})
   else if(row.caption!=='present')add('caption-unknown')
  }
- return {version:1,source:{...evidence.source},hints,unresolved,visualAcceptance:'pending',editability:'unknown',shareAllowed:false}
+ return {version:1,source:{...evidence.source},hints,unresolved,emphasisCandidates:evidence.components.filter(c=>c.emphasis?.status==='present').map(c=>({version:1,componentId:c.componentId,status:'pending-text-binding',regions:structuredClone(c.emphasis.regions)})),visualAcceptance:'pending',editability:'unknown',shareAllowed:false}
 }
 export const visualSemanticsSchema=()=>z.toJSONSchema(schema)
