@@ -180,7 +180,7 @@ const contracts={
 
 /** Each model stage is a real isolated runLayoutReference invocation. Returned
  * analysis belongs only to the owning job, never to the reusable package. */
-export async function runReferenceWorkflow({jobId,payload,images=[],policy,signal,onEvent=()=>{},runModel,skill='',loadArtifact,stageCheckpoints,loadImageBatch,onCoverage=()=>{},stageOutputTokenLimits}){
+export async function runReferenceWorkflow({jobId,payload,images=[],policy,signal,onEvent=()=>{},runModel,skill='',loadArtifact,stageCheckpoints,loadImageBatch,onCoverage=()=>{},stageOutputTokenLimits,stopAfterProfile=false}){
  validateStageOutputLimits(stageOutputTokenLimits)
  if(payload.referencePrototypeMappingPolicy!==undefined&&payload.referencePrototypeMappingPolicy!=='matching-archetypes')throw fail('未知原型版本继承策略。',409,'PROTOTYPE_CONTRACT_INVALID')
  if(payload.referenceComponentVersion!==undefined&&![1,2].includes(payload.referenceComponentVersion))throw fail('未知组件提取版本，未读取检查点或调用模型。',409,'REFERENCE_COMPONENT_VERSION_INVALID')
@@ -281,6 +281,7 @@ export async function runReferenceWorkflow({jobId,payload,images=[],policy,signa
    if(p.intent!==analysis.intent)throw fail('Profile改变了本轮要求的迁移意图。',409,'REFERENCE_PROFILE_INVALID')
    assertSourceSupported(p,analysis.inventory);return addLimitations(p,analysis.inventory)
   })
+  if(stopAfterProfile===true){check();execution.outcome='profile-only';execution.actualRoute=execution.stages.findLast(s=>s.execution?.actualRoute)?.execution.actualRoute??null;return {response:null,execution,analysis}}
   if(workflowVersion===1&&analysis.coverage.totalPages>30){
    const input=coverageInput(analysis.profile,analysis.observations)
    if(JSON.stringify(input).length>MAX_SYNTHESIS_CHARACTERS)throw fail('全文覆盖映射输入超过阶段上限，未声明完成综合。',413,'REFERENCE_SYNTHESIS_LIMIT')

@@ -27,3 +27,24 @@ test('component v2 rejects the actual chapter contradiction before any coverage/
   assert.deepEqual(calls,version===2?['observe-1','observe-2','profile']:['observe-1','observe-2','profile','design-spec'])
  }
 })
+test('profile-only exits immediately after validation without any downstream checkpoint lookup',async()=>{
+ const f=workflowFixture(),calls=[],keys=[]
+ Object.assign(f.payload,{referencePipeline:'native-v3',referenceComponentVersion:2})
+ const result=await runReferenceWorkflow({jobId:'profile-only',...f,stopAfterProfile:true,stageCheckpoints:{get:async key=>{keys.push(key)},put:async()=>{}},runModel:async input=>{
+  calls.push(input.stage)
+  if(input.stage.startsWith('observe-'))return{response:observationFixture(input.images)}
+  if(input.stage==='profile')return{response:profileFixture()}
+  throw Error('DOWNSTREAM_NOT_ALLOWED')
+ }})
+ assert.deepEqual(calls,['observe-1','observe-2','profile']);assert.equal(keys.length,3)
+ assert.equal(result.execution.outcome,'profile-only');assert.equal(result.response,null);assert(result.analysis.profile)
+})
+test('profile-only cached replay stops before downstream get even when checkpoint store could provide more',async()=>{
+ const f=workflowFixture(),saved=new Map(),gets=[];Object.assign(f.payload,{referencePipeline:'native-v3',referenceComponentVersion:2})
+ const args={jobId:'profile-cache',...f,stopAfterProfile:true,stageCheckpoints:{get:async key=>{gets.push(key);return saved.get(key)},put:async(key,value)=>saved.set(key,value)}}
+ await runReferenceWorkflow({...args,runModel:async input=>({response:input.stage==='profile'?profileFixture():observationFixture(input.images)})})
+ const expected=[...gets];gets.length=0
+ const replay=await runReferenceWorkflow({...args,runModel:async()=>{throw Error('NO_MODEL_ALLOWED')}})
+ assert.deepEqual(gets,expected);assert.equal(gets.length,3);assert.equal(replay.execution.outcome,'profile-only');assert.equal(replay.response,null)
+ assert(replay.execution.stages.filter(s=>s.stage!=='inventory').every(s=>s.reused))
+})

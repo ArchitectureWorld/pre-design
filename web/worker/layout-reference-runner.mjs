@@ -10,16 +10,23 @@ export function layoutReferenceExecution(events,{sessionId,policy,modelRole='par
  const requests=modelRequestReceipts(events,sessionId)
  const last=requests.at(-1)
  const outcome=events.findLast(e=>e.type==='turn/end')?.data?.reason
- const failures=events.flatMap(e=>{
-  const failure=e.type==='llm/retry'?e.data?.failure:e.type==='turn/end'?e.data?.reason?.error:null
-  if(!failure)return []
-  const httpStatus=Number(/\b(4\d\d|5\d\d)\b/.exec(failure.message??'')?.[1])||null
-  return [{code:failure.code??'LAYOUT_MODEL_ERROR',httpStatus,
-   ...(/Provider stream interrupted or invalid|Invalid provider response/i.test(failure.message??'')?{category:'provider_stream_invalid'}:{})}]
+ const safeFailure=failure=>{
+  if(!failure)return null
+  const code=['AUTH','MISSING_CREDENTIAL','INVALID_CREDENTIAL','NO_ADAPTER','MODEL_NOT_FOUND','PROVIDER_NOT_FOUND','QUOTA','TRANSPORT','NETWORK','CONNECTION','RATE_LIMIT','SERVER','PI_AI_ERROR','CONTEXT_WINDOW_EXCEEDED'].includes(failure.code)?failure.code:'LAYOUT_MODEL_ERROR'
+  const httpStatus=Number(/\bAPI error \(([45]\d\d)\):/.exec(failure.message??'')?.[1])||null
+  return {code,httpStatus,...(/Provider stream interrupted or invalid|Invalid provider response/i.test(failure.message??'')?{category:'provider_stream_invalid'}:{})}
+ }
+ const eventFailure=e=>safeFailure(e.type==='llm/retry'?e.data?.failure:e.type==='turn/end'?e.data?.reason?.error:e.type==='assistant/attempt'?(e.data?.stream??[]).findLast(x=>x.chunk?.type==='finish')?.chunk?.reason?.failure:null)
+ const failures=events.map(eventFailure).filter(Boolean)
+ const attempts=requests.map((request,index)=>{
+  const start=events.findIndex(e=>e.type==='request/header'&&e.seq===request.seq),next=requests[index+1]
+  const following=events.slice(start+1),boundary=following.findIndex(e=>e.type==='request/header'&&e.seq===next?.seq)
+  const window=boundary<0?following:following.slice(0,boundary),end=window.find(e=>e.type==='assistant/attempt'||e.type==='turn/end'||e.type==='llm/retry')
+  return {provider:request.provider,model:request.model,startedAt:request.time,nextRequestAfterMs:Number.isFinite(next?.time)&&next.time>=request.time?next.time-request.time:null,elapsedMs:Number.isFinite(end?.time)&&end.time>=request.time?end.time-request.time:null,endedBy:end?.type??null,failure:end?eventFailure(end):null}
  })
  return {scope:'layout-library',sessionId,requestedRole:modelRole,requestedPolicyRevision:policy.revision,requestedRoute:policy.routes[modelRole].primary,
   actualRoute:last?{provider:last.provider,model:last.model}:null,parent:{status:last?'recorded':'not_recorded',requests},
-  actualUsage:null,eventCount:events.length,toolPolicy:events.some(e=>e.type==='request/header'&&e.data?.header?.tools?.length)?'present':'none',outcome:outcome?.kind??'incomplete',failure:failures.at(-1)??null}
+  attempts,actualUsage:null,eventCount:events.length,toolPolicy:events.some(e=>e.type==='request/header'&&e.data?.header?.tools?.length)?'present':'none',outcome:outcome?.kind??'incomplete',failure:failures.at(-1)??null}
 }
 
 /** Reuses platform model materialization and routing in a project-free session. */

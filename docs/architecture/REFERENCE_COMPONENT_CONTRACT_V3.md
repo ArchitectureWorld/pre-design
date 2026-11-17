@@ -26,3 +26,20 @@ PDF 上传解析增加私有原生图像清单：采用 Poppler `pdfimages -list
 验收收执另外记录模型 SDK 返回延迟、首次活动延迟、返回/失败/取消状态和实际 HTTP 请求数。SDK 返回不等于候选通过结构或视觉检查；没有 usage/金额数据时保持未知。总时限取消明确记录 ACCEPTANCE_TIMEOUT，同时保留 TransportClosedError 等底层类型；普通传输失败不能反向推断成超时。此诊断增强未追加真实调用。
 
 2026-11-17 真实测试范围仅原 PDF 第5/13/15页：观察缓存复用，5个新阶段调用、8次HTTP请求，15分钟边界后 prototype-2 取消；无完整候选、无几何/视觉验收、无生产资源写入。该结果不是成功率估计。此后新增门禁仅用确定性回归验证，尚未重新进行真实模型测试。
+
+### 2026-11-17 bounded-run latency investigation (no new model calls)
+Read-only inspection of the existing private DSH session events establishes all three primary-to-fallback switches as HTTP 504 / SERVER / provider timeout, not local Codex invocation. Primary failures took 47.577s (profile), 47.538s (coverage-map), and 49.887s (prototype-2). Profile fallback then occupied 498.791s; coverage fallback 31.526s; design-spec primary 127.396s; prototype-1 primary 23.799s. Prototype-2 was disposed when the shared 15-minute acceptance budget expired, not proved to be an independent provider timeout. This is one historical run, not provider reliability statistics.
+
+The previous receipt reader ignored persisted `assistant/attempt.stream[].chunk.finish.reason.failure`, explaining why successful fallback executions incorrectly had `failure:null`. Receipt extraction now retains only bounded error codes/HTTP status/category and per-request elapsed intervals, never failure messages, request IDs, prompts, or partial answers. Missing end events remain unknown, not zero. Old checkpoints are not rewritten.
+
+Next real verification must be coordinated before calls: reuse authorized PDF pages 5/13/15 and eligible checkpoints, no whole-document expansion; validate the new profile consistency gate first and stop on failure rather than silently correcting or retrying. A separate primary health probe and a full visual-quality trial are different experiments and must not be counted as one successful extraction. No model defaults, account configuration, or production runtime timeout policy changed in this diagnostic patch.
+
+### Offline component observation/mapping preparation
+`reference-components.mjs` is a validation/audit primitive, **not yet connected to new uploads or a model prompt**. Existing workflows/checkpoints and model call counts remain unchanged. A page's image-observed components carry only source SHA/page, local ID, typed role, normalized rectangle and optional group linkage/purpose. It rejects duplicate IDs, foreign pages, cycles, out-of-bounds geometry and source business text. Separate photos in one card retain separate IDs. An audit rejects mapping two components onto one slot, reports unmapped elements, and never converts structural completeness to visual approval, native editability or sharing rights. Decorations remain unmapped until a separately authorized asset mapping exists.
+
+Versioned integration plan: keep component versions 1/2 unchanged; use a new explicitly admitted version for observations, include version in checkpoint inputs, pass component IDs into prototype mappings, show unresolved items rather than inventing fidelity. Observation geometry is a model claim requiring original-page review, not native extraction.
+
+Next bounded real-test proposal (not executed or approved by this note):
+1. Profile-only: original pages 5/13/15, reuse compatible observation cache; one profile stage with existing one fallback, maximum two requests, 180 seconds, 8192 output tokens. Stop on timeout/capacity failure, no automatic repair. Cost unknown unless reported.
+2. Only after profile acceptance and separate coordination, one page-15 visual sample: one observation and one prototype stage, approved vision chain only, at most four requests, 300 seconds total, 8192 tokens/stage. No publishing or extra asset authorization. Compare four photos, three card groups, independent heading/body/conclusion, typography/spacing and explicit substitutions.
+These ceilings are proposals, not authority to invoke models or alter saved settings. The observed 499-second profile response may exceed the proposed deadline; bounded failure is a valid result, not reason for unlimited retry.
