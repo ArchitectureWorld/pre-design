@@ -39,7 +39,7 @@ function structuredMarkdown(item){
  return [
   ...validateTextBlocks(item.textBlocks??[]).map(b=>markdownValue(b.text)),
   item.table?markdownTable([expandedTableColumns(item.table),...expandedTableRows(item.table)])+(item.table.merges?.length||item.table.headerMerges?.length?'\n\n表格显示说明：合并单元格已展开，组标签重复显示以保留归属关系；原结构未修改。':''):'',
-  ...itemFigures(item).map(figure=>`图像：${markdownValue(figure.caption)}（资料ID：${markdownValue(figure.materialId)}）`),
+  ...itemFigures(item).map(figure=>`图像：${markdownValue(figure.caption||figure.description)}（资料ID：${markdownValue(figure.materialId)}）`),
   item.chart?`图表：${markdownValue(item.chart.title??(item.chart.type==='line'?'折线图':'条形图'))}${item.chart.unit?'（单位：'+markdownValue(item.chart.unit)+'）':''}\n\n${markdownTable(chartRows(item.chart))}`:'',
   item.timeline?`时间轴${item.timeline.title?'：'+markdownValue(item.timeline.title):''}\n\n${item.timeline.events.map(e=>'- '+markdownValue(e.label)+(e.description?'：'+markdownValue(e.description):'')).join('\n')}`:'',
   diagram?`关系图${diagram.title?'：'+markdownValue(diagram.title):''}\n\n节点：${diagram.nodes.map(n=>markdownValue(n.label)).join('、')}\n\n${diagram.edges.map(e=>'- '+markdownValue(nodes.get(e.from))+' → '+markdownValue(nodes.get(e.to))+(e.label?'：'+markdownValue(e.label):'')).join('\n')}`:'',
@@ -65,7 +65,7 @@ export function renderWorkflowItem(item, headingLevel = 3) {
   const points = item.points.length ? `<ul>${item.points.map(point => `<li>${lines(point)}</li>`).join('')}</ul>` : ''
   const textBlocks=validateTextBlocks(item.textBlocks??[]).map(b=>`<p data-text-block="${escape(b.key)}">${renderTextBlock(b)}</p>`).join('')
   const table=item.table?renderStructuredTable(item.table,{className:'workflow-script-table'}):''
-  const figure=itemFigures(item).map(f=>`<p class="workflow-script-figure">图像：${escape(f.caption)}（资料ID：${escape(f.materialId)}；输出前核验原件）</p>`).join('')
+  const figure=itemFigures(item).map(f=>`<p class="workflow-script-figure">图像：${escape((f.caption||f.description))}（资料ID：${escape(f.materialId)}；输出前核验原件）</p>`).join('')
   const chart=item.chart?`<section class="workflow-script-chart"><strong>图表：${escape(item.chart.title??(item.chart.type==='line'?'折线图':'条形图'))}${item.chart.unit?' · 单位：'+escape(item.chart.unit):''}</strong><table class="workflow-script-table">${chartRows(item.chart).map((row,i)=>`<tr>${row.map(value=>i?`<td>${escape(value)}</td>`:`<th>${escape(value)}</th>`).join('')}</tr>`).join('')}</table></section>`:''
   const timeline=item.timeline?`<section class="workflow-script-timeline"><strong>时间轴${item.timeline.title?'：'+escape(item.timeline.title):''}</strong><ol>${item.timeline.events.map(e=>`<li>${escape(e.label)}${e.description?'：'+escape(e.description):''}</li>`).join('')}</ol></section>`:''
   const diagram=item.diagram,nodes=new Map(diagram?.nodes.map(n=>[n.id,n.label])??[])

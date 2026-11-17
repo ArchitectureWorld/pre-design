@@ -4,7 +4,7 @@ import {contrast} from './accessible-theme.mjs'
 export {contrast}
 import {createHash} from 'node:crypto'
 import {z} from 'zod'
-import {SCHEMA_V2,RENDERER_V2,compositionCanvasSchema,compositionLayoutSchema,validateCompositionLayout,chooseCompositionLayout,nativeFigures,nativeChartSchema,nativeTimelineSchema,nativeDiagramSchema} from './composition-contract.mjs'
+import {SCHEMA_V2,RENDERER_V2,compositionCanvasSchema,compositionLayoutSchema,validateCompositionLayout,chooseCompositionLayout,assertCompositionCoverage,nativeFigures,nativeChartSchema,nativeTimelineSchema,nativeDiagramSchema} from './composition-contract.mjs'
 import {validateReferenceProfile} from './reference-profile.mjs'
 import {SCHEMA_V3,RENDERER_V3,nativePackageFields,validateNativeDesignPackage} from './native-design-v3.mjs'
 export {SCHEMA_V3,RENDERER_V3}
@@ -27,7 +27,7 @@ const resourceSchema=z.object({schemaVersion:z.literal(SCHEMA),name:text(100),de
 const resourceSchemaV2=resourceSchema.extend({schemaVersion:z.literal(SCHEMA_V2),canvas:compositionCanvasSchema,layouts:z.array(compositionLayoutSchema).min(1).max(24),designProfile:z.record(z.string(),z.unknown())}).strict()
 const resourceSchemaV3=resourceSchemaV2.extend(nativePackageFields).strict()
 export const nativeTextBlocksSchema=z.array(z.unknown()).max(32).superRefine((v,ctx)=>{try{validateTextBlocks(v)}catch{ctx.addIssue({code:'custom',message:'局部文字键或强调范围无效。'})}})
-export const nativeFigureSchema=z.object({materialId:z.uuid(),caption:text(160)}).strict()
+export const nativeFigureSchema=z.union([z.object({materialId:z.uuid(),caption:text(160)}).strict(),z.object({materialId:z.uuid(),caption:z.literal(''),captionStatus:z.literal('absent'),description:text(160)}).strict()])
 export const nativeFiguresSchema=z.array(nativeFigureSchema).min(1).max(6)
 export const nativeTableSchema=z.object({columns:z.array(z.string().max(100)).min(2).max(8),headerMerges:z.array(z.object({column:z.number().int().min(0).max(7),colSpan:z.number().int().min(2).max(8)}).strict()).max(4).optional(),rows:z.array(z.array(z.string().max(300)).min(2).max(8)).min(1).max(40),merges:z.array(z.object({row:z.number().int().min(0).max(39),column:z.number().int().min(0).max(7),rowSpan:z.number().int().min(1).max(40),colSpan:z.number().int().min(1).max(8)}).strict()).max(160).optional()}).strict().superRefine((t,ctx)=>{try{tableMergeMap(t)}catch{ctx.addIssue({code:'custom',message:'表格行列或合并结构无效，不得覆盖非空内容。'})}})
 export const defaultTheme=Object.freeze({background:'#f7f9fc',ink:'#24364c',accent:'#3454a0',muted:'#53647c',fontFamily:'sans',titleSize:48,bodySize:30,captionSize:18,lineHeight:1.5})
@@ -98,7 +98,7 @@ export function chooseLayout(p,item,id){
  if(item.table&&l.kind!=='table')throw fail('不能用不含表格的版式丢弃本页表格。',409)
  if(figures.length&&l.kind!=='image-left')throw fail('不能用不含图片的版式丢弃本页图片。',409)
  if(item.table&&figures.length)throw fail('本版不支持同页同时配置图片和表格，请选择 V2 组合版式。',409)
- return l
+ return assertCompositionCoverage(l,item)
 }
 export function resolvePage({page,globalPackage,globalOverrides,local,manual,resourceRefs=[]}){
  assertInstanceContent(page,{requireId:false})
@@ -111,6 +111,7 @@ export function resolvePage({page,globalPackage,globalOverrides,local,manual,res
 }
 export function exportReusable(page,name){
  if(!page.nativeLayout||![RENDERER,RENDERER_V2,RENDERER_V3].includes(page.nativeLayout.renderer))throw fail('请先应用原生版式后再保存为资源。',409)
+ assertInstanceContent(page,{requireId:false});assertCompositionCoverage(page.nativeLayout.layout,page.item)
  const p=createPackage(name);p.theme={...page.nativeLayout.theme};p.layouts=[structuredClone(page.nativeLayout.layout)];p.kind='page';p.source={kind:'project-page',parents:page.nativeLayout.resourceRefs??[],limitations:['仅保留样式和内容位置；项目正文、图片、表格、身份和原件均不复制。']}
  if([RENDERER_V2,RENDERER_V3].includes(page.nativeLayout.renderer)){p.schemaVersion=page.nativeLayout.renderer===RENDERER_V3?SCHEMA_V3:SCHEMA_V2;p.canvas={...page.nativeLayout.canvas};p.designProfile=structuredClone(page.nativeLayout.designProfile)}
  if(p.schemaVersion===SCHEMA_V3){
