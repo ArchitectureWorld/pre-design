@@ -23,7 +23,7 @@ test('only new document conversations opt into component workflow; continuing ol
  const input={text:'参考',referencePipeline:'native-v3',files}
  const emptyDb={query:async()=>({rows:[]})}
  const fresh=await createLayoutConversations(emptyDb,{},uploads).prepare({id:'owner'},input,'new',emptyDb)
- assert.equal(fresh.referenceComponentVersion,1)
+ assert.equal(fresh.referenceComponentVersion,2)
  const previous={id:'old',status:'failed',payload:{text:'旧参考',referencePipeline:'native-v3',referenceFiles:files,referenceWorkflowVersion:1,prototypeContractVersions:{'archetype-1':'legacy-image-v1'}}}
  const db={query:async sql=>({rows:sql.startsWith('SELECT id FROM jobs')?[{id:'old'}]:[previous]})}
  const conversations=createLayoutConversations(db,{isRemoved:async()=>false},uploads)

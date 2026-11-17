@@ -45,5 +45,6 @@ test('recovery options preserve explicit stage versions and scoped caps',async()
 test('real acceptance explicitly selects new component version without changing absent legacy options',async()=>{
  const {acceptanceWorkflowOptions}=await import('../../../scripts/layout-library/real-acceptance.mjs')
  assert.deepEqual(acceptanceWorkflowOptions({referenceComponentVersion:1}).payload,{referenceComponentVersion:1})
- assert.throws(()=>acceptanceWorkflowOptions({referenceComponentVersion:2}),/REFERENCE_COMPONENT_VERSION_INVALID/)
+ assert.deepEqual(acceptanceWorkflowOptions({referenceComponentVersion:2}).payload,{referenceComponentVersion:2})
+ assert.throws(()=>acceptanceWorkflowOptions({referenceComponentVersion:3}),/REFERENCE_COMPONENT_VERSION_INVALID/)
 })

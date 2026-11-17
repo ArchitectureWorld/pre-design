@@ -124,3 +124,16 @@ export function preserveRevisionProfile(value,basePackage){
  const validated=validateReferenceProfile(profile)
  return {...value,designProfile:validated,...(value.schemaVersion==='pre-design.layout-package.v3'?{designSpec:{...value.designSpec,profile:validated}}:{})}
 }
+
+/** Admission-versioned preflight. Legacy package readers deliberately do not call it. */
+export function validateProfileCapacityRoles(profile){
+ for(const a of profile.archetypes){
+  for(const [role,field]of [['body','bodyPoints'],['image','images'],['table','tableRows'],['text','textBlocks']]){
+   const capacity=a.capacity[field]??0
+   if(capacity>0&&!a.roles.includes(role)||role==='text'&&a.roles.includes(role)&&capacity<1){
+    throw Object.assign(new Error(`原型 ${a.id} 的 ${field}=${capacity} 与 ${role} 角色不一致；已在生成设计原型前停止，请核对内容角色与容量。`),{statusCode:409,code:'REFERENCE_PROFILE_CAPACITY_INVALID',details:{archetypeId:a.id,role,field,capacity}})
+   }
+  }
+ }
+ return profile
+}

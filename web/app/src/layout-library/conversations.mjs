@@ -53,7 +53,7 @@ export function createLayoutConversations(db,library,uploads){
   const retained=(retryTurn??history.at(-1))?.payload??{},contractOptions={}
   for(const key of ['referenceWorkflowVersion','prototypeContractVersions','referenceComponentVersion','referencePrototypeMappingPolicy'])if(retained[key]!==undefined)contractOptions[key]=structuredClone(retained[key])
   if(history.length&&referenceAnalysisRequired&&!retryTurn)contractOptions.referencePrototypeMappingPolicy='matching-archetypes'
-  if(!history.length&&referencePipeline==='native-v3'&&files.some(isDocument))contractOptions.referenceComponentVersion=1
+  if(!history.length&&referencePipeline==='native-v3'&&files.some(isDocument))contractOptions.referenceComponentVersion=2
   const analysisTurn=history.findLast(row=>row.result?.analysis&&row.result.id===resource?.id&&row.result.version===resource?.version)
   return {...contractOptions,mode:'conversation',conversationId:input.conversationId??jobId,name,text:input.text||'请根据上传参考生成版式。',files,
    referenceFiles,referenceIntent,referencePipeline,referenceScope,referenceFidelity,referenceAnalysisRequired,modelRole:referenceAnalysisRequired&&referenceFiles.some(f=>f.hasImages)?'vision':'parent',basePackage,providedPackage:!!input.package||history.at(-1)?.payload.providedPackage===true,

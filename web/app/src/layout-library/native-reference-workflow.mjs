@@ -76,7 +76,7 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
  const versions=payload.prototypeContractVersions===undefined?{}:payload.prototypeContractVersions
  if(!versions||typeof versions!=='object'||Array.isArray(versions)||Object.entries(versions).some(([id,version])=>(payload.referencePrototypeMappingPolicy!=='matching-archetypes'&&!analysis.profile.archetypes.some(a=>a.id===id))||!prototypeVersions.includes(version)))throw invalidContract()
  if(payload.referencePrototypeMappingPolicy==='matching-archetypes')analysis.retiredPrototypeContractIds=Object.keys(versions).filter(id=>!analysis.profile.archetypes.some(a=>a.id===id))
- analysis.prototypeContractVersions=Object.fromEntries(analysis.profile.archetypes.map(a=>[a.id,versions[a.id]??(payload.referenceComponentVersion===1?'component-bound-v3':'role-bound-v2')]))
+ analysis.prototypeContractVersions=Object.fromEntries(analysis.profile.archetypes.map(a=>[a.id,versions[a.id]??([1,2].includes(payload.referenceComponentVersion)?'component-bound-v3':'role-bound-v2')]))
  const context={inventory:analysis.inventory,observations:analysis.observations}
  const specInput=bounded({profile:analysis.profile,scope:payload.referenceScope??'deck',fidelity:payload.referenceFidelity??'standard',nativeSources:analysis.referenceBundle.sources.map(s=>({sha256:s.sha256,coverage:s.coverage,masterLayoutGraph:s.native?.masterLayoutGraph??null})),request:payload.text})
  analysis.designSpec=await stage('design-spec',specInput,[],raw=>{
@@ -117,7 +117,7 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
   if(sourceArtifacts.omitted.length)sourceSelection.omittedSourceSvg=sourceArtifacts.omitted
   // bddbd5c/d4cd215 legacy prompts placed sourceSvg before the optional slot contract.
   // Keep that exact insertion order: the checkpoint also binds the full prompt string.
-  const prototypeInput={...base(),sourceSvg,...contract,...(payload.referenceComponentVersion===1?{nativeImageCandidates:prototypePdfImageCandidates(payload.referenceFiles??[],selectedPages)}:{})}
+  const prototypeInput={...base(),sourceSvg,...contract,...([1,2].includes(payload.referenceComponentVersion)?{nativeImageCandidates:prototypePdfImageCandidates(payload.referenceFiles??[],selectedPages)}:{})}
   const prototypes=await stage('prototype-'+(index+1),bounded(prototypeInput),pageImages,raw=>{
    const {prototypes}=z.object({prototypes:z.array(nativeLayoutSchema.omit({kind:true})).min(1).max(24)}).strict().parse(raw)
    if(prototypes.some(p=>p.archetypeId!==archetype.id))throw fail('原型阶段返回了本轮未指定的页面原型。',409,'NATIVE_DESIGN_INVALID')
