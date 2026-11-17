@@ -82,3 +82,27 @@ test('native placement evidence stays private analysis and does not invalidate m
  f.payload.referenceImagePlacementVersion=2
  await assert.rejects(runReferenceWorkflow({...f,jobId:'bad',stageCheckpoints:{get:async()=>{calls.push('cache')}},runModel:model(calls)}),e=>e.code==='REFERENCE_IMAGE_PLACEMENT_VERSION_INVALID');assert.deepEqual(calls,[])
 })
+test('explicit visual semantics reuses old caches, adds only page evidence and derives caption policy',async()=>{
+ const f=fixture(),cache=new Map(),stageCheckpoints={get:async k=>cache.get(k),put:async(k,v)=>cache.set(k,v)},calls=[]
+ await runReferenceWorkflow({...f,jobId:'old',stageCheckpoints,runModel:model(calls)})
+ calls.length=0;f.payload.referenceVisualSemanticsVersion=1
+ const run=model(calls),runModel=async x=>{if(x.stage==='semantics-1'){calls.push(x.stage);return {response:{version:1,source:{fileSha256:sourceSha256,pageNumber:1},components:[{componentId:'photo',caption:'absent'}]}}}return run(x)}
+ const r=await runReferenceWorkflow({...f,jobId:'new',stageCheckpoints,runModel})
+ assert.deepEqual(calls,['semantics-1']);assert.equal(r.response.package.layouts[0].slots.find(s=>s.role==='image').style.captionPolicy,'when-present')
+ assert.equal(r.analysis.componentReviews[0].visualSemantics.visualAcceptance,'pending')
+ assert(!JSON.stringify(r.response.package).includes('"regions"'))
+ calls.length=0;await runReferenceWorkflow({...f,jobId:'cached',stageCheckpoints,runModel});assert.deepEqual(calls,[])
+})
+test('invalid visual semantic version fails before any checkpoint or request',async()=>{for(const [version,component]of [[2,3],[1,2]]){const f=fixture();f.payload.referenceVisualSemanticsVersion=version;f.payload.referenceComponentVersion=component;let accessed=0;await assert.rejects(runReferenceWorkflow({...f,jobId:'bad',runModel:async()=>accessed++,stageCheckpoints:{get:async()=>accessed++}}),e=>e.code==='REFERENCE_VISUAL_SEMANTICS_VERSION_INVALID');assert.equal(accessed,0)}})
+test('versioned platform source footer preserves profile and old caches while covering real project evidence',async()=>{
+ const f=fixture(),cache=new Map(),stageCheckpoints={get:async k=>cache.get(k),put:async(k,v)=>cache.set(k,v)},calls=[]
+ const old=await runReferenceWorkflow({...f,jobId:'old',stageCheckpoints,runModel:model(calls)});f.payload.referenceProjectSourceVersion=1;calls.length=0
+ const result=await runReferenceWorkflow({...f,jobId:'footer',stageCheckpoints,runModel:model(calls)})
+ assert.deepEqual(calls,[]);assert.deepEqual(result.analysis.profile,old.analysis.profile);assert.equal(old.response.package.layouts[0].projectSourceFooter,undefined)
+ const pkg=result.response.package,layout=pkg.layouts[0];assert.equal(layout.projectSourceFooter.provenance,'derived-project-metadata')
+ const {resolvePage}=await import('../src/layout-library/contract.mjs'),{renderNativePage}=await import('../src/layout-library/render.mjs')
+ const page={nativeAssets:{image:{dataUrl:'data:image/png;base64,eA=='}},number:1,chapterTitle:'来源测试',item:{title:'标题',paragraphs:[],points:[],textBlocks:[{key:'label',text:'保留文字'}],figures:[{materialId:'00000000-0000-4000-8000-000000000001',caption:'合成图片'}],evidenceIndexes:[0,2]}}
+ page.nativeLayout=resolvePage({page,globalPackage:pkg});assert.match(renderNativePage(page),/资料 \[1\] \[3\]/)
+ assert.throws(()=>resolvePage({page,globalPackage:old.response.package}),/覆盖|版式/)
+ f.payload.referenceProjectSourceVersion=2;await assert.rejects(runReferenceWorkflow({...f,jobId:'bad',stageCheckpoints:{get:async()=>calls.push('cache')},runModel:model(calls)}),e=>e.code==='REFERENCE_PROJECT_SOURCE_VERSION_INVALID');assert.deepEqual(calls,[])
+})

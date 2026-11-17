@@ -93,7 +93,7 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
    const observation=componentSourceForArchetype(analysis.profile,archetype,analysis.componentObservations)
    const image=images.find(image=>{const file=analysis.inventory.files.find(f=>image.fileId?f.id===image.fileId:f.name===image.name);return file?.sha256===observation.source.fileSha256&&(image.page??1)===observation.source.pageNumber})
    if(!image)throw fail('组件来源缺少本轮已核验图像。',409,'REFERENCE_COMPONENT_INVALID')
-   const result=await stage('adapt-'+(index+1),bounded({profile:analysis.profile,targetArchetypeId:archetype.id,componentObservation:observation,adaptationJsonSchema:componentAdaptationSchema()}),[image],raw=>adaptComponentProposal({raw,profile:analysis.profile,archetype,observation,index,titleReuse:payload.referenceTitleReuseVersion===1,contentFitPolicy:payload.referenceContentFitPolicyVersion===1}))
+   const result=await stage('adapt-'+(index+1),bounded({profile:analysis.profile,targetArchetypeId:archetype.id,componentObservation:observation,adaptationJsonSchema:componentAdaptationSchema()}),[image],raw=>adaptComponentProposal({raw,profile:analysis.profile,archetype,observation,index,titleReuse:payload.referenceTitleReuseVersion===1,contentFitPolicy:payload.referenceContentFitPolicyVersion===1,projectSourceFooter:payload.referenceProjectSourceVersion===1,visualSemantics:payload.referenceVisualSemanticsVersion===1?analysis.componentVisualSemantics.find(v=>v.source.fileSha256===observation.source.fileSha256&&v.source.pageNumber===observation.source.pageNumber):undefined}))
    analysis.prototypes.push(result.layout)
    analysis.componentReviews.push({...result.review,archetypeId:archetype.id})
    analysis.prototypeSources.push({archetypeId:archetype.id,selectionMethod:'single-observed-component-page',selectedPages:[observation.source],representativenessGuaranteed:false})
@@ -131,7 +131,7 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
   // Keep that exact insertion order: the checkpoint also binds the full prompt string.
   const prototypeInput={...base(),sourceSvg,...contract,...([1,2,3].includes(payload.referenceComponentVersion)?{nativeImageCandidates:prototypePdfImageCandidates(payload.referenceFiles??[],selectedPages)}:{})}
   const prototypes=await stage('prototype-'+(index+1),bounded(prototypeInput),pageImages,raw=>{
-   const {prototypes}=z.object({prototypes:z.array(nativeLayoutSchema.omit({kind:true})).min(1).max(24)}).strict().parse(raw)
+   const {prototypes}=z.object({prototypes:z.array(nativeLayoutSchema.omit({kind:true,projectSourceFooter:true})).min(1).max(24)}).strict().parse(raw)
    if(prototypes.some(p=>p.archetypeId!==archetype.id))throw fail('原型阶段返回了本轮未指定的页面原型。',409,'NATIVE_DESIGN_INVALID')
    if(prototypes.some(p=>p.slots.some(slot=>!archetype.roles.includes(slot.role))))throw fail('原型槽位包含目标原型未授权的角色。',409,'NATIVE_DESIGN_INVALID')
    return prototypes.map(p=>({...p,prototypeSvg:sanitizePrototypeSvg(p.prototypeSvg,{canvas:analysis.profile.designSystem.canvas})}))
@@ -144,6 +144,8 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
   pkg.source.limitations.push('逐组件自动候选待人工视觉审阅；参数样式为派生适配，图片为可替换占位，不能证明全部特征还原或共享许可。')
   for(const review of analysis.componentReviews)if(review.contentFitPolicy?.status==='unavailable')pkg.source.limitations.push('内容适配策略不可用：缺少可兼容的观察父组范围，保留固定版式，不自动扩大为整页。')
   for(const review of analysis.componentReviews)if(review.titleReuse)pkg.source.limitations.push('标题采用可复用宽度派生，保留源位置，不缩小字体或截断；容量'+review.titleReuse.maxTitleCharacters+'字为保守估计，仍须真实内容浏览器试排；并非原稿标题几何还原。')
+  if(payload.referenceProjectSourceVersion===1)pkg.source.limitations.push('底部项目来源栏为平台派生，用于完整显示当前项目引用，不是原稿提取特征；不移动原组件，没有独立空白则拒绝生成，仍需真实内容试排。')
+  if(payload.referenceVisualSemanticsVersion===1)pkg.source.limitations.push('视觉语义v1仅从页面图像推导列表与图注策略；不自动转录强调词或生成文字绑定。未知、未映射强调和整体视觉均待人工审阅，已提供图注不会移除。')
   pkg.fidelityFeatures=pkg.layouts.flatMap((layout,index)=>componentFidelityFeatures(layout,analysis.componentReviews[index],componentSourceForArchetype(analysis.profile,analysis.profile.archetypes.find(a=>a.id===layout.archetypeId),analysis.componentObservations)))
   validatePackage(pkg)
  }

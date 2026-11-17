@@ -1,3 +1,5 @@
+import {deriveProjectSourceFooter} from './project-source-footer.mjs'
+import {proposeVisualPresentation} from './reference-component-semantics.mjs'
 import {deriveContentFitPolicy} from './content-fit-policy.mjs'
 import {deriveTitleReuse} from './title-reuse.mjs'
 import {referenceProfileSchema} from './reference-profile.mjs'
@@ -47,11 +49,16 @@ const schema=z.object({
  decorations:z.array(z.object({componentId:shortId,shape:z.enum(['rect','diamond']),fill:z.string().regex(/^#[0-9a-fA-F]{6}$/),provenance:z.literal('derived-adaptation')}).strict()).max(64),
  componentStyles:z.record(shortId,modelStyleSchema)
 }).strict()
-export function adaptComponentProposal({raw,profile,archetype,observation,index,titleReuse=false,contentFitPolicy=false}){
+export function adaptComponentProposal({raw,profile,archetype,observation,index,titleReuse=false,contentFitPolicy=false,visualSemantics,projectSourceFooter=false}){
  const input=schema.parse(raw),system=profile.designSystem,theme=deriveReadableTheme({...system.colors,...system.typography}).theme
  if((input.maxTableRows??0)>archetype.capacity.tableRows)fail()
  const reuse=titleReuse===true?deriveTitleReuse({observation:plain(observation),input,canvas:system.canvas,rightMargin:system.spacing.margin}):null
- const result=adaptObservedComponents({...input,...(reuse?{adjustments:reuse.adjustments,maxTitleCharacters:reuse.maxTitleCharacters}:{}),observation:plain(observation),allowedSources:[observation.source],canvas:system.canvas,theme,id:'component-page-'+(index+1),label:'逐组件提取 · 待视觉审阅',archetypeId:archetype.id})
+ const presentation=visualSemantics?proposeVisualPresentation({version:visualSemantics.version,source:visualSemantics.source,components:visualSemantics.components},plain(observation),[observation.source]):null
+ const componentStyles=structuredClone(input.componentStyles)
+ for(const hint of presentation?.hints??[])componentStyles[hint.componentId]={...(componentStyles[hint.componentId]??{}),...hint.style}
+ const result=adaptObservedComponents({...input,componentStyles,...(reuse?{adjustments:reuse.adjustments,maxTitleCharacters:reuse.maxTitleCharacters}:{}),observation:plain(observation),allowedSources:[observation.source],canvas:system.canvas,theme,id:'component-page-'+(index+1),label:'逐组件提取 · 待视觉审阅',archetypeId:archetype.id})
+ if(projectSourceFooter){result.layout=deriveProjectSourceFooter(result.layout,system.canvas,theme,observation);result.review.projectSourceFooter={version:1,provenance:'derived-project-metadata',visualAcceptance:'pending'}}
+ if(presentation)result.review.visualSemantics=presentation
  if(reuse)result.review.titleReuse=reuse.review
  if(contentFitPolicy===true){
   try{const policy=deriveContentFitPolicy({observation:plain(observation),allowedSources:[observation.source],layout:result.layout});if(policy)result.layout.contentAdaptationPolicy=policy;result.review.contentFitPolicy={status:policy?'explicit-preview-available':'unavailable',reason:policy?'source-parent-bounds':'no-grouped-text'}}

@@ -58,3 +58,9 @@ test('explicit new component request selects owned real pages without changing o
  const ordinary=await conversations.prepare({id:'owner'},{text:'ordinary',files,referencePipeline:'native-v3'},'default',db)
  assert.equal(ordinary.referenceImagePlacementVersion,undefined);assert.equal(ordinary.referenceComponentVersion,2);assert.equal(ordinary.referenceComponentSelection,undefined)
 })
+test('visual semantics requires explicit new component opt-in and never upgrades ordinary uploads',async()=>{
+ const files=workflowFixture(1).payload.referenceFiles,db={query:async()=>({rows:[]})},uploads={resolveFiles:async(_a,f)=>f??[],validateImageBudget:async()=>{}},conversations=createLayoutConversations(db,{},uploads),input={text:'synthetic',files,referencePipeline:'native-v3',referenceExtraction:'components',componentPages:[1]}
+ assert.equal((await conversations.prepare({id:'owner'},input,'old',db)).referenceVisualSemanticsVersion,undefined)
+ assert.equal((await conversations.prepare({id:'owner'},{...input,referenceVisualSemantics:true},'new',db)).referenceVisualSemanticsVersion,1)
+ await assert.rejects(conversations.prepare({id:'owner'},{...input,referenceExtraction:undefined,referenceVisualSemantics:true},'invalid',db),e=>e.code==='REFERENCE_VISUAL_SEMANTICS_SELECTION_INVALID')
+})

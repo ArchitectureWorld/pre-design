@@ -1,3 +1,4 @@
+import {projectSourceFooterSchema,validateProjectSourceFooter} from './project-source-footer.mjs'
 import {contentFitPolicySchema,validateContentFitPolicy} from './content-fit-policy.mjs'
 import {decorativeAssetSchema,decorationSchema,validateDecorativeAssets} from './decoration-assets.mjs'
 import {validateFidelityFeatures} from './fidelity-assessment.mjs'
@@ -13,7 +14,7 @@ export const COMPILER_V3='pre-design-native-compiler-v3.0'
 export const UPSTREAM_REVISION='3af3e8ef774c4d67ee57e1306d9256d08c9ee1bf'
 const count=max=>z.number().int().min(0).max(max)
 export const contentFitRulesSchema=z.object({overflow:z.literal('reject'),maxTextBlocks:count(32).optional(),maxTextCharacters:count(50000).optional(),maxTitleCharacters:count(2000),maxClaimCharacters:count(10000),maxBodyPoints:count(64),maxBodyCharacters:count(50000),maxImages:count(6),maxTableRows:count(40),maxTableColumns:count(8)}).strict()
-export const nativeLayoutSchema=compositionLayoutSchema.extend({contentAdaptationPolicy:contentFitPolicySchema.optional(),decorations:z.array(decorationSchema).max(16).optional(),prototypeSvg:z.string().min(1).max(512000),contentFitRules:contentFitRulesSchema}).strict()
+export const nativeLayoutSchema=compositionLayoutSchema.extend({projectSourceFooter:projectSourceFooterSchema.optional(),contentAdaptationPolicy:contentFitPolicySchema.optional(),decorations:z.array(decorationSchema).max(16).optional(),prototypeSvg:z.string().min(1).max(512000),contentFitRules:contentFitRulesSchema}).strict()
 const themeDerivation=z.object({key:z.enum(['ink','muted','accent']),source:z.string().regex(/^#[0-9a-fA-F]{6}$/),derived:z.string().regex(/^#[0-9a-fA-F]{6}$/),background:z.string().regex(/^#[0-9a-fA-F]{6}$/),minimum:z.union([z.literal(3),z.literal(4.5)]),method:z.literal('rgb-endpoint-minimum-v1'),reason:z.literal('text-contrast')}).strict()
 export const nativePackageFields={decorativeAssets:z.array(decorativeAssetSchema).min(1).max(32).optional(),fidelityFeatures:z.array(z.unknown()).min(1).max(256).optional(),themeDerivations:z.array(themeDerivation).min(1).max(3).optional(),schemaVersion:z.literal(SCHEMA_V3),layouts:z.array(nativeLayoutSchema).min(1).max(24),designSpec:designSpecSchema,compilerVersion:z.literal(COMPILER_V3),upstreamRevision:z.literal(UPSTREAM_REVISION),rendererCompatibility:z.tuple([z.literal(RENDERER_V3)]),validationReceipts:z.array(z.object({kind:z.enum(['native-schema','svg-safety']),version:z.literal(COMPILER_V3),status:z.literal('passed')}).strict()).length(2)}
 const invalid=message=>Object.assign(new Error(message),{statusCode:409,code:'NATIVE_DESIGN_INVALID'})
@@ -36,10 +37,11 @@ export function validateNativeDesignPackage(p,context={}){
    const matches=id=>{if(visited.has(id))return false;visited.add(id);const e=byId.get(id);return !!e&&(e.fileSha256===source.fileSha256&&e.pageNumber===source.pageNumber||(e.dependsOn??[]).some(matches))}
    if(!a.evidenceIds.some(matches))throw invalid('适配策略来源必须属于当前原型证据页。')
   }
-  const roles=new Set(layout.slots.map(s=>s.role))
+  if(layout.projectSourceFooter)validateProjectSourceFooter(layout,p.canvas)
+  const roles=new Set(layout.slots.filter(s=>!(layout.projectSourceFooter&&s.id===layout.projectSourceFooter.slotId)).map(s=>s.role))
   if(a.roles.some(r=>!roles.has(r))||[...roles].some(r=>!a.roles.includes(r)))throw invalid('原生原型槽位没有完整匹配设计规范。')
   if(profile.intent==='structure'&&a.regions){
-   const unmatched=[...layout.slots]
+   const unmatched=layout.slots.filter(s=>!(layout.projectSourceFooter&&s.id===layout.projectSourceFooter.slotId))
    for(const region of a.regions){
     const index=unmatched.findIndex(slot=>slot.role===region.role&&['x','y','w','h'].every(key=>Math.abs(slot.rect[key]-region.rect[key])<=.000001))
     if(index<0)throw invalid('结构迁移必须保留设计规范声明的具体内容区域。')
