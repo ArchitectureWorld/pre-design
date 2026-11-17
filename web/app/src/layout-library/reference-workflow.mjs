@@ -186,6 +186,7 @@ const contracts={
  * analysis belongs only to the owning job, never to the reusable package. */
 export async function runReferenceWorkflow({jobId,payload,images=[],policy,signal,onEvent=()=>{},runModel,skill='',loadArtifact,stageCheckpoints,loadImageBatch,onCoverage=()=>{},stageOutputTokenLimits,stopAfterProfile=false}){
  validateStageOutputLimits(stageOutputTokenLimits)
+ if(payload.referenceImagePlacementVersion!==undefined&&(payload.referenceImagePlacementVersion!==1||payload.referenceComponentVersion!==3||payload.referencePipeline!=='native-v3'))throw fail('未知PDF摆放证据版本。',409,'REFERENCE_IMAGE_PLACEMENT_VERSION_INVALID')
  if(payload.referencePrototypeMappingPolicy!==undefined&&payload.referencePrototypeMappingPolicy!=='matching-archetypes')throw fail('未知原型版本继承策略。',409,'PROTOTYPE_CONTRACT_INVALID')
  if(payload.referenceContentFitPolicyVersion!==undefined&&(payload.referenceContentFitPolicyVersion!==1||payload.referenceComponentVersion!==3))throw fail('未知内容适配策略版本，未读取检查点或调用模型。',409,'REFERENCE_CONTENT_FIT_VERSION_INVALID')
  if(payload.referenceTitleReuseVersion!==undefined&&(payload.referenceTitleReuseVersion!==1||payload.referenceComponentVersion!==3))throw fail('未知标题适配版本，未读取检查点或调用模型。',409,'REFERENCE_TITLE_REUSE_VERSION_INVALID')
@@ -193,6 +194,7 @@ export async function runReferenceWorkflow({jobId,payload,images=[],policy,signa
  const workflowVersion=payload.referenceWorkflowVersion===undefined?2:payload.referenceWorkflowVersion
  if(![1,2].includes(workflowVersion))throw fail('未知参考工作流版本，未读取检查点或调用模型。',409,'REFERENCE_WORKFLOW_VERSION_INVALID')
  const analysis={schemaVersion:payload.referencePipeline==='native-v3'?'pre-design.reference-analysis.v3':'pre-design.reference-analysis.v2',intent:payload.referenceIntent??payload.basePackage?.designProfile?.intent??'style',inventory:null,observations:[],limitations:[]}
+ if(payload.referenceImagePlacementVersion===1)analysis.nativeImagePlacements=structuredClone(payload.referenceImagePlacementEvidence??{version:1,status:'unavailable',reason:'not-collected',visibility:'private',shareAllowed:false})
  const execution={scope:'layout-library',method:payload.referencePipeline==='native-v3'?'reference-workflow-v3':'reference-workflow-v2',jobId,requestedPolicyRevision:policy?.revision,stages:[],outcome:'running',failure:null}
  let current
  const check=()=>signal?.throwIfAborted()

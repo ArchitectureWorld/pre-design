@@ -72,3 +72,13 @@ test('versioned title reuse derives only opted-in results and leaves old cached 
 test('content-fit version rejects unsupported or legacy combinations before model and cache access',async()=>{
  for(const [version,component]of [[2,3],[1,2],[0,3]]){const f=fixture();f.payload.referenceContentFitPolicyVersion=version;f.payload.referenceComponentVersion=component;let accessed=0;await assert.rejects(runReferenceWorkflow({...f,jobId:'bad-fit',runModel:async()=>{accessed++},stageCheckpoints:{get:async()=>{accessed++}}}),e=>e.code==='REFERENCE_CONTENT_FIT_VERSION_INVALID');assert.equal(accessed,0)}
 })
+test('native placement evidence stays private analysis and does not invalidate model checkpoints',async()=>{
+ const cache=new Map(),stageCheckpoints={get:async k=>cache.get(k),put:async(k,v)=>cache.set(k,v)},calls=[],f=fixture()
+ await runReferenceWorkflow({...f,jobId:'old',stageCheckpoints,runModel:model(calls)});calls.length=0
+ f.payload.referenceImagePlacementVersion=1;f.payload.referenceImagePlacementEvidence={version:1,status:'unavailable',reason:'unsupported-or-unreadable',visibility:'private',shareAllowed:false}
+ const r=await runReferenceWorkflow({...f,jobId:'new',stageCheckpoints,runModel:model(calls)})
+ assert.deepEqual(r.analysis.nativeImagePlacements,f.payload.referenceImagePlacementEvidence);assert.deepEqual(calls,[])
+ assert(!JSON.stringify(r.response.package).includes('nativeImagePlacements'))
+ f.payload.referenceImagePlacementVersion=2
+ await assert.rejects(runReferenceWorkflow({...f,jobId:'bad',stageCheckpoints:{get:async()=>{calls.push('cache')}},runModel:model(calls)}),e=>e.code==='REFERENCE_IMAGE_PLACEMENT_VERSION_INVALID');assert.deepEqual(calls,[])
+})

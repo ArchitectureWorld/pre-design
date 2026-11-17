@@ -1,3 +1,4 @@
+import {enrichPdfPlacementEvidence} from './pdf-placement-enrichment.mjs'
 import {selectComponentReferences} from './component-reference-selection.mjs'
 import {randomUUID,createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
@@ -92,6 +93,8 @@ export function createLayoutJobs({db,platform,workers,library,uploads,serial,con
     job.payload={...job.payload,referenceFiles:selected.files};images=selected.images
     await db.query("UPDATE jobs SET payload=$2 WHERE id=$1 AND status='running'",[job.id,job.payload])
    }
+   job.payload=await enrichPdfPlacementEvidence({payload:job.payload,actor,uploads,signal})
+   if(job.payload.referenceImagePlacementVersion!==undefined)await db.query("UPDATE jobs SET payload=$2 WHERE id=$1 AND status='running'",[job.id,job.payload])
    const stageCheckpoints=lazy?(await (checkpointStores??=createReferenceCheckpointStore(db)))(actor):undefined
    let newStageCalls=0
    const runModel=async input=>{if(++newStageCalls>60)throw fail('本轮已达到60次阶段调用上限，已保存完成检查点。',429,'REFERENCE_STAGE_BUDGET');return workers.runLayoutReference({...input,signal:AbortSignal.any([signal,AbortSignal.timeout(180000)])})}
