@@ -49,3 +49,7 @@ test('degenerate image transform and malformed PDF are rejected without partial 
  const invalid=Buffer.from('%PDF-1.7\nnot a PDF')
  await assert.rejects(api.extractPdfImagePlacements({bytes:invalid,sourceSha256:createHash('sha256').update(invalid).digest('hex'),selectedPages:[1]}),e=>e.code==='PDF_PLACEMENTS_PARSE')
 })
+test('actual copy-restricted PDF stops before native inspection; permissive PDF remains supported',async()=>{
+ const {readFile}=await import('node:fs/promises')
+ for(const name of ['copy-denied','copy-allowed','copy-unknown']){const bytes=await readFile(new URL('./fixtures/pdf-permissions/'+name+'.pdf',import.meta.url)),input={bytes,sourceSha256:createHash('sha256').update(bytes).digest('hex'),selectedPages:[1]};if(name!=='copy-allowed')await assert.rejects(api.extractPdfImagePlacements(input),e=>e.code==='PDF_PLACEMENTS_COPY_RESTRICTED');else assert.equal((await api.extractPdfImagePlacements(input)).pages[0].occurrences.length,0)}
+})

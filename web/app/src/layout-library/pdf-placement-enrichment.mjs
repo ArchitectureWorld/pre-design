@@ -27,7 +27,7 @@ export async function enrichPdfPlacementEvidence({payload,actor,uploads,signal,e
   }catch(error){
    signal?.throwIfAborted()
    if(error?.name==='AbortError')throw error
-   return unavailable(payload,error?.code==='PDF_PLACEMENTS_TIMEOUT'?'timeout':'unsupported-or-unreadable')
+   return unavailable(payload,error?.code==='PDF_PLACEMENTS_COPY_RESTRICTED'?'copy-restricted':error?.code==='PDF_PLACEMENTS_TIMEOUT'?'timeout':'unsupported-or-unreadable')
   }
  }finally{active=false}
 }

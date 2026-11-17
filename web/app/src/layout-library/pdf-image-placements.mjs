@@ -23,10 +23,15 @@ export async function extractPdfImagePlacements({bytes,sourceSha256,selectedPage
 const matrix=m=>{if(!(Array.isArray(m)||m instanceof Float32Array||m instanceof Float64Array)||m.length!==6||m.some(x=>!Number.isFinite(x)||Math.abs(x)>1e9))throw fail('PDF_PLACEMENTS_GEOMETRY');return Array.from(m)}
 const mul=(a,b)=>matrix([a[0]*b[0]+a[2]*b[1],a[1]*b[0]+a[3]*b[1],a[0]*b[2]+a[2]*b[3],a[1]*b[2]+a[3]*b[3],a[0]*b[4]+a[2]*b[5]+a[4],a[1]*b[4]+a[3]*b[5]+a[5]])
 async function extract(input){
- const {getDocument,OPS}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+ const {getDocument,OPS,PermissionFlag}=await import('pdfjs-dist/legacy/build/pdf.mjs')
  const task=getDocument({data:input.bytes,verbosity:0,isEvalSupported:false,useSystemFonts:false,disableFontFace:true,useWorkerFetch:false,stopAtErrors:true,maxImageSize:16000000})
  try {
-  const doc=await task.promise,pages=[];let operators=0,count=0
+  const doc=await task.promise,permissions=await doc.getPermissions(),pages=[];
+  if(permissions===null){
+   const metadata=await doc.getMetadata()
+   if(metadata?.info?.EncryptFilterName!==null)throw fail('PDF_PLACEMENTS_COPY_RESTRICTED')
+  }else if(!(permissions instanceof Set)||!permissions.has(PermissionFlag.COPY))throw fail('PDF_PLACEMENTS_COPY_RESTRICTED')
+  let operators=0,count=0
   for(const pageNumber of input.selectedPages){
    if(pageNumber>doc.numPages)throw fail('PDF_PLACEMENTS_PAGE')
    const page=await doc.getPage(pageNumber),viewport=page.getViewport({scale:1}),list=await page.getOperatorList()

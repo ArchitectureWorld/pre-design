@@ -45,3 +45,7 @@ test('busy enrichment never queues raw downloads, releases after parser failure'
  const next=await run({payload:payload(),actor:{id:'b'},uploads,extract:async()=>{throw Error('failed')}})
  assert.equal(next.referenceImagePlacementEvidence.reason,'unsupported-or-unreadable');assert.equal(downloads,2)
 })
+test('copy denial remains unavailable with a bounded reason and no native evidence',async()=>{
+ const result=await run({payload:payload(),actor:{id:'x'},uploads:{download:async()=>({data:bytes})},extract:async()=>{throw Object.assign(Error('blocked'),{code:'PDF_PLACEMENTS_COPY_RESTRICTED'})}})
+ assert.equal(result.referenceImagePlacementEvidence.status,'unavailable');assert.equal(result.referenceImagePlacementEvidence.reason,'copy-restricted');assert.equal(result.referenceImagePlacementEvidence.evidence,undefined)
+})

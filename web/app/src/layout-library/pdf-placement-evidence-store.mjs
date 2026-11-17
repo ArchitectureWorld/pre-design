@@ -21,7 +21,7 @@ export async function readPdfPlacementEvidence(db,{ownerId,fileId,sourceSha256,p
   if(!e)return summary(sourceSha256,page,'not-collected')
   const invalid=()=>summary(sourceSha256,page,'unavailable',{reason:'invalid-evidence'})
   if(e.version!==1||e.visibility!=='private'||e.shareAllowed!==false)return invalid()
-  if(e.status==='unavailable')return summary(sourceSha256,page,'unavailable',{reason:['busy','timeout','not-pdf','unsupported-or-unreadable'].includes(e.reason)?e.reason:'unknown'})
+  if(e.status==='unavailable')return summary(sourceSha256,page,'unavailable',{reason:['busy','timeout','not-pdf','unsupported-or-unreadable','copy-restricted'].includes(e.reason)?e.reason:'unknown'})
   const native=e.evidence
   if(e.status!=='available'||native?.version!=='pre-design.pdf-image-placements.v1'||native.sourceSha256!==sourceSha256||native.shareAllowed!==false||native.evidenceKind!=='native-image-placement'||native.coverage!=='operator-list-only'||!Array.isArray(native.pages)||native.pages.length>6)return invalid()
   const matching=native.pages.filter(p=>p.page===page)
