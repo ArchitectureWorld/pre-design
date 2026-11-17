@@ -13,7 +13,7 @@ export function validateFidelityFeatures(pkg){
   for(const id of a?.evidenceIds??[])visit(id)
   if(!pages.size)for(const id of pkg.designProfile?.designSystem?.evidenceIds??[])visit(id)
   if(!layout||!f.source||Object.keys(f.source).some(k=>!['sha256','page'].includes(k))||!/^[a-f0-9]{64}$/.test(f.source.sha256??'')||!Number.isSafeInteger(f.source.page)||f.source.page<1||!pages.has(`${f.source.sha256}:${f.source.page}`))bad()
-  if(!fidelityFeatures.includes(f.feature)||!nonempty(f.observed,2000)||!['missing','approximate','derived','represented'].includes(f.representation)||!['none','unknown','text','vector','replaceable-image','structured-data'].includes(f.editability))bad()
+  if(!fidelityFeatures.includes(f.feature)||!nonempty(f.observed,2000)||!['missing','approximate','derived','represented','unverified'].includes(f.representation)||!['none','unknown','text','vector','replaceable-image','structured-data'].includes(f.editability))bad()
   if(f.evidenceKind!==undefined&&!['native-text','vector','image','ocr','inferred'].includes(f.evidenceKind))bad()
   if(f.reason!==undefined&&!nonempty(f.reason,2000)||f.representation!=='represented'&&!nonempty(f.reason,2000))bad()
   if(!Array.isArray(f.slotIds)||f.slotIds.length>32||new Set(f.slotIds).size!==f.slotIds.length||f.slotIds.some(id=>!layout.slots.some(s=>s.id===id)))bad()
@@ -31,7 +31,7 @@ export function assessFidelity(pkg){
 }
 export function fidelityAssessmentHtml(pkg){
  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
- const a=assessFidelity(pkg),names={texture:'纸纹/材质',typography:'字体',decoration:'装饰',hierarchy:'层次',color:'色彩','image-group':'图组','rich-text':'局部强调','table-structure':'表格结构',spacing:'留白'},states={missing:'缺失',approximate:'近似',derived:'派生',represented:'已有表现，待对照'},edits={unknown:'编辑能力待核对',none:'不可编辑',text:'文字可编辑',vector:'矢量可编辑','replaceable-image':'图像可替换','structured-data':'结构化数据可编辑'}
+ const a=assessFidelity(pkg),names={texture:'纸纹/材质',typography:'字体',decoration:'装饰',hierarchy:'层次',color:'色彩','image-group':'图组','rich-text':'局部强调','table-structure':'表格结构',spacing:'留白'},states={unverified:'未逐项核对',missing:'缺失',approximate:'近似',derived:'派生',represented:'已有表现，待对照'},edits={unknown:'编辑能力待核对',none:'不可编辑',text:'文字可编辑',vector:'矢量可编辑','replaceable-image':'图像可替换','structured-data':'结构化数据可编辑'}
  const evidenceKinds={'native-text':'原生文字',vector:'矢量',image:'图像',ocr:'OCR（不证明原字体）',inferred:'推断'}
  return `<section data-fidelity-assessment><h4>${a.features.length?'视觉特征与复用待核对':'视觉还原未评估'}</h4><p>页面无溢出不代表视觉还原合格；组件可编辑也不代表与原页一致。未记录的特征视为未知，不计算自动还原分数。</p>${a.features.map(f=>`<p>${esc(pkg.layouts.find(l=>l.id===f.layoutId)?.label)} · 来源 SHA-256 ${esc(f.source.sha256)} · 原页 ${f.source.page} · ${esc(evidenceKinds[f.evidenceKind]??'证据类型未知')} · ${esc(names[f.feature])}：${esc(f.observed)}；${esc(states[f.representation])}；${esc(edits[f.editability])}${f.reason?'。原因：'+esc(f.reason):''}。</p>`).join('')}</section>`
 }

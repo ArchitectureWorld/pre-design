@@ -165,7 +165,7 @@ export function createLayoutJobs({db,platform,workers,library,uploads,serial,con
   if(!previous)throw fail('任务不存在。',404)
   if(!['failed','interrupted','cancelled'].includes(previous.status))throw fail('此任务仍在运行或已经生成版式。',409)
   const p=previous.payload
-  return enqueue(req,{requestId:body.requestId,name:p.name,text:p.text,allowModel:true,mode:'conversation',conversationId:p.conversationId??req.params.jobId,
+  return enqueue(req,{retrySourceJobId:req.params.jobId,requestId:body.requestId,name:p.name,text:p.text,allowModel:true,mode:'conversation',conversationId:p.conversationId??req.params.jobId,
    resourceId:p.baseResource?.id,resourceVersion:p.baseResource?.version,package:p.basePackage,files:p.files,selection:p.selection,referenceIntent:p.referenceIntent,referencePipeline:p.referencePipeline,referenceScope:p.referenceScope,referenceFidelity:p.referenceFidelity,...(p.annotationIds?{annotationIds:p.annotationIds,annotationRevisions:p.annotationRevisions,packageHash:p.packageHash}:{})})
  }
  async function cancel(req){

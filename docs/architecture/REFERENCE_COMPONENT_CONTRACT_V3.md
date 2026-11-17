@@ -1,0 +1,21 @@
+# 局部文字组件契约（显式启用 component-bound-v3）
+
+既有任务的阶段输入与检查点必须保持原契约版本。只有 payload 中对应 archetypeId 显式选择 `prototypeContractVersions: {"archetype-id":"component-bound-v3"}` 时使用新增角色约束；未启用的任务不宣称已经升级。
+
+- Profile 的 `roles` 可包含 `text`，`capacity.textBlocks` 声明实际独立文字块数。Design Spec 的 content-slot 可用同名角色。
+- 每个 `text` 槽必须有唯一 `binding`，绑定项目 `item.textBlocks[].key`；`purpose` 为 label/heading/subheading/body/conclusion。不得用全页 title 或 source 充当卡片标题。`binding/purpose` 不适用于其他角色，text 不允许 index/range。
+- 原型 `contentFitRules` 的 `maxTextBlocks/maxTextCharacters` 应覆盖声明的局部文字容量；不能以删除正文、截断段落或绘制文字路径获得通过。实际原文由用户显式映射，未映射内容仍须保留。
+- 可用受控 fontFamily（sans/serif/calligraphic-fallback）、fontSize、letterSpacing、lineHeight、emphasisColor；以本阶段实际 JSON Schema 上下限为准。字体替代是适配，不是原字体提取。表格的 tableDensity/tableGrid/tableColumnWidths 也不证明源表格合并关系已恢复。
+- 本链尚未提供自动 PDF 装饰对象目录。不能凭视觉猜测 sha256、对象号或证据类型，不能生成 base64 图像冒称源对象。受控 PNG 资产能力存在但仍需独立提取、筛选和具体使用依据；未知权利默认不共享。
+- 阶段 fixture 通过仅验证协议、编译与内容留存，不验证远端模型识别质量；真实视觉质量仍以原页对照及用户判断为准。
+
+本说明不注入旧任务的共享 skill/prompt；保持既有阶段检查点输入。后续启用通用自动化版本时须显式版本化提示与迁移。
+
+## 新上传接入（后续实现）
+新建 native-v3 文档会话由服务端入队时持久记录 `referenceComponentVersion:1`，以该版本选择 component-bound-v3 并补充 Profile/Design Spec/原型提示。旧会话和失败重试继承已存版本（缺省仍是旧契约），不按当前日期推断升级；老任务的共享 skill 与阶段提示保持不变。
+
+PDF 上传解析增加私有原生图像清单：采用 Poppler `pdfimages -list`，绑定源 SHA、页码和页内稳定序号，仅输出原生对象的尺寸和主体对象身份。mask/smask 行的对象号属于关联主体，不冒称遮罩对象号。续读以分页记录合并；目录缺失明确 unavailable。模型每个实际参考页最多接收 32 个候选元数据，并披露省略数量，默认无选中资产、无共享权限。不包含原生对象像素，不是自动装饰抽取完成。
+
+新版本编译自动保留被 Profile 引用的受限图像观察事实（每版式最多 10 项），以来源 SHA/页码/事实 ID 显示，统一标记“未逐项核对”和“编辑能力待核对”。它不是模型视觉分数，也不将图像观察冒称原生文字、矢量或 OCR。原件业务文字不进入此清单。实际原生字体、文字坐标与对象像素提取、装饰/业务内容筛选和逐项授权仍待实现。
+
+续轮重新分析记录 `matching-archetypes` 策略：匹配的新旧原型保留旧版本，退休 ID 只记录审计而不再约束新 Profile；未匹配的新原型采用该任务默认契约。旧已持久任务没有此策略时仍沿原严格校验。重试由内部原任务 ID 精确继承版本字段，不取最新一轮版本；这只保证版本选择，不保证重试时会话材料/历史上下文与原任务完全相同，也不承诺原检查点必然命中。公开 API 拒绝注入这些内部字段。
