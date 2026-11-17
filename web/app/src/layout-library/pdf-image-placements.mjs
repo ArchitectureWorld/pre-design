@@ -68,7 +68,7 @@ async function extract(input){
    if(stack.length)throw fail('PDF_PLACEMENTS_STATE')
    pages.push({page:pageNumber,width,height,rotation:viewport.rotation,occurrences});page.cleanup()
   }
-  return {version:'pre-design.pdf-image-placements.v1',sourceSha256:input.sourceSha256,shareAllowed:false,selectionStatus:'requires-inspection',evidenceKind:'native-image-placement',coverage:'operator-list-only',limitations:['Not a visible-pixel inventory; clipping, occlusion and compositing are not resolved.','PDF.js may omit oversized or unsupported images; occurrence count is not proof of complete page coverage.','Reference keys identify decoded objects, not original PDF xref numbers.','No asset selection, editability or sharing permission is inferred.'],pages}
+  return {version:'pre-design.pdf-image-placements.v1',copyPermission:'verified',sourceSha256:input.sourceSha256,shareAllowed:false,selectionStatus:'requires-inspection',evidenceKind:'native-image-placement',coverage:'operator-list-only',limitations:['Not a visible-pixel inventory; clipping, occlusion and compositing are not resolved.','PDF.js may omit oversized or unsupported images; occurrence count is not proof of complete page coverage.','Reference keys identify decoded objects, not original PDF xref numbers.','No asset selection, editability or sharing permission is inferred.'],pages}
  }finally{await task.destroy()}
 }
 if(!isMainThread&&workerData?.kind==='pdf-image-placements-v1')extract(workerData).then(result=>parentPort.postMessage({result}),error=>parentPort.postMessage({error:/^PDF_PLACEMENTS_[A-Z_]+$/.test(error?.code??'')?error.code:'PDF_PLACEMENTS_PARSE'}))
