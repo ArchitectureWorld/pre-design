@@ -24,3 +24,11 @@
 私有本地证据目录：pdf-placements-qa（real-evidence.json、overlay-5/13/15.png）。没有发布素材、修改业务候选或调用模型。
 
 截至集成回归：26 focused 通过；完整 web suite 935 项，863 通过、56 失败、16 跳过。失败仍含 PG socket EPERM、Chromium socket、PDF 第 1/31 页取消、聊天首次滚动、research model-tools 检查等既有失败。不能称全量通过。尚待最终集成复审及本地路由验收后部署。
+
+## 部署收执
+
+最终独立复审 015e6d4 通过，复跑 26 focused 全绿。CSADI-Linux 临时测试 schema 的真实 PostgreSQL + Fastify 上传选页回归通过（受控模型，不是真实模型调用）。部署目标本地 b2bdb592562a3668d423e2da9c575a859033dad9 对应云端 015e6d4。
+
+既有 4320 服务已完成备份、代码与预构建 dist 更新。部署前/停止前/启动后快照对照一致，项目、草案、资料、全部版式版本和模型配置不变。实际 index.html / ui.js / content-adaptation-ui.js 字节 hash 与构建一致。Chrome 实际打开版式库中私有候选 V3 的内容适配预览，待确认且保存禁用，无页面错误；没有保存几何、发布素材或模型调用。
+
+当前新摆放证据仅在私有任务 analysis，尚未有完整独立证据界面。后续继续来源展示、图像形式表格与可编辑重建的区别，不将本阶段当视觉还原总目标完成。

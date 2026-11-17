@@ -111,9 +111,10 @@ export function registerLayoutRoutes({app,library,annotations,uploads,project,wo
   const page=samplePages(x.package).find(page=>page.nativeLayout.layout.id===b.layoutId&&page.id.endsWith('typical'))
   if(!page)throw fail('没有此版式的试排页面。',404)
   const html=renderNativeDocument([page],{title:'参考设计迁移 · 合成内容试排'})
+  const nativeImagePlacements=source&&uploads?.placementEvidence?await uploads.placementEvidence(req.user,source.fileId,source.sourceSha256,source.page):undefined
   const receipt=await library.referenceComparison(req.user,{id:resourceId,version:v,layoutId:b.layoutId,source,html})
   reply.header('Cache-Control','private, no-store')
-  return {receipt,html,profile:x.package.designProfile,references,fixture:true,source:source?{name:source.name,page:source.page,sha256:source.sha256,dataUrl:'data:'+source.mimeType+';base64,'+source.data.toString('base64')}:null}
+  return {receipt,html,profile:x.package.designProfile,references,fixture:true,source:source?{name:source.name,page:source.page,sha256:source.sha256,...(nativeImagePlacements?{nativeImagePlacements}:{}),dataUrl:'data:'+source.mimeType+';base64,'+source.data.toString('base64')}:null}
  })
  app.post('/api/layout-library/:resourceId/:version/reference-review',async req=>{
   const b=mutation.extend({packageHash:z.string().regex(/^[a-f0-9]{64}$/),comparisonIds:z.array(id).min(1).max(100),reviewed:z.literal(true)}).strict().parse(req.body)
