@@ -1,3 +1,4 @@
+import {deriveTitleReuse} from './title-reuse.mjs'
 import {referenceProfileSchema} from './reference-profile.mjs'
 import {z} from 'zod'
 import {validateComponentObservation} from './reference-components.mjs'
@@ -42,10 +43,12 @@ const schema=z.object({
  decorations:z.array(z.object({componentId:shortId,shape:z.enum(['rect','diamond']),fill:z.string().regex(/^#[0-9a-fA-F]{6}$/),provenance:z.literal('derived-adaptation')}).strict()).max(64),
  componentStyles:z.record(shortId,compositionStyleSchema)
 }).strict()
-export function adaptComponentProposal({raw,profile,archetype,observation,index}){
+export function adaptComponentProposal({raw,profile,archetype,observation,index,titleReuse=false}){
  const input=schema.parse(raw),system=profile.designSystem,theme=deriveReadableTheme({...system.colors,...system.typography}).theme
  if((input.maxTableRows??0)>archetype.capacity.tableRows)fail()
- const result=adaptObservedComponents({...input,observation:plain(observation),allowedSources:[observation.source],canvas:system.canvas,theme,id:'component-page-'+(index+1),label:'逐组件提取 · 待视觉审阅',archetypeId:archetype.id})
+ const reuse=titleReuse===true?deriveTitleReuse({observation:plain(observation),input,canvas:system.canvas,rightMargin:system.spacing.margin}):null
+ const result=adaptObservedComponents({...input,...(reuse?{adjustments:reuse.adjustments,maxTitleCharacters:reuse.maxTitleCharacters}:{}),observation:plain(observation),allowedSources:[observation.source],canvas:system.canvas,theme,id:'component-page-'+(index+1),label:'逐组件提取 · 待视觉审阅',archetypeId:archetype.id})
+ if(reuse)result.review.titleReuse=reuse.review
  // Nothing from the model can grant sharing or turn this structural review into fidelity acceptance.
  return result
 }

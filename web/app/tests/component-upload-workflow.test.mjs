@@ -47,3 +47,11 @@ test('v3 profile omits duplicate coarse regions without truncating the separate 
  assert.equal(componentProfileSchema.safeParse(p).success,false,'v3 never silently strips optional regions')
  delete p.archetypes[0].regions;assert.equal(componentProfileSchema.safeParse(p).success,true)
 })
+test('title reuse is opt-in and remains an explicit derived variant with bounded content',async()=>{
+ const {assertNativeContentFits}=await import('../src/layout-library/svg-native-renderer.mjs')
+ const p=profile(),raw=proposal(),before=JSON.stringify(raw),base=adaptComponentProposal({raw,profile:p,archetype:p.archetypes[0],observation,index:0})
+ const derived=adaptComponentProposal({raw,profile:p,archetype:p.archetypes[0],observation,index:0,titleReuse:true})
+ assert.equal(JSON.stringify(raw),before);assert.equal(base.review.titleReuse,undefined);assert(derived.review.titleReuse);assert(derived.layout.contentFitRules.maxTitleCharacters<100)
+ const item={title:'原文'.repeat(100),paragraphs:[],points:[],textBlocks:[{key:'label',text:'说明'}]},original=JSON.stringify(item)
+ assert.throws(()=>assertNativeContentFits(item,derived.layout),e=>e.code==='CONTENT_FIT');assert.equal(JSON.stringify(item),original)
+})

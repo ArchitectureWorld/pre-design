@@ -42,3 +42,23 @@ test('decorative mappings reject URLs, duplicate IDs, non-decoration sources and
  const x=structuredClone(args());x.observation.components.push({id:'partial',kind:'decoration',rect:{x:.1,y:.3,w:.1,h:.1}});x.decorations=[{componentId:'partial',shape:'rect',fill:'#333333',provenance:'derived-adaptation'}];assert.throws(()=>adaptObservedComponents(x))
  x.decorations=[{componentId:'rule',shape:'rect',fill:'#333333',provenance:'derived-adaptation'},{componentId:'rule',shape:'rect',fill:'#333333',provenance:'derived-adaptation'}];assert.throws(()=>adaptObservedComponents(x))
 })
+test('nested opaque decoration uses final visible layer, not every occluded ancestor',()=>{
+ const x=structuredClone(args());x.observation.components.push(
+ {id:'paper',kind:'decoration',rect:{x:0,y:0,w:1,h:1}},
+ {id:'card',kind:'decoration',rect:{x:.01,y:.25,w:.46,h:.3}},
+ {id:'band',kind:'decoration',rect:{x:.04,y:.29,w:.42,h:.12}})
+ x.decorations=[['paper','#eeeeee'],['card','#ffffff'],['band','#333333']].map(([componentId,fill])=>({componentId,shape:'rect',fill,provenance:'derived-adaptation'}))
+ x.componentStyles={label:{color:'#ffffff',background:'#333333'}}
+ const before=JSON.stringify(x),r=adaptObservedComponents(x)
+ assert.equal(r.layout.slots[1].style.background,'#333333');assert.equal(JSON.stringify(x),before)
+ assert(r.layout.prototypeSvg.indexOf('fill="#ffffff"',r.layout.prototypeSvg.indexOf('fill="#eeeeee"'))<r.layout.prototypeSvg.indexOf('fill="#333333"'))
+ delete x.componentStyles.label.background;assert.equal(adaptObservedComponents(x).layout.slots[1].style.background,'#333333','transparent slot resolves visible underlying layer')
+ x.componentStyles.label.color='#333333';assert.throws(()=>adaptObservedComponents(x),'contrast uses top layer')
+ x.componentStyles.label.color='#ffffff';x.decorations.reverse();assert.throws(()=>adaptObservedComponents(x),'reversed paint order changes visible background')
+})
+test('top partial overlay or non-opaque fill cannot be mistaken for covered lower layers',()=>{
+ const x=structuredClone(args());x.observation.components.push({id:'full',kind:'decoration',rect:{x:0,y:0,w:1,h:1}},{id:'partial-top',kind:'decoration',rect:{x:.1,y:.3,w:.1,h:.1}})
+ x.decorations=[{componentId:'full',shape:'rect',fill:'#ffffff',provenance:'derived-adaptation'},{componentId:'partial-top',shape:'rect',fill:'#333333',provenance:'derived-adaptation'}]
+ assert.throws(()=>adaptObservedComponents(x));x.decorations.reverse();assert.doesNotThrow(()=>adaptObservedComponents(x),'opaque full top layer hides partial lower layer')
+ for(const fill of ['transparent','#ffffff80','rgba(0,0,0,0.5)']){x.decorations[1].fill=fill;assert.throws(()=>adaptObservedComponents(x))}
+})
