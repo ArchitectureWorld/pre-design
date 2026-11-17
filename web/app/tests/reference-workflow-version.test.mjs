@@ -51,3 +51,12 @@ test('prototype cap binds effective policy to invocation, receipt and checkpoint
  assert.equal(keys.at(-1),referenceStageCheckpointKey({workflowVersion:'pre-design.reference-workflow-checkpoint.v2',kind:prototype.stage,prompt:prototype.prompt,input,policy:prototype.policy,images:prototype.images.map(i=>({...i,sourceSha256:fixture.payload.referenceFiles[0].sha256}))}))
  assert.equal(execution.stages.find(s=>s.stage==='prototype-1').outputTokenLimit,4096)
 })
+test('component trial stage caps target exact routes without altering saved policy',async()=>{
+ const {stagePolicyWithOutputLimit}=await import('../src/layout-library/reference-stage-policy.mjs')
+ const policy={routes:{parent:{primary:{provider:'p',model:'parent'},fallbacks:[]},vision:{primary:{provider:'p',model:'vision'},fallbacks:[{provider:'p',model:'backup'}]}},models:[{provider:'p',model:'parent',maxOutputTokens:16000},{provider:'p',model:'vision',maxOutputTokens:16000},{provider:'p',model:'backup',maxOutputTokens:16000}]}
+ for(const [kind,role,limit]of [['observe-1','vision',4096],['components-1','vision',8192],['design-spec','parent',4096],['adapt-1','vision',8192]]){
+  const p=stagePolicyWithOutputLimit(policy,kind,{[kind]:limit},role);assert.equal(p.models.find(m=>m.model===role).maxOutputTokens,limit)
+  if(role==='vision')assert.equal(p.models.find(m=>m.model==='backup').maxOutputTokens,limit)
+  assert(policy.models.every(m=>m.maxOutputTokens===16000))
+ }
+})

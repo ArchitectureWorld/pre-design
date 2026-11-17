@@ -1,3 +1,4 @@
+import {selectComponentReferences} from './component-reference-selection.mjs'
 import {randomUUID,createHash} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import {createPackage,validatePackage,packageDigest,fail} from './contract.mjs'
@@ -78,12 +79,19 @@ export function createLayoutJobs({db,platform,workers,library,uploads,serial,con
    if(lazy){
     for(const file of job.payload.referenceFiles??[]){
      if(!['pdf','pptx'].includes(file.kind)||!file.id)continue
-     for(let start=1;start<=file.pageCount;start+=30){signal.throwIfAborted();activity.report({stage:'reading_material'});await uploads.ensureDocumentPages(actor,file.id,start,{signal})}
+     const starts=job.payload.referenceComponentVersion===3?[...new Set((job.payload.referenceComponentSelection?.pages??[]).map(page=>Math.floor((page-1)/30)*30+1))]:Array.from({length:Math.ceil(file.pageCount/30)},(_,i)=>i*30+1)
+     if(job.payload.referenceComponentVersion===3&&(!starts.length||job.payload.referenceComponentSelection.fileId!==file.id))throw fail('组件选页信息失效。',409,'REFERENCE_COMPONENT_SELECTION_INVALID')
+     for(const start of starts){signal.throwIfAborted();activity.report({stage:'reading_material'});await uploads.ensureDocumentPages(actor,file.id,start,{signal})}
     }
     job.payload={...job.payload,referenceFiles:await uploads.resolveFiles(actor,job.payload.referenceFiles??[])}
     await db.query("UPDATE jobs SET payload=$2 WHERE id=$1 AND status='running'",[job.id,job.payload])
    }
-   const images=workflow&&uploads?(lazy?await uploads.imageManifest(actor,job.payload.referenceFiles??[]):await uploads.modelImages(actor,job.payload.referenceFiles??[])):[]
+   let images=workflow&&uploads?(lazy?await uploads.imageManifest(actor,job.payload.referenceFiles??[]):await uploads.modelImages(actor,job.payload.referenceFiles??[])):[]
+   if(workflow&&job.payload.referenceComponentVersion===3){
+    const selected=selectComponentReferences(job.payload.referenceFiles??[],images,job.payload.referenceComponentSelection)
+    job.payload={...job.payload,referenceFiles:selected.files};images=selected.images
+    await db.query("UPDATE jobs SET payload=$2 WHERE id=$1 AND status='running'",[job.id,job.payload])
+   }
    const stageCheckpoints=lazy?(await (checkpointStores??=createReferenceCheckpointStore(db)))(actor):undefined
    let newStageCalls=0
    const runModel=async input=>{if(++newStageCalls>60)throw fail('本轮已达到60次阶段调用上限，已保存完成检查点。',429,'REFERENCE_STAGE_BUDGET');return workers.runLayoutReference({...input,signal:AbortSignal.any([signal,AbortSignal.timeout(180000)])})}

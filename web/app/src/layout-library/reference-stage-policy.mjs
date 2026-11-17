@@ -3,7 +3,7 @@ const invalid=()=>Object.assign(Error('REFERENCE_STAGE_LIMIT_INVALID'),{code:'RE
 export function validateStageOutputLimits(limits){
  if(limits===undefined)return
  if(!limits||typeof limits!=='object'||Array.isArray(limits))throw invalid()
- for(const [stage,cap]of Object.entries(limits))if(!/^(profile|prototype-[1-9]\d*)$/.test(stage)||!Number.isSafeInteger(cap)||cap<256||cap>32768)throw invalid()
+ for(const [stage,cap]of Object.entries(limits))if(!/^(profile|design-spec|(?:prototype|observe|components|adapt)-[1-9]\d*)$/.test(stage)||!Number.isSafeInteger(cap)||cap<256||cap>32768)throw invalid()
 }
 export function stagePolicyWithOutputLimit(policy,kind,limits,role='parent'){
  validateStageOutputLimits(limits)

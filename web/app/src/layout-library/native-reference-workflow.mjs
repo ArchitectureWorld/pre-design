@@ -1,7 +1,8 @@
+import {adaptComponentProposal,componentSourceForArchetype,componentFidelityFeatures,componentAdaptationSchema} from './component-upload-workflow.mjs'
 import {prototypePdfImageCandidates} from './pdf-image-inventory.mjs'
 import {summarizeDesignFacts} from './reference-design-summary.mjs'
 import {z} from 'zod'
-import {packageDigest,fail} from './contract.mjs'
+import {packageDigest,fail,validatePackage} from './contract.mjs'
 import {validateDesignSpec} from './design-spec.mjs'
 import {nativeLayoutSchema} from './native-design-v3.mjs'
 import {compileNativeDesignPackageV3} from './native-design-compiler.mjs'
@@ -76,7 +77,7 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
  const versions=payload.prototypeContractVersions===undefined?{}:payload.prototypeContractVersions
  if(!versions||typeof versions!=='object'||Array.isArray(versions)||Object.entries(versions).some(([id,version])=>(payload.referencePrototypeMappingPolicy!=='matching-archetypes'&&!analysis.profile.archetypes.some(a=>a.id===id))||!prototypeVersions.includes(version)))throw invalidContract()
  if(payload.referencePrototypeMappingPolicy==='matching-archetypes')analysis.retiredPrototypeContractIds=Object.keys(versions).filter(id=>!analysis.profile.archetypes.some(a=>a.id===id))
- analysis.prototypeContractVersions=Object.fromEntries(analysis.profile.archetypes.map(a=>[a.id,versions[a.id]??([1,2].includes(payload.referenceComponentVersion)?'component-bound-v3':'role-bound-v2')]))
+ analysis.prototypeContractVersions=Object.fromEntries(analysis.profile.archetypes.map(a=>[a.id,versions[a.id]??([1,2,3].includes(payload.referenceComponentVersion)?'component-bound-v3':'role-bound-v2')]))
  const context={inventory:analysis.inventory,observations:analysis.observations}
  const specInput=bounded({profile:analysis.profile,scope:payload.referenceScope??'deck',fidelity:payload.referenceFidelity??'standard',nativeSources:analysis.referenceBundle.sources.map(s=>({sha256:s.sha256,coverage:s.coverage,masterLayoutGraph:s.native?.masterLayoutGraph??null})),request:payload.text})
  analysis.designSpec=await stage('design-spec',specInput,[],raw=>{
@@ -86,7 +87,18 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
   return value
  })
  analysis.prototypes=[];analysis.prototypeSources=[]
+ if(payload.referenceComponentVersion===3)analysis.componentReviews=[]
  for(const [index,archetype] of analysis.profile.archetypes.entries()){
+  if(payload.referenceComponentVersion===3){
+   const observation=componentSourceForArchetype(analysis.profile,archetype,analysis.componentObservations)
+   const image=images.find(image=>{const file=analysis.inventory.files.find(f=>image.fileId?f.id===image.fileId:f.name===image.name);return file?.sha256===observation.source.fileSha256&&(image.page??1)===observation.source.pageNumber})
+   if(!image)throw fail('组件来源缺少本轮已核验图像。',409,'REFERENCE_COMPONENT_INVALID')
+   const result=await stage('adapt-'+(index+1),bounded({profile:analysis.profile,targetArchetypeId:archetype.id,componentObservation:observation,adaptationJsonSchema:componentAdaptationSchema()}),[image],raw=>adaptComponentProposal({raw,profile:analysis.profile,archetype,observation,index}))
+   analysis.prototypes.push(result.layout)
+   analysis.componentReviews.push({...result.review,archetypeId:archetype.id})
+   analysis.prototypeSources.push({archetypeId:archetype.id,selectionMethod:'single-observed-component-page',selectedPages:[observation.source],representativenessGuaranteed:false})
+   continue
+  }
   const evidence=new Map(analysis.profile.evidence.map(e=>[e.id,e])),keys=new Set(),visited=new Set()
   const visit=id=>{if(visited.has(id))return;visited.add(id);const e=evidence.get(id);if(e.fileSha256&&e.pageNumber)keys.add(e.fileSha256+':'+e.pageNumber);for(const dependency of e.dependsOn??[])visit(dependency)}
   archetype.evidenceIds.forEach(visit)
@@ -117,7 +129,7 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
   if(sourceArtifacts.omitted.length)sourceSelection.omittedSourceSvg=sourceArtifacts.omitted
   // bddbd5c/d4cd215 legacy prompts placed sourceSvg before the optional slot contract.
   // Keep that exact insertion order: the checkpoint also binds the full prompt string.
-  const prototypeInput={...base(),sourceSvg,...contract,...([1,2].includes(payload.referenceComponentVersion)?{nativeImageCandidates:prototypePdfImageCandidates(payload.referenceFiles??[],selectedPages)}:{})}
+  const prototypeInput={...base(),sourceSvg,...contract,...([1,2,3].includes(payload.referenceComponentVersion)?{nativeImageCandidates:prototypePdfImageCandidates(payload.referenceFiles??[],selectedPages)}:{})}
   const prototypes=await stage('prototype-'+(index+1),bounded(prototypeInput),pageImages,raw=>{
    const {prototypes}=z.object({prototypes:z.array(nativeLayoutSchema.omit({kind:true})).min(1).max(24)}).strict().parse(raw)
    if(prototypes.some(p=>p.archetypeId!==archetype.id))throw fail('原型阶段返回了本轮未指定的页面原型。',409,'NATIVE_DESIGN_INVALID')
@@ -127,6 +139,11 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
   analysis.prototypes.push(...prototypes)
  }
  analysis.nativeQuality=await localStage('upstream-validate',()=>runPptMasterQualityCheck({prototypes:analysis.prototypes,canvas:analysis.profile.designSystem.canvas,signal}))
- const pkg=await localStage('native-compile',()=>compileNativeDesignPackageV3({name:payload.name,designSpec:analysis.designSpec,prototypes:analysis.prototypes,referenceComponentVersion:payload.referenceComponentVersion,rights:{basis:'unknown',shareAllowed:false,note:'共享发布前确认参考资料的使用依据。'},...context}))
+ const pkg=await localStage('native-compile',()=>compileNativeDesignPackageV3({name:payload.name,designSpec:analysis.designSpec,prototypes:analysis.prototypes.map(({kind,...prototype})=>prototype),referenceComponentVersion:payload.referenceComponentVersion,rights:{basis:'unknown',shareAllowed:false,note:'共享发布前确认参考资料的使用依据。'},...context}))
+ if(payload.referenceComponentVersion===3){
+  pkg.source.limitations.push('逐组件自动候选待人工视觉审阅；参数样式为派生适配，图片为可替换占位，不能证明全部特征还原或共享许可。')
+  pkg.fidelityFeatures=pkg.layouts.flatMap((layout,index)=>componentFidelityFeatures(layout,analysis.componentReviews[index],componentSourceForArchetype(analysis.profile,analysis.profile.archetypes.find(a=>a.id===layout.archetypeId),analysis.componentObservations)))
+  validatePackage(pkg)
+ }
  return {reply:'已生成原生 SVG 设计候选，请以真实内容试排并与参考原页对照确认。',package:pkg}
 }

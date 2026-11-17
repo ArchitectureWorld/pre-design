@@ -1,3 +1,4 @@
+import {prepareComponentSelection} from './component-reference-selection.mjs'
 import {createHash} from 'node:crypto'
 import {createPackage,validatePackage,fail} from './contract.mjs'
 import {referenceFileSummary} from './reference-uploads.mjs'
@@ -51,9 +52,14 @@ export function createLayoutConversations(db,library,uploads){
   const retryTurn=input.retrySourceJobId?history.find(row=>row.id===input.retrySourceJobId):null
   if(input.retrySourceJobId&&!retryTurn)throw fail('重试来源不属于当前会话。',409)
   const retained=(retryTurn??history.at(-1))?.payload??{},contractOptions={}
-  for(const key of ['referenceWorkflowVersion','prototypeContractVersions','referenceComponentVersion','referencePrototypeMappingPolicy'])if(retained[key]!==undefined)contractOptions[key]=structuredClone(retained[key])
+  for(const key of ['referenceWorkflowVersion','prototypeContractVersions','referenceComponentVersion','referencePrototypeMappingPolicy','referenceComponentSelection'])if(retained[key]!==undefined)contractOptions[key]=structuredClone(retained[key])
   if(history.length&&referenceAnalysisRequired&&!retryTurn)contractOptions.referencePrototypeMappingPolicy='matching-archetypes'
   if(!history.length&&referencePipeline==='native-v3'&&files.some(isDocument))contractOptions.referenceComponentVersion=2
+  if(input.referenceExtraction==='components'){
+   if(history.length||referencePipeline!=='native-v3')throw fail('逐组件提取请新建会话，现有任务不会自动改版本。',409,'REFERENCE_COMPONENT_SELECTION_INVALID')
+   contractOptions.referenceComponentVersion=3
+   contractOptions.referenceComponentSelection=prepareComponentSelection(referenceFiles,input.componentPages)
+  }else if(input.componentPages!==undefined)throw fail('页码选择仅用于显式逐组件提取。',409,'REFERENCE_COMPONENT_SELECTION_INVALID')
   const analysisTurn=history.findLast(row=>row.result?.analysis&&row.result.id===resource?.id&&row.result.version===resource?.version)
   return {...contractOptions,mode:'conversation',conversationId:input.conversationId??jobId,name,text:input.text||'请根据上传参考生成版式。',files,
    referenceFiles,referenceIntent,referencePipeline,referenceScope,referenceFidelity,referenceAnalysisRequired,modelRole:referenceAnalysisRequired&&referenceFiles.some(f=>f.hasImages)?'vision':'parent',basePackage,providedPackage:!!input.package||history.at(-1)?.payload.providedPackage===true,

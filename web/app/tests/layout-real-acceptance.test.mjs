@@ -46,7 +46,8 @@ test('real acceptance explicitly selects new component version without changing 
  const {acceptanceWorkflowOptions}=await import('../../../scripts/layout-library/real-acceptance.mjs')
  assert.deepEqual(acceptanceWorkflowOptions({referenceComponentVersion:1}).payload,{referenceComponentVersion:1})
  assert.deepEqual(acceptanceWorkflowOptions({referenceComponentVersion:2}).payload,{referenceComponentVersion:2})
- assert.throws(()=>acceptanceWorkflowOptions({referenceComponentVersion:3}),/REFERENCE_COMPONENT_VERSION_INVALID/)
+ assert.deepEqual(acceptanceWorkflowOptions({referenceComponentVersion:3}).payload,{referenceComponentVersion:3})
+ assert.throws(()=>acceptanceWorkflowOptions({referenceComponentVersion:4}),/REFERENCE_COMPONENT_VERSION_INVALID/)
 })
 test('profile-only scope refuses new observation or downstream model calls',async()=>{
  const {assertProfileOnlyStage}=await import('../../../scripts/layout-library/real-acceptance.mjs')

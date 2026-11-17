@@ -59,7 +59,7 @@ test('explicit component contract crosses observation/profile/prototype/compile 
 test('unknown component workflow version fails before model calls',async()=>{
  const {runReferenceWorkflow}=await import('../src/layout-library/reference-workflow.mjs')
  const {workflowFixture}=await import('./fixtures/reference-workflow.mjs')
- const fixture=workflowFixture();fixture.payload.referenceComponentVersion=3
+ const fixture=workflowFixture();fixture.payload.referenceComponentVersion=4
  let calls=0
  await assert.rejects(runReferenceWorkflow({jobId:'invalid-component',...fixture,runModel:async()=>{calls++}}),e=>e.code==='REFERENCE_COMPONENT_VERSION_INVALID')
  assert.equal(calls,0)
