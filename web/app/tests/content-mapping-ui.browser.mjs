@@ -1,0 +1,18 @@
+import {chromium} from 'playwright-core'
+import {mkdir} from 'node:fs/promises'
+import {resolve} from 'node:path'
+import {randomUUID} from 'node:crypto'
+import assert from 'node:assert/strict'
+import {fullLayoutFixture} from './layout-library/full-fixture.mjs'
+import {compositionPackage} from './fixtures/composition.mjs'
+import {resolveBrowserExecutable} from '../../../src/report/browser-executable.ts'
+if(!process.env.PRE_DOSSIER_TEST_DATABASE)throw Error('真实 PostgreSQL 配置必需')
+const f=await fullLayoutFixture(),out=resolve(process.env.PRE_LAYOUT_SCREENSHOTS??'/tmp/content-mapping-evidence');await mkdir(out,{recursive:true})
+const pkg=compositionPackage();pkg.name='显式文字映射验收';const a=pkg.designProfile.archetypes[0];a.roles=['title','text','source'];a.capacity={images:0,bodyPoints:0,tableRows:0,textBlocks:2};pkg.layouts[0].slots=[{id:'title',role:'title',rect:{x:.04,y:.04,w:.92,h:.14}},{id:'heading',role:'text',binding:'heading',purpose:'heading',rect:{x:.04,y:.25,w:.92,h:.2}},{id:'body',role:'text',binding:'body',purpose:'body',rect:{x:.04,y:.5,w:.92,h:.2}},{id:'source',role:'source',rect:{x:.04,y:.85,w:.92,h:.1}}];const resource=await f.request('POST','/layout-library',{requestId:randomUUID(),package:pkg})
+const b=await chromium.launch({executablePath:resolveBrowserExecutable(),headless:true,chromiumSandbox:process.env.PRE_LAYOUT_TEST_NO_SANDBOX!=='1'}),page=await b.newPage({viewport:{width:1512,height:982}}),errors=[];page.on('pageerror',e=>errors.push(e.message));await page.addInitScript(token=>sessionStorage.setItem('pre-access',token),f.token);page.setDefaultTimeout(20000)
+try{
+ await page.goto(f.url);await page.getByRole('button',{name:'打开历史项目 '+f.project.name,exact:true}).click();await page.locator('#workspaceStage:not(.workspace-transitioning)').waitFor();const before=await f.state(),draft=before.workflow.current,item=draft.blocks[0].items[0],id='visual-page-'+item.id;
+ await page.locator('[data-layout-page="'+id+'"]').click();await page.locator('[data-pick-style="'+resource.id+'"]').click();await page.locator('[data-content-mapping]').waitFor();await page.locator('[data-mapping-save]').click();assert.match(await page.locator('[data-mapping-error]').innerText(),/每个/);assert.equal((await f.request('GET',f.base+'/layout-bindings')).revision,0);
+ await page.locator('[data-mapping-key=heading]').selectOption('0');await page.locator('[data-mapping-key=body]').selectOption('1');await page.locator('[data-mapping-save]').click();await page.waitForFunction(()=>!document.querySelector('[data-content-mapping]'));let config=await f.request('GET',f.base+'/layout-bindings');assert.equal(config.contentMappings[id].entries[0].quote,item.paragraphs[0]);assert.equal(config.contentMappings[id].entries[1].quote,item.points[0]);assert.deepEqual((await f.state()).workflow.current,draft);assert.equal(f.modelCalls.length,0);await page.screenshot({path:resolve(out,'mapping-saved.png')});
+ await page.locator('[data-pick-style=""]').click();await page.locator('[data-restore-mapping]').waitFor();assert.ok((await f.request('GET',f.base+'/layout-bindings')).contentMappings[id]);await page.locator('[data-restore-mapping]').click();await page.waitForFunction(()=>!document.querySelector('[data-restore-mapping]'));config=await f.request('GET',f.base+'/layout-bindings');assert.equal(config.contentMappings[id],undefined);assert.deepEqual((await f.state()).workflow.current,draft);assert.equal(f.modelCalls.length,0);assert.deepEqual(errors,[]);console.log(JSON.stringify({passed:true,database:'postgresql',realHttp:true,realBrowser:true,sourceUnchanged:true,explicitRestore:true,modelCalls:0}))
+}finally{await b.close();await f.close()}

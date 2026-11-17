@@ -17,7 +17,7 @@ export function validateFidelityFeatures(pkg){
   if(f.evidenceKind!==undefined&&!['native-text','vector','image','ocr','inferred'].includes(f.evidenceKind))bad()
   if(f.reason!==undefined&&!nonempty(f.reason,2000)||f.representation!=='represented'&&!nonempty(f.reason,2000))bad()
   if(!Array.isArray(f.slotIds)||f.slotIds.length>32||new Set(f.slotIds).size!==f.slotIds.length||f.slotIds.some(id=>!layout.slots.some(s=>s.id===id)))bad()
-  const roles={text:['title','claim','body','source'],'replaceable-image':['image'],'structured-data':['table','chart','timeline','diagram'],vector:[]}
+  const roles={text:['title','claim','body','source','text'],'replaceable-image':['image'],'structured-data':['table','chart','timeline','diagram'],vector:[]}
   if(roles[f.editability]&&(!f.slotIds.length||f.slotIds.some(id=>!roles[f.editability].includes(layout.slots.find(s=>s.id===id)?.role))))bad()
   if(f.representation==='missing'&&f.editability!=='none')bad()
  }

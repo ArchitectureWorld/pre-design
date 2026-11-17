@@ -1,3 +1,4 @@
+import {decorativeAssetSchema,decorationSchema,validateDecorativeAssets} from './decoration-assets.mjs'
 import {validateFidelityFeatures} from './fidelity-assessment.mjs'
 import {deriveReadableTheme} from './accessible-theme.mjs'
 import {z} from 'zod'
@@ -10,12 +11,13 @@ export const RENDERER_V3='pre-design-native-html-v3.0'
 export const COMPILER_V3='pre-design-native-compiler-v3.0'
 export const UPSTREAM_REVISION='3af3e8ef774c4d67ee57e1306d9256d08c9ee1bf'
 const count=max=>z.number().int().min(0).max(max)
-export const contentFitRulesSchema=z.object({overflow:z.literal('reject'),maxTitleCharacters:count(2000),maxClaimCharacters:count(10000),maxBodyPoints:count(64),maxBodyCharacters:count(50000),maxImages:count(6),maxTableRows:count(40),maxTableColumns:count(8)}).strict()
-export const nativeLayoutSchema=compositionLayoutSchema.extend({prototypeSvg:z.string().min(1).max(512000),contentFitRules:contentFitRulesSchema}).strict()
+export const contentFitRulesSchema=z.object({overflow:z.literal('reject'),maxTextBlocks:count(32).optional(),maxTextCharacters:count(50000).optional(),maxTitleCharacters:count(2000),maxClaimCharacters:count(10000),maxBodyPoints:count(64),maxBodyCharacters:count(50000),maxImages:count(6),maxTableRows:count(40),maxTableColumns:count(8)}).strict()
+export const nativeLayoutSchema=compositionLayoutSchema.extend({decorations:z.array(decorationSchema).max(16).optional(),prototypeSvg:z.string().min(1).max(512000),contentFitRules:contentFitRulesSchema}).strict()
 const themeDerivation=z.object({key:z.enum(['ink','muted','accent']),source:z.string().regex(/^#[0-9a-fA-F]{6}$/),derived:z.string().regex(/^#[0-9a-fA-F]{6}$/),background:z.string().regex(/^#[0-9a-fA-F]{6}$/),minimum:z.union([z.literal(3),z.literal(4.5)]),method:z.literal('rgb-endpoint-minimum-v1'),reason:z.literal('text-contrast')}).strict()
-export const nativePackageFields={fidelityFeatures:z.array(z.unknown()).min(1).max(256).optional(),themeDerivations:z.array(themeDerivation).min(1).max(3).optional(),schemaVersion:z.literal(SCHEMA_V3),layouts:z.array(nativeLayoutSchema).min(1).max(24),designSpec:designSpecSchema,compilerVersion:z.literal(COMPILER_V3),upstreamRevision:z.literal(UPSTREAM_REVISION),rendererCompatibility:z.tuple([z.literal(RENDERER_V3)]),validationReceipts:z.array(z.object({kind:z.enum(['native-schema','svg-safety']),version:z.literal(COMPILER_V3),status:z.literal('passed')}).strict()).length(2)}
+export const nativePackageFields={decorativeAssets:z.array(decorativeAssetSchema).min(1).max(32).optional(),fidelityFeatures:z.array(z.unknown()).min(1).max(256).optional(),themeDerivations:z.array(themeDerivation).min(1).max(3).optional(),schemaVersion:z.literal(SCHEMA_V3),layouts:z.array(nativeLayoutSchema).min(1).max(24),designSpec:designSpecSchema,compilerVersion:z.literal(COMPILER_V3),upstreamRevision:z.literal(UPSTREAM_REVISION),rendererCompatibility:z.tuple([z.literal(RENDERER_V3)]),validationReceipts:z.array(z.object({kind:z.enum(['native-schema','svg-safety']),version:z.literal(COMPILER_V3),status:z.literal('passed')}).strict()).length(2)}
 const invalid=message=>Object.assign(new Error(message),{statusCode:409,code:'NATIVE_DESIGN_INVALID'})
 export function validateNativeDesignPackage(p,context={}){
+ validateDecorativeAssets(p)
  validateFidelityFeatures(p)
  const spec=validateDesignSpec(p.designSpec,context),profile=spec.profile
  if(!isDeepStrictEqual(p.designProfile,profile))throw invalid('V3 设计规范与 Profile 不一致。')
@@ -39,13 +41,15 @@ export function validateNativeDesignPackage(p,context={}){
    if(unmatched.length)throw invalid('结构迁移不能增加设计规范未声明的内容区域。')
   }
   // Necessary lower bound only; real browser trial remains the publication gate.
-  for(const slot of layout.slots.filter(s=>['title','claim','body','source'].includes(s.role))){
+  for(const slot of layout.slots.filter(s=>['title','claim','body','source','text'].includes(s.role))){
    const style=slot.style??{},fontSize=style.fontSize??(slot.role==='title'?p.theme.titleSize:slot.role==='source'?p.theme.captionSize:p.theme.bodySize)
-   const lineHeight=slot.role==='title'?1.2:p.theme.lineHeight
+   const lineHeight=style.lineHeight??(slot.role==='title'?1.2:p.theme.lineHeight)
    const inset=2*((style.padding??0)+(style.borderWidth??0))
    if(slot.rect.h*p.canvas.height-inset+0.01<fontSize*lineHeight)throw invalid('文字槽位高度不足以容纳一行文字，请调整设计区域或可读字号。')
   }
   const fit=layout.contentFitRules
+  const textSlots=layout.slots.filter(s=>s.role==='text')
+  if(textSlots.length!==(fit.maxTextBlocks??0)||new Set(textSlots.map(s=>s.binding)).size!==textSlots.length||(fit.maxTextBlocks??0)>(a.capacity.textBlocks??0)||textSlots.length&&!(fit.maxTextCharacters>=textSlots.length))throw invalid('局部文字容量或绑定键不一致。')
   if(fit.maxImages>a.capacity.images||fit.maxBodyPoints>a.capacity.bodyPoints||fit.maxTableRows>a.capacity.tableRows)throw invalid('原型容量超过设计规范。')
   for(const [role,capacity] of [['image',fit.maxImages],['body',fit.maxBodyPoints]]){
    const slots=layout.slots.filter(s=>s.role===role)
@@ -62,7 +66,7 @@ export function validateNativeDesignPackage(p,context={}){
   layout.prototypeSvg=sanitizePrototypeSvg(layout.prototypeSvg,{canvas:p.canvas})
  }
  for(const archetype of profile.archetypes){
-  const full=p.layouts.some(l=>l.archetypeId===archetype.id&&l.contentFitRules.maxImages===archetype.capacity.images&&l.contentFitRules.maxBodyPoints===archetype.capacity.bodyPoints&&l.contentFitRules.maxTableRows===archetype.capacity.tableRows)
+  const full=p.layouts.some(l=>l.archetypeId===archetype.id&&l.contentFitRules.maxImages===archetype.capacity.images&&l.contentFitRules.maxBodyPoints===archetype.capacity.bodyPoints&&l.contentFitRules.maxTableRows===archetype.capacity.tableRows&&(l.contentFitRules.maxTextBlocks??0)===(archetype.capacity.textBlocks??0))
   if(!full)throw invalid('每个设计原型至少需要一个完整承载全部声明容量的 SVG 变体，不能缩减容量。')
  }
  if(new Set(p.validationReceipts.map(r=>r.kind)).size!==2)throw invalid('原生检查收执不完整。')

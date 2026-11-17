@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {contentMappingSchema,contentSourceOptions} from './content-mapping.mjs'
 import {z} from 'zod'
 import {createPackage,validatePackage,patchSchema,fail,exportReusable} from './contract.mjs'
 import {samplePages,validatePublication} from './validation.mjs'
@@ -10,7 +11,8 @@ const id=z.string().uuid(),version=z.number().int().positive(),requestId=z.strin
 const target=z.object({requestId,id,version}).strict()
 const mutation=z.object({requestId}).strict()
 const ref=z.object({resourceId:id,version}).strict().nullable()
-const binding=z.object({requestId,baseRevision:z.number().int().nonnegative(),draftId:id,expectedRevision:z.number().int().nonnegative(),scope:z.enum(['global','local','manual']),pageIds:z.array(z.string().max(150)).min(1).max(200).refine(a=>new Set(a).size===a.length).optional(),resource:ref.optional(),overrides:patchSchema.optional(),remove:z.boolean().optional()}).strict()
+const binding=z.object({requestId,baseRevision:z.number().int().nonnegative(),draftId:id,expectedRevision:z.number().int().nonnegative(),scope:z.enum(['global','local','manual','content']),pageIds:z.array(z.string().max(150)).min(1).max(200).refine(a=>new Set(a).size===a.length).optional(),resource:ref.optional(),overrides:patchSchema.optional(),contentMapping:contentMappingSchema.optional(),remove:z.boolean().optional()}).strict()
+ .refine(b=>b.scope==='content'?b.pageIds?.length===1&&(b.remove?b.contentMapping===undefined:!!b.contentMapping):b.contentMapping===undefined,'文字映射须单页明确提交或移除')
 export function registerLayoutRoutes({app,library,annotations,uploads,project,workflows,serial,event,enqueueReference,listReferenceJobs,cancelReference,referenceConfiguration,retryReference,listConversations,getConversation,recordReferenceImport,resolveLayoutAssets=async pages=>pages,validator=validatePublication}){
  if(uploads){
   app.post('/api/layout-library/reference-files',{bodyLimit:Math.ceil(MAX_REFERENCE_UPLOAD_BYTES/3)*4+16384},async(req,reply)=>{
@@ -134,7 +136,8 @@ export function registerLayoutRoutes({app,library,annotations,uploads,project,wo
  })
  app.get('/api/projects/:id/layout-bindings',async req=>{
   const p=await project(req),config=await library.bindings(p),state=await workflows.current(p)
-  return {...config,stale:config.draftId!==null&&config.draftId!==state.current?.id,appliedRevision:state.visuals?.current?.layoutBindingRevision??null,
+  const draft=state.current,contentSources=draft&&!draft.stale?Object.fromEntries(draft.blocks.flatMap(block=>(block.items??[]).map(item=>['visual-page-'+item.id,contentSourceOptions(item)]))):{}
+  return {...config,contentSources,contentDraftId:draft?.id??null,stale:config.draftId!==null&&config.draftId!==state.current?.id,appliedRevision:state.visuals?.current?.layoutBindingRevision??null,
    status:state.visuals?.current?.layoutBindingRevision===config.revision&&!state.visuals.current.stale?'applied':'saved-pending-apply'}
  })
  app.post('/api/projects/:id/layout-bindings',async req=>{
@@ -146,8 +149,9 @@ export function registerLayoutRoutes({app,library,annotations,uploads,project,wo
   })
  })
  app.post('/api/projects/:id/layout-preview',async req=>{
-  const b=z.object({draftId:id,pageId:z.string().min(1).max(150),scope:z.enum(['global','local','manual']).optional(),resource:ref.optional(),overrides:patchSchema.optional()}).strict()
-   .refine(v=>v.scope||v.resource===undefined&&v.overrides===undefined,'预览覆盖需要指定范围').parse(req.body)
+  const b=z.object({draftId:id,pageId:z.string().min(1).max(150),scope:z.enum(['global','local','manual','content']).optional(),resource:ref.optional(),overrides:patchSchema.optional(),contentMapping:contentMappingSchema.optional(),remove:z.boolean().optional()}).strict()
+   .refine(v=>v.scope||v.resource===undefined&&v.overrides===undefined,'预览覆盖需要指定范围')
+   .refine(v=>v.scope==='content'?(v.remove?v.contentMapping===undefined:!!v.contentMapping):v.contentMapping===undefined&&v.remove===undefined,'预览映射须明确提交或移除').parse(req.body)
   const p=await project(req),state=await workflows.current(p),draft=state.current
   if(!draft||draft.stale||draft.id!==b.draftId)throw fail('稿件已更新，请重新选择页脚本。',409)
   const pages=draft.flow.flatMap(chapterId=>draft.blocks.filter(block=>block.chapterId===chapterId).flatMap(block=>(block.items??[]).map(item=>({
@@ -162,6 +166,12 @@ export function registerLayoutRoutes({app,library,annotations,uploads,project,wo
   if(b.scope==='global'){config.global=await library.previewRef(req.user,b.resource);config.globalOverrides=b.overrides??{}}
   if(b.scope==='local')config.local[b.pageId]={resource:await library.previewRef(req.user,b.resource),overrides:b.overrides??{}}
   if(b.scope==='manual')config.manual[b.pageId]={...config.manual[b.pageId],...b.overrides,theme:{...config.manual[b.pageId]?.theme,...b.overrides?.theme}}
+  if(b.scope==='content'){
+   config.contentMappings??={}
+   if(b.remove)delete config.contentMappings[b.pageId];else config.contentMappings[b.pageId]=b.contentMapping
+   if(b.resource!==undefined)config.local[b.pageId]={resource:await library.previewRef(req.user,b.resource),overrides:b.overrides??{}}
+   else if(b.overrides!==undefined)config.manual[b.pageId]={...config.manual[b.pageId],...b.overrides,theme:{...config.manual[b.pageId]?.theme,...b.overrides?.theme}}
+  }
   const rendered=await resolveLayoutAssets(library.compilePages([page],config),p)
   return {html:renderNativeDocument(rendered,{title:page.item.title}),draftId:draft.id,pageId:page.id,bindingRevision:config.revision}
  })

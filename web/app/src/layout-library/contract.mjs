@@ -1,3 +1,4 @@
+import {validateTextBlocks} from './text-blocks.mjs'
 import {tableMergeMap} from './table-structure.mjs'
 import {contrast} from './accessible-theme.mjs'
 export {contrast}
@@ -25,9 +26,10 @@ const source=z.object({kind:z.enum(['manual','built-in','pptx','reference-text',
 const resourceSchema=z.object({schemaVersion:z.literal(SCHEMA),name:text(100),description:z.string().max(600).default(''),kind:z.enum(['theme','page','set']),tags:z.array(text(40)).max(12).default([]),canvas:z.object({width:z.literal(1600),height:z.literal(900)}).strict(),theme:themeSchema,layouts:z.array(layoutSchema).min(1).max(12),formats:z.tuple([z.literal('html')]),source,rights:z.object({basis:z.enum(['original','licensed','permission','unknown']),shareAllowed:z.boolean(),note:z.string().max(600)}).strict()}).strict()
 const resourceSchemaV2=resourceSchema.extend({schemaVersion:z.literal(SCHEMA_V2),canvas:compositionCanvasSchema,layouts:z.array(compositionLayoutSchema).min(1).max(24),designProfile:z.record(z.string(),z.unknown())}).strict()
 const resourceSchemaV3=resourceSchemaV2.extend(nativePackageFields).strict()
+export const nativeTextBlocksSchema=z.array(z.unknown()).max(32).superRefine((v,ctx)=>{try{validateTextBlocks(v)}catch{ctx.addIssue({code:'custom',message:'局部文字键或强调范围无效。'})}})
 export const nativeFigureSchema=z.object({materialId:z.uuid(),caption:text(160)}).strict()
 export const nativeFiguresSchema=z.array(nativeFigureSchema).min(1).max(6)
-export const nativeTableSchema=z.object({columns:z.array(text(100)).min(2).max(8),rows:z.array(z.array(z.string().max(300)).min(2).max(8)).min(1).max(40),merges:z.array(z.object({row:z.number().int().min(0).max(39),column:z.number().int().min(0).max(7),rowSpan:z.number().int().min(1).max(40),colSpan:z.number().int().min(1).max(8)}).strict()).max(160).optional()}).strict().superRefine((t,ctx)=>{try{tableMergeMap(t)}catch{ctx.addIssue({code:'custom',message:'表格行列或合并结构无效，不得覆盖非空内容。'})}})
+export const nativeTableSchema=z.object({columns:z.array(z.string().max(100)).min(2).max(8),headerMerges:z.array(z.object({column:z.number().int().min(0).max(7),colSpan:z.number().int().min(2).max(8)}).strict()).max(4).optional(),rows:z.array(z.array(z.string().max(300)).min(2).max(8)).min(1).max(40),merges:z.array(z.object({row:z.number().int().min(0).max(39),column:z.number().int().min(0).max(7),rowSpan:z.number().int().min(1).max(40),colSpan:z.number().int().min(1).max(8)}).strict()).max(160).optional()}).strict().superRefine((t,ctx)=>{try{tableMergeMap(t)}catch{ctx.addIssue({code:'custom',message:'表格行列或合并结构无效，不得覆盖非空内容。'})}})
 export const defaultTheme=Object.freeze({background:'#f7f9fc',ink:'#24364c',accent:'#3454a0',muted:'#53647c',fontFamily:'sans',titleSize:48,bodySize:30,captionSize:18,lineHeight:1.5})
 const s=(role,x,y,w,h)=>({role,rect:{x,y,w,h}})
 export function defaultLayouts(){
@@ -105,20 +107,22 @@ export function resolvePage({page,globalPackage,globalOverrides,local,manual,res
  const theme=validateTheme({...global.theme,...globalPatch.theme,...(local?.package?p.theme:{}),...localPatch.theme,...manualPatch.theme})
  const layout=chooseLayout(p,page.item,manualPatch.layoutId??localPatch.layoutId??(local?.package?undefined:globalPatch.layoutId))
  if([SCHEMA_V2,SCHEMA_V3].includes(p.schemaVersion))validateCompositionLayout(layout,theme,contrast)
- return {schemaVersion:p.schemaVersion,renderer:rendererForPackage(p),canvas:p.canvas,theme,layout,...(p.designProfile?{designProfile:p.designProfile}:{}),...(p.schemaVersion===SCHEMA_V3?Object.fromEntries(['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations','fidelityFeatures'].map(k=>[k,p[k]])):{}),resourceRefs,manual:manualPatch,formats:['html']}
+ return {schemaVersion:p.schemaVersion,renderer:rendererForPackage(p),canvas:p.canvas,theme,layout,...(p.designProfile?{designProfile:p.designProfile}:{}),...(p.schemaVersion===SCHEMA_V3?Object.fromEntries(['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations','fidelityFeatures','decorativeAssets','rights'].map(k=>[k,p[k]])):{}),resourceRefs,manual:manualPatch,formats:['html']}
 }
 export function exportReusable(page,name){
  if(!page.nativeLayout||![RENDERER,RENDERER_V2,RENDERER_V3].includes(page.nativeLayout.renderer))throw fail('请先应用原生版式后再保存为资源。',409)
  const p=createPackage(name);p.theme={...page.nativeLayout.theme};p.layouts=[structuredClone(page.nativeLayout.layout)];p.kind='page';p.source={kind:'project-page',parents:page.nativeLayout.resourceRefs??[],limitations:['仅保留样式和内容位置；项目正文、图片、表格、身份和原件均不复制。']}
  if([RENDERER_V2,RENDERER_V3].includes(page.nativeLayout.renderer)){p.schemaVersion=page.nativeLayout.renderer===RENDERER_V3?SCHEMA_V3:SCHEMA_V2;p.canvas={...page.nativeLayout.canvas};p.designProfile=structuredClone(page.nativeLayout.designProfile)}
  if(p.schemaVersion===SCHEMA_V3){
-  for(const k of ['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations','fidelityFeatures'])p[k]=structuredClone(page.nativeLayout[k])
+  for(const k of ['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations','fidelityFeatures','decorativeAssets','rights']){if(k==='rights'&&page.nativeLayout[k]===undefined)continue;p[k]=structuredClone(page.nativeLayout[k])}
+  if(p.decorativeAssets){const used=new Set((p.layouts[0].decorations??[]).flatMap(d=>[d.assetId,d.maskAssetId].filter(Boolean)));p.decorativeAssets=p.decorativeAssets.filter(a=>used.has(a.id));if(!p.decorativeAssets.length)delete p.decorativeAssets}
   if(p.fidelityFeatures)p.fidelityFeatures=p.fidelityFeatures.filter(f=>f.layoutId===p.layouts[0].id)
   if(!p.fidelityFeatures?.length)delete p.fidelityFeatures
+  if(p.decorativeAssets?.length)p.source.limitations=['项目内容字段不复制；独立装饰资产整对象保留，裁切不是脱敏，图像内文字或业务数据不会自动清除。']
   p.designProfile.archetypes=p.designProfile.archetypes.filter(a=>a.id===p.layouts[0].archetypeId)
   const fit=p.layouts[0].contentFitRules,archetype=p.designProfile.archetypes[0]
-  const reduced=archetype.capacity.images!==fit.maxImages||archetype.capacity.bodyPoints!==fit.maxBodyPoints||archetype.capacity.tableRows!==fit.maxTableRows
-  archetype.capacity={images:fit.maxImages,bodyPoints:fit.maxBodyPoints,tableRows:fit.maxTableRows}
+  const reduced=archetype.capacity.images!==fit.maxImages||archetype.capacity.bodyPoints!==fit.maxBodyPoints||archetype.capacity.tableRows!==fit.maxTableRows||(archetype.capacity.textBlocks??0)!==(fit.maxTextBlocks??0)
+  archetype.capacity={...(fit.maxTextBlocks!==undefined?{textBlocks:fit.maxTextBlocks}:{}),images:fit.maxImages,bodyPoints:fit.maxBodyPoints,tableRows:fit.maxTableRows}
   const system=p.designProfile.designSystem,next={...system,canvas:p.canvas,colors:Object.fromEntries(Object.keys(system.colors).map(k=>[k,p.theme[k]])),typography:Object.fromEntries(Object.keys(system.typography).map(k=>[k,p.theme[k]]))}
   const changedSystem=packageDigest(system)!==packageDigest(next);p.designProfile.designSystem=next
   if(reduced||changedSystem){let i=1;while(p.designProfile.evidence.some(e=>e.id==='user-export-'+i))i++;const id='user-export-'+i;p.designProfile.evidence.push({id,provenance:'user'});if(reduced)archetype.evidenceIds.push(id);if(changedSystem)next.evidenceIds.push(id)}
@@ -131,13 +135,14 @@ export function exportReusable(page,name){
 }
 export function assertInstanceContent(page,{requireId=true}={}){
  if(requireId&&!page?.id||!page?.item||typeof page.item.title!=='string'||!Array.isArray(page.item.paragraphs)||!Array.isArray(page.item.points))throw fail('页面输入不完整。')
- const item=page.item,known=new Set(['id','title','paragraphs','points','evidenceIndexes','figure','figures','table','chart','timeline','diagram','presentation','legacy'])
+ const item=page.item,known=new Set(['id','title','paragraphs','points','evidenceIndexes','figure','figures','table','chart','timeline','diagram','textBlocks','presentation','legacy'])
  if(Object.keys(item).some(key=>!known.has(key)))throw fail('页面包含未支持的内容字段，不能在试排时静默遗漏。',409)
  if(!item.title.trim()||[...item.paragraphs,...item.points].some(t=>typeof t!=='string'||!t.trim()))throw fail('页面文字内容无效。')
  if(item.evidenceIndexes!==undefined)z.array(z.number().int().nonnegative()).max(80).parse(item.evidenceIndexes)
  nativeFigures(item)
  if(item.figure!==undefined)nativeFigureSchema.parse(item.figure)
  if(item.figures!==undefined)nativeFiguresSchema.parse(item.figures)
+ if(item.textBlocks!==undefined)nativeTextBlocksSchema.parse(item.textBlocks)
  if(item.table!==undefined)nativeTableSchema.parse(item.table)
  if(item.chart!==undefined)nativeChartSchema.parse(item.chart)
  if(item.timeline!==undefined)nativeTimelineSchema.parse(item.timeline)
