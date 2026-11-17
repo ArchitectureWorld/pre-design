@@ -93,7 +93,7 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
    const observation=componentSourceForArchetype(analysis.profile,archetype,analysis.componentObservations)
    const image=images.find(image=>{const file=analysis.inventory.files.find(f=>image.fileId?f.id===image.fileId:f.name===image.name);return file?.sha256===observation.source.fileSha256&&(image.page??1)===observation.source.pageNumber})
    if(!image)throw fail('组件来源缺少本轮已核验图像。',409,'REFERENCE_COMPONENT_INVALID')
-   const result=await stage('adapt-'+(index+1),bounded({profile:analysis.profile,targetArchetypeId:archetype.id,componentObservation:observation,adaptationJsonSchema:componentAdaptationSchema()}),[image],raw=>adaptComponentProposal({raw,profile:analysis.profile,archetype,observation,index,titleReuse:payload.referenceTitleReuseVersion===1}))
+   const result=await stage('adapt-'+(index+1),bounded({profile:analysis.profile,targetArchetypeId:archetype.id,componentObservation:observation,adaptationJsonSchema:componentAdaptationSchema()}),[image],raw=>adaptComponentProposal({raw,profile:analysis.profile,archetype,observation,index,titleReuse:payload.referenceTitleReuseVersion===1,contentFitPolicy:payload.referenceContentFitPolicyVersion===1}))
    analysis.prototypes.push(result.layout)
    analysis.componentReviews.push({...result.review,archetypeId:archetype.id})
    analysis.prototypeSources.push({archetypeId:archetype.id,selectionMethod:'single-observed-component-page',selectedPages:[observation.source],representativenessGuaranteed:false})
@@ -142,6 +142,7 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
  const pkg=await localStage('native-compile',()=>compileNativeDesignPackageV3({name:payload.name,designSpec:analysis.designSpec,prototypes:analysis.prototypes.map(({kind,...prototype})=>prototype),referenceComponentVersion:payload.referenceComponentVersion,rights:{basis:'unknown',shareAllowed:false,note:'共享发布前确认参考资料的使用依据。'},...context}))
  if(payload.referenceComponentVersion===3){
   pkg.source.limitations.push('逐组件自动候选待人工视觉审阅；参数样式为派生适配，图片为可替换占位，不能证明全部特征还原或共享许可。')
+  for(const review of analysis.componentReviews)if(review.contentFitPolicy?.status==='unavailable')pkg.source.limitations.push('内容适配策略不可用：缺少可兼容的观察父组范围，保留固定版式，不自动扩大为整页。')
   for(const review of analysis.componentReviews)if(review.titleReuse)pkg.source.limitations.push('标题采用可复用宽度派生，保留源位置，不缩小字体或截断；容量'+review.titleReuse.maxTitleCharacters+'字为保守估计，仍须真实内容浏览器试排；并非原稿标题几何还原。')
   pkg.fidelityFeatures=pkg.layouts.flatMap((layout,index)=>componentFidelityFeatures(layout,analysis.componentReviews[index],componentSourceForArchetype(analysis.profile,analysis.profile.archetypes.find(a=>a.id===layout.archetypeId),analysis.componentObservations)))
   validatePackage(pkg)

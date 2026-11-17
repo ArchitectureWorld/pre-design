@@ -63,9 +63,12 @@ test('versioned title reuse derives only opted-in results and leaves old cached 
  const cache=new Map(),stageCheckpoints={get:async k=>cache.get(k),put:async(k,v)=>cache.set(k,v)},calls=[],f=fixture()
  const old=await runReferenceWorkflow({...f,jobId:'old',stageCheckpoints,runModel:model(calls)})
  assert.equal(old.analysis.componentReviews[0].titleReuse,undefined)
- f.payload.referenceTitleReuseVersion=1;calls.length=0
+ f.payload.referenceTitleReuseVersion=1;f.payload.referenceContentFitPolicyVersion=1;calls.length=0
  const revised=await runReferenceWorkflow({...f,jobId:'new',stageCheckpoints,runModel:model(calls)})
  assert(revised.analysis.componentReviews[0].titleReuse);assert.deepEqual(calls,[])
  assert(revised.response.package.source.limitations.some(s=>s.includes('标题')&&s.includes('估计')))
  f.payload.referenceTitleReuseVersion=2;await assert.rejects(runReferenceWorkflow({...f,jobId:'bad',runModel:model(calls)}),e=>e.code==='REFERENCE_TITLE_REUSE_VERSION_INVALID');assert.deepEqual(calls,[])
+})
+test('content-fit version rejects unsupported or legacy combinations before model and cache access',async()=>{
+ for(const [version,component]of [[2,3],[1,2],[0,3]]){const f=fixture();f.payload.referenceContentFitPolicyVersion=version;f.payload.referenceComponentVersion=component;let accessed=0;await assert.rejects(runReferenceWorkflow({...f,jobId:'bad-fit',runModel:async()=>{accessed++},stageCheckpoints:{get:async()=>{accessed++}}}),e=>e.code==='REFERENCE_CONTENT_FIT_VERSION_INVALID');assert.equal(accessed,0)}
 })

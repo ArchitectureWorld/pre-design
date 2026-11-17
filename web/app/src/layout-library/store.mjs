@@ -72,6 +72,8 @@ export async function createLayoutLibrary(db){
    if(r.version!==b.expectedVersion)throw fail('版式已有新版本，请刷新后编辑。',409)
    const version=r.version+1,hash=packageDigest(p)
    const [old]=await query('SELECT hash FROM layout_library_versions WHERE resource_id=$1 AND version=$2',[r.id,r.version],c)
+   if(b.requireActive&&r.retired)throw fail('版式已停用，请重新预览。',409)
+   if(b.expectedHash&&b.expectedHash!==old.hash)throw fail('版式内容已有变化，请重新预览。',409)
    if(old.hash===hash)return {id:r.id,version:r.version,hash,unchanged:true}
    await c.query('INSERT INTO layout_library_versions(resource_id,version,document,hash) VALUES($1,$2,$3,$4)',[r.id,version,p,hash])
    await c.query('UPDATE layout_library_resources SET version=$2,share_requested=false WHERE id=$1',[r.id,version]);return {id:r.id,version,hash}

@@ -53,7 +53,7 @@ test('explicit new component request selects owned real pages without changing o
  const files=workflowFixture(10).payload.referenceFiles,db={query:async()=>({rows:[]})},uploads={resolveFiles:async(_a,f)=>f??[],validateImageBudget:async()=>{}},conversations=createLayoutConversations(db,{},uploads)
  const input={text:'test',files,referencePipeline:'native-v3',referenceExtraction:'components',componentPages:[5,2]}
  const result=await conversations.prepare({id:'owner'},input,'new',db)
- assert.equal(result.referenceTitleReuseVersion,1);assert.equal(result.referenceComponentVersion,3);assert.deepEqual(result.referenceComponentSelection,{fileId:files[0].id,pages:[2,5]})
+ assert.equal(result.referenceContentFitPolicyVersion,1);assert.equal(result.referenceTitleReuseVersion,1);assert.equal(result.referenceComponentVersion,3);assert.deepEqual(result.referenceComponentSelection,{fileId:files[0].id,pages:[2,5]})
  await assert.rejects(conversations.prepare({id:'owner'},{...input,componentPages:undefined},'large',db),e=>e.code==='REFERENCE_COMPONENT_SELECTION_INVALID')
  const ordinary=await conversations.prepare({id:'owner'},{text:'ordinary',files,referencePipeline:'native-v3'},'default',db)
  assert.equal(ordinary.referenceComponentVersion,2);assert.equal(ordinary.referenceComponentSelection,undefined)

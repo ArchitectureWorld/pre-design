@@ -55,3 +55,8 @@ test('title reuse is opt-in and remains an explicit derived variant with bounded
  const item={title:'原文'.repeat(100),paragraphs:[],points:[],textBlocks:[{key:'label',text:'说明'}]},original=JSON.stringify(item)
  assert.throws(()=>assertNativeContentFits(item,derived.layout),e=>e.code==='CONTENT_FIT');assert.equal(JSON.stringify(item),original)
 })
+test('explicit content-fit metadata retains real parent bounds without enabling old jobs',()=>{
+ const p=profile(),o=structuredClone(observation);o.components.unshift({id:'card',kind:'group',rect:{x:.01,y:.25,w:.45,h:.4}});o.components.find(c=>c.id==='label').parentId='card';
+ const args={raw:proposal(),profile:p,archetype:p.archetypes[0],observation:o,index:0};assert.equal(adaptComponentProposal(args).layout.contentAdaptationPolicy,undefined);
+ const next=adaptComponentProposal({...args,contentFitPolicy:true});assert.equal(next.layout.contentAdaptationPolicy.version,1);assert.deepEqual(next.layout.contentAdaptationPolicy.entries[0].bounds,o.components[0].rect)
+})

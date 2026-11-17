@@ -187,6 +187,7 @@ const contracts={
 export async function runReferenceWorkflow({jobId,payload,images=[],policy,signal,onEvent=()=>{},runModel,skill='',loadArtifact,stageCheckpoints,loadImageBatch,onCoverage=()=>{},stageOutputTokenLimits,stopAfterProfile=false}){
  validateStageOutputLimits(stageOutputTokenLimits)
  if(payload.referencePrototypeMappingPolicy!==undefined&&payload.referencePrototypeMappingPolicy!=='matching-archetypes')throw fail('未知原型版本继承策略。',409,'PROTOTYPE_CONTRACT_INVALID')
+ if(payload.referenceContentFitPolicyVersion!==undefined&&(payload.referenceContentFitPolicyVersion!==1||payload.referenceComponentVersion!==3))throw fail('未知内容适配策略版本，未读取检查点或调用模型。',409,'REFERENCE_CONTENT_FIT_VERSION_INVALID')
  if(payload.referenceTitleReuseVersion!==undefined&&(payload.referenceTitleReuseVersion!==1||payload.referenceComponentVersion!==3))throw fail('未知标题适配版本，未读取检查点或调用模型。',409,'REFERENCE_TITLE_REUSE_VERSION_INVALID')
  if(payload.referenceComponentVersion!==undefined&&![1,2,3].includes(payload.referenceComponentVersion))throw fail('未知组件提取版本，未读取检查点或调用模型。',409,'REFERENCE_COMPONENT_VERSION_INVALID')
  const workflowVersion=payload.referenceWorkflowVersion===undefined?2:payload.referenceWorkflowVersion
