@@ -38,3 +38,29 @@
 云 b84ffea → 本地 9000dbed70127ffec043c6ced822881288ce9efe；真实 PostgreSQL 16 项通过，含 35 个其它选页新任务不挤出目标证据、owner/SHA/page、后端实际摘要→UI 契约。主线程独立复核后部署，配置和数据快照一致。实际 index/review-ui hash 与构建一致，Chrome 真实第13页对照截图确认旧任务显示“未采集”、模板表格明确“重建结构/合成数据，非原稿单元格提取”。未接受视觉审阅、未改候选、未调用模型。全量 948：876 通过、56 失败、16 跳过。
 
 剩余实质问题：三页的照片/地图仍为合成占位；第13页原表格为图像区域，重建表格不等于原单元格数据/合并结构；第15页真实文字仍依赖人工转录，强调样式与原生字体证据不足。下一步优先零模型核对原生文字定位，不能把来源说明当质量目标完成。
+
+## 复制限制纠正与门禁
+
+后续原生文字诊断遗漏权限预检。`pdfinfo` 确认业务原件加密且 copy:no；PDF.js 仍能返回数据，不代表允许提取。该次私有诊断输出已隔离标注 DO-NOT-USE，脚本停用，未进入模型、模板、项目正文或 QA 修正。后续仅允许的页面图像复核；此前原生绘制诊断不作为可复用资产或权限证明。
+
+2a45c25 / b598da7 / 120dda1 增加前置 COPY 权限门禁：任何 getPage/operator 前核验，permissions=null 仅在元数据明确未加密时允许；加密+未知/畸形拒绝。成功结果带 copyPermission=verified，历史缺此证明的证据不可回显为 available。未知权限反例经独立审查修复，真实加密合成PDF、PG历史记录、来源权限等 23 项本地测试通过。
+
+部署本地 06a242e05b6b9fb5cdb1cf9f7634016feee5bc32，对应云120dda1。备份与前后数据快照一致；已部署代码实测原件返回 COPY_RESTRICTED、历史原件证据 not-collected，无原生输出。Chrome 4320 原页对照仍正常，构建hash一致，未勾选视觉接受。零真实模型调用。原件受到复制限制，不能沿原生文字路线纠正试排内容；改用已允许的原页图像核对或由用户提供可提取原件。
+
+
+## Image-only private reuse QA (2026-11-17, after permission correction)
+
+No PDF or old native-text diagnostic was read. The existing authorized page-15 PNG was inspected, including a 2x crop for quantities, units, and superscript. Image SHA256: `6e3406fbc4b2bfed3123ed89ab11541475ae1e1beba45e159baa8aef8fe58d28`. Fresh manual reading remains unconfirmed, with names/punctuation uncertainty; it is not business fact validation or automated OCR. No model calls.
+
+A private test used the existing content-derived package (file SHA256 `0112a5b1f4978fc75d70bf4f530b0a865113aa616d1ad3bd9c59bad95144e16b`), without changing any production package, project, or service. Actual Chrome results:
+
+- Fresh manually image-read text: 468 text-block characters, no measured overflow/missing assets. Title separate.
+- Short synthetic body + image-read labels: 247 characters, no measured overflow.
+- Near-boundary synthetic body + labels: 472 characters, no measured overflow.
+- Synthetic 517 / 715 characters: existing 480-character gate rejects. No truncation, silent limit inflation, or publishing.
+
+Visual review of the generated screenshots still shows structural differences: the original chapter number/slash and accent-line decoration are missing; ordinary fallback title font is not the brush title; synthetic image captions introduce space absent in the original; conclusions wrap to two lines where original uses a compact single line; orange inline emphasis and bullet markers are absent in this plain-text test. These are not failures of overflow checking, but are failures of strict original-page fidelity. Photos, paper texture, and watermark are not reproduced or authorized for redistribution.
+
+The labels/body fixture is private and separate from reusable packages. No claim that 480 characters guarantees fit for arbitrary distribution: the per-slot browser test remains necessary. The single-page manual result does not validate general extraction. Suggested next substantive step: versioned, source-evidenced rich-text emphasis/list markers and caption policy, followed by short/medium/long substitution with image-only comparisons. Do not shrink or remove content merely to mimic the original.
+
+Local evidence: `/home/zetta/.cache/predesign-resume-300611f/image-only-reuse-qa/` (receipt + three successful screenshots/HTML). The initial receipt-level `bodyStatus` string predates the additional fresh manual case; **per-case `source` is authoritative**, distinguishing the manual image case from synthetic cases. Cloud QA script metadata corrected accordingly; no production change.

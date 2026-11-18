@@ -135,9 +135,9 @@ export async function createApp({ db, workers, projectsRoot, users }) {
     next.finally(() => { if (chains.get(id) === next) chains.delete(id) }).catch(() => {})
     return next
   }
-  async function project(req) {
+  async function project(req,connection) {
     const id = idSchema.parse(req.params.id)
-    const [p] = await query('SELECT * FROM projects WHERE id=$1 AND owner_id=$2', [id, req.user.id])
+    const {rows:[p]} = await (connection??db).query('SELECT * FROM projects WHERE id=$1 AND owner_id=$2', [id, req.user.id])
     if (!p) throw fail(404, '项目不存在')
     const actual = await realpath(p.workspace)
     const rel = relative(root, actual)

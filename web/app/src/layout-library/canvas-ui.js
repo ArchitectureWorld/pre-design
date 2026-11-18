@@ -167,7 +167,7 @@ export function mountCanvasLayouts({nodeLayer,viewport,getProject,request,notify
   chain=chain.catch(()=>{}).then(async()=>{
    const ctx=assertTarget(operation)
    if(data.scope!=='global'&&!data.pageIds.length)throw Error('请至少选择一页。')
-   saving=true;paint();setStatus('正在保存…')
+   saving=true;paint();setStatus(data.scope==='content'&&!data.remove?'正在按原文真实试排，通过后保存…':'正在保存…')
    const latest=await request('/projects/'+ctx.p.id+'/layout-bindings')
    const result=await request('/projects/'+ctx.p.id+'/layout-bindings',{method:'POST',body:{requestId:uid(),baseRevision:ctx.p.revision,draftId:ctx.d.id,expectedRevision:latest.revision,scope:data.scope,
     ...(data.scope!=='global'?{pageIds:data.pageIds,remove:!!data.remove}:{}),resource:data.resource,overrides:data.overrides,...(data.contentMapping?{contentMapping:data.contentMapping}:{})}})

@@ -37,16 +37,21 @@ export async function createLayoutLibrary(db){
   for(const r of rows){const x=await get(actor,r.id);const [usage]=await query('SELECT count(*) AS n FROM layout_library_usage WHERE resource_id=$1',[r.id]);results.push({...x,usageCount:Number(usage.n),editable:own(r,actor)})}
   return results
  }
- async function mutation(actor,requestId,data,fn,connection){
+ async function mutation(actor,requestId,data,fn,connection,signal){
+  signal?.throwIfAborted()
   if(!/^[A-Za-z0-9_-]{1,100}$/.test(requestId??''))throw fail('请求编号不合法。')
   const hash=packageDigest(data),c=connection??await db.connect()
   try{
+   signal?.throwIfAborted()
    if(!connection)await c.query('BEGIN')
    await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",['layout-library:'+actor.id])
    const [prior]=await query('SELECT * FROM layout_library_mutations WHERE actor_id=$1 AND request_id=$2',[actor.id,requestId],c)
    if(prior){if(prior.fingerprint!==hash)throw fail('请求编号已用于不同操作。',409);if(!connection)await c.query('COMMIT');return prior.result}
+   signal?.throwIfAborted()
    const result=await fn(c)
+   signal?.throwIfAborted()
    await c.query('INSERT INTO layout_library_mutations(actor_id,request_id,fingerprint,result) VALUES($1,$2,$3,$4)',[actor.id,requestId,hash,result])
+   signal?.throwIfAborted()
    if(!connection)await c.query('COMMIT')
    return result
   }catch(e){if(!connection)await c.query('ROLLBACK');throw e}finally{if(!connection)c.release()}
@@ -151,7 +156,13 @@ export async function createLayoutLibrary(db){
   if(!preview)assertReferenceReviewed(x)
   return {resourceId:x.id,version:x.version,hash:x.hash,package:x.package}
  }
- async function saveBindings(actor,p,b,draft){
+ async function bindingMutationResult(actor,p,b){
+  const [prior]=await query('SELECT * FROM layout_library_mutations WHERE actor_id=$1 AND request_id=$2',[actor.id,b.requestId])
+  if(!prior)return null
+  if(prior.fingerprint!==packageDigest({...b,op:'bindings',projectId:p.id}))throw fail('请求编号已用于不同操作。',409)
+  return prior.result
+ }
+ async function saveBindings(actor,p,b,draft,{assertPreflight,preflight,signal}={}){
   if(!draft||draft.stale||draft.id!==b.draftId)throw fail('稿件已变化，请重新选择当前页。',409)
   const pages=draft.flow.flatMap(ch=>draft.blocks.filter(bl=>bl.chapterId===ch).flatMap(bl=>(bl.items??[]).map(item=>({id:'visual-page-'+item.id,item}))))
   return mutation(actor,b.requestId,{...b,op:'bindings',projectId:p.id},async c=>{
@@ -180,11 +191,14 @@ export async function createLayoutLibrary(db){
     }
    }
    compilePages(pages,doc)
+   await assertPreflight?.(c)
+   signal?.throwIfAborted()
    const revision=previous.revision+1
    await c.query('INSERT INTO layout_project_bindings(project_id,draft_id,revision,document) VALUES($1,$2,$3,$4) ON CONFLICT(project_id) DO UPDATE SET draft_id=excluded.draft_id,revision=excluded.revision,document=excluded.document,updated_at=now()',[p.id,draft.id,revision,doc])
+   signal?.throwIfAborted()
    await c.query('INSERT INTO layout_binding_versions(project_id,revision,draft_id,document) VALUES($1,$2,$3,$4)',[p.id,revision,draft.id,doc])
-   return {revision,draftId:draft.id,status:'saved-pending-apply'}
-  })
+   return {revision,draftId:draft.id,status:'saved-pending-apply',...(preflight?{preflight}:{})}
+  },undefined,signal)
  }
  function compilePages(pages,config){
   return pages.map(page=>{
@@ -227,5 +241,5 @@ export async function createLayoutLibrary(db){
    return reviews.confirm(actor,body,c)
   })
  }
- return {referenceComparison:reviews.comparison,confirmReferenceReview,previewRef:(actor,ref)=>freezeRef(actor,ref,undefined,{preview:true}),sourceFile,list,get,create,revise,saveValidation,publish,retire,requestShare,bindings,saveBindings,carryBindings,compilePages,freezeRef,exportReusable,isRemoved,remove:(actor,b)=>changeDeletion(actor,b),restore:(actor,b)=>changeDeletion(actor,b,true)}
+ return {referenceComparison:reviews.comparison,confirmReferenceReview,previewRef:(actor,ref)=>freezeRef(actor,ref,undefined,{preview:true}),sourceFile,list,get,create,revise,saveValidation,publish,retire,requestShare,bindings,bindingMutationResult,saveBindings,carryBindings,compilePages,freezeRef,exportReusable,isRemoved,remove:(actor,b)=>changeDeletion(actor,b),restore:(actor,b)=>changeDeletion(actor,b,true)}
 }

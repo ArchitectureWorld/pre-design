@@ -1,8 +1,10 @@
+import {createContentMappingPreflight} from './content-mapping-preflight.mjs'
+import {prepareLayoutPreview} from './layout-preview.mjs'
 import {createContentFitPreviews} from './content-fit-preview.mjs'
 import {createHash} from 'node:crypto'
 import {contentMappingSchema,contentSourceOptions} from './content-mapping.mjs'
 import {z} from 'zod'
-import {createPackage,validatePackage,patchSchema,fail,exportReusable} from './contract.mjs'
+import {createPackage,validatePackage,patchSchema,fail,exportReusable,packageDigest} from './contract.mjs'
 import {samplePages,validatePublication} from './validation.mjs'
 import {renderNativeDocument} from './render.mjs'
 import {importReference} from './reference.mjs'
@@ -14,8 +16,9 @@ const mutation=z.object({requestId}).strict()
 const ref=z.object({resourceId:id,version}).strict().nullable()
 const binding=z.object({requestId,baseRevision:z.number().int().nonnegative(),draftId:id,expectedRevision:z.number().int().nonnegative(),scope:z.enum(['global','local','manual','content']),pageIds:z.array(z.string().max(150)).min(1).max(200).refine(a=>new Set(a).size===a.length).optional(),resource:ref.optional(),overrides:patchSchema.optional(),contentMapping:contentMappingSchema.optional(),remove:z.boolean().optional()}).strict()
  .refine(b=>b.scope==='content'?b.pageIds?.length===1&&(b.remove?b.contentMapping===undefined:!!b.contentMapping):b.contentMapping===undefined,'文字映射须单页明确提交或移除')
-export function registerLayoutRoutes({app,library,annotations,uploads,project,workflows,serial,event,enqueueReference,listReferenceJobs,cancelReference,referenceConfiguration,retryReference,listConversations,getConversation,recordReferenceImport,resolveLayoutAssets=async pages=>pages,validator=validatePublication}){
+export function registerLayoutRoutes({app,library,annotations,uploads,project,workflows,serial,event,enqueueReference,listReferenceJobs,cancelReference,referenceConfiguration,retryReference,listConversations,getConversation,recordReferenceImport,resolveLayoutAssets=async pages=>pages,validator=validatePublication,mappingMeasure}){
  const contentFit=createContentFitPreviews({library})
+ const mappingPreflight=createContentMappingPreflight({measure:mappingMeasure})
  app.post('/api/layout-library/:resourceId/:version/content-fit-preview',{bodyLimit:256*1024},async(req,reply)=>{
   reply.header('Cache-Control','private, no-store')
   const controller=new AbortController(),abort=()=>controller.abort(),closed=()=>{if(!reply.raw.writableEnded)abort()}
@@ -155,40 +158,40 @@ export function registerLayoutRoutes({app,library,annotations,uploads,project,wo
   return {...config,contentSources,contentDraftId:draft?.id??null,stale:config.draftId!==null&&config.draftId!==state.current?.id,appliedRevision:state.visuals?.current?.layoutBindingRevision??null,
    status:state.visuals?.current?.layoutBindingRevision===config.revision&&!state.visuals.current.stale?'applied':'saved-pending-apply'}
  })
- app.post('/api/projects/:id/layout-bindings',async req=>{
+ app.post('/api/projects/:id/layout-bindings',{bodyLimit:256*1024},async(req,reply)=>{
   const b=binding.parse(req.body),p=await project(req)
-  return serial(`enqueue:${p.id}`,async()=>{
+  const ordinary=()=>serial(`enqueue:${p.id}`,async()=>{
    if((p.state?.project?.currentRevision??0)!==b.baseRevision)throw fail('项目版本已变化。',409)
    const draft=(await workflows.current(p,false)).current
    const result=await library.saveBindings(req.user,p,b,draft);await event(p.id,{type:'layout-bindings-saved',revision:result.revision});return result
   })
+  if(b.scope!=='content'||b.remove)return ordinary()
+  const controller=new AbortController(),abort=()=>controller.abort(),closed=()=>{if(!reply.raw.writableEnded)abort()}
+  req.raw.once('aborted',abort);reply.raw.once('close',closed);if(req.raw.aborted||reply.raw.destroyed)abort()
+  const prepare=async (signal,connection)=>{
+   signal.throwIfAborted();const fresh=await project(req,connection)
+   if((fresh.state?.project?.currentRevision??0)!==b.baseRevision)throw fail('项目版本已变化。',409)
+   const state=await workflows.current(fresh,true,connection)
+   const snapshot=await prepareLayoutPreview({actor:req.user,p:fresh,state,b:{...b,pageId:b.pageIds[0]},library,resolveLayoutAssets,requireReviewed:true,connection});signal.throwIfAborted();return snapshot
+  }
+  try{return await mappingPreflight.run(req.user,{signal:controller.signal,replay:()=>library.bindingMutationResult(req.user,p,b),prepare,
+   commit:checked=>serial(`enqueue:${p.id}`,()=>checked(async (receipt,preflightSignal)=>{
+    const fresh=await project(req),draft=(await workflows.current(fresh,false)).current
+    const result=await library.saveBindings(req.user,fresh,b,draft,{preflight:receipt,signal:preflightSignal,assertPreflight:async connection=>{
+     const snapshot=await prepare(preflightSignal,connection)
+     if(packageDigest(snapshot)!==receipt.snapshotHash)throw fail('试排后内容或版式已变化，未保存，请重新核对。',409,'CONTENT_MAPPING_PREFLIGHT_STALE')
+    }})
+    await event(p.id,{type:'layout-bindings-saved',revision:result.revision});return result
+   }))
+  })}finally{req.raw.removeListener('aborted',abort);reply.raw.removeListener('close',closed)}
  })
+
  app.post('/api/projects/:id/layout-preview',async req=>{
   const b=z.object({draftId:id,pageId:z.string().min(1).max(150),scope:z.enum(['global','local','manual','content']).optional(),resource:ref.optional(),overrides:patchSchema.optional(),contentMapping:contentMappingSchema.optional(),remove:z.boolean().optional()}).strict()
    .refine(v=>v.scope||v.resource===undefined&&v.overrides===undefined,'预览覆盖需要指定范围')
    .refine(v=>v.scope==='content'?(v.remove?v.contentMapping===undefined:!!v.contentMapping):v.contentMapping===undefined&&v.remove===undefined,'预览映射须明确提交或移除').parse(req.body)
-  const p=await project(req),state=await workflows.current(p),draft=state.current
-  if(!draft||draft.stale||draft.id!==b.draftId)throw fail('稿件已更新，请重新选择页脚本。',409)
-  const pages=draft.flow.flatMap(chapterId=>draft.blocks.filter(block=>block.chapterId===chapterId).flatMap(block=>(block.items??[]).map(item=>({
-   id:'visual-page-'+item.id,itemId:item.id,blockId:block.id,item,chapterTitle:draft.chapters.find(c=>c.id===chapterId)?.title??chapterId,sectionTitle:block.title,
-  })))).map((page,index)=>({...page,number:index+1}))
-  const page=pages.find(page=>page.id===b.pageId)
-  if(!page)throw fail('当前稿件中没有这页脚本。',404)
-  const deck=state.visuals?.current
-  if(deck&&!deck.stale&&deck.draftId===draft.id)page.protectedLayout=deck.pages.find(previous=>previous.id===page.id)?.protectedLayout
-  const config=structuredClone(await library.bindings(p))
-  if(config.draftId&&config.draftId!==draft.id)throw fail('版式配置属于旧稿，请先为当前稿保存配置。',409)
-  if(b.scope==='global'){config.global=await library.previewRef(req.user,b.resource);config.globalOverrides=b.overrides??{}}
-  if(b.scope==='local')config.local[b.pageId]={resource:await library.previewRef(req.user,b.resource),overrides:b.overrides??{}}
-  if(b.scope==='manual')config.manual[b.pageId]={...config.manual[b.pageId],...b.overrides,theme:{...config.manual[b.pageId]?.theme,...b.overrides?.theme}}
-  if(b.scope==='content'){
-   config.contentMappings??={}
-   if(b.remove)delete config.contentMappings[b.pageId];else config.contentMappings[b.pageId]=b.contentMapping
-   if(b.resource!==undefined)config.local[b.pageId]={resource:await library.previewRef(req.user,b.resource),overrides:b.overrides??{}}
-   else if(b.overrides!==undefined)config.manual[b.pageId]={...config.manual[b.pageId],...b.overrides,theme:{...config.manual[b.pageId]?.theme,...b.overrides?.theme}}
-  }
-  const rendered=await resolveLayoutAssets(library.compilePages([page],config),p)
-  return {html:renderNativeDocument(rendered,{title:page.item.title}),draftId:draft.id,pageId:page.id,bindingRevision:config.revision}
+  const p=await project(req),state=await workflows.current(p)
+  const {identity,...preview}=await prepareLayoutPreview({actor:req.user,p,state,b,library,resolveLayoutAssets});return preview
  })
  app.post('/api/projects/:id/layout-save-page',async req=>{
   const b=mutation.extend({visualId:id,pageId:z.string().min(1).max(150),name:z.string().min(1).max(100)}).parse(req.body)

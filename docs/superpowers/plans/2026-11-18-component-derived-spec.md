@@ -28,3 +28,11 @@
 - [ ] Wire version admission/retention, local-stage derivation and explicit source limitations; adjust estimated stage text only.
 - [ ] Run focused/full tests, independent review, real PG/Chrome controlled upload-binding-export QA.
 - [ ] Back up and deploy only after review, verify actual served assets and fixed entrance.
+
+## Execution ledger / rulings
+
+- Task 1 complete: f35c47a, 3 tests RED→GREEN. Eligibility conservative known PDF/image/DOCX only; PPTX always keeps model design interpretation even if selection omitted native artifacts. Ruling: source-kind protection supplements graph presence, avoiding accidental degradation from selected-page bundle filtering.
+- Task 2 complete: ff7af9a, 27 focused green; independent reviewer reran 27/27 with no blocker. Existing raw checkpoints unchanged and zero extra calls on replay. New no-semantics image path 4 stages; extra semantics path 5.
+- Full cloud suite 1008: 936 pass, 56 prior environment/baseline failures, 16 skip. Full log /tmp/derived-full.log. Failures include PG UDS EPERM, Chrome/Poppler cancellation and existing hidden-chat-scroll assertion; not a full-suite success claim.
+- Real PostgreSQL/HTTP 42/42 green. Real Chrome synthetic upload → private candidate → pre-review binding rejection → explicit test confirmation → original text binding → geometry check → export without project text passed; no remote model calls, no aesthetic acceptance. First browser run reached export but retained old literal 6-call assertion; corrected to actual 5 in cloud 1aa39c9 and complete rerun passed.
+- Deployed CSADI-Linux 21d0a7f with source/dist backup and clean worktree; service active. Actual 4320 conversation-ui hash 64a32cf4c5bc95694dab61e777e8cd235c7ae8f9350addb10ba26bbd81d2e258 matched built bytes; real Chrome loaded new stage/caveat text. No production candidate, source, or project-data modifications.
