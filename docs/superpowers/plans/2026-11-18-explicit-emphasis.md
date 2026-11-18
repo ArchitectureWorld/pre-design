@@ -37,3 +37,12 @@ Files: existing content-mapping integration/browser fixtures and verification do
 - [ ] Real PG stale/concurrent mapping and export-no-project-text tests; no original draft/package mutation.
 - [ ] Independent review; full suite report including existing failures.
 - [ ] Build/backup authorized deployment, verify served hashes/4320/user path; do not update already reviewed candidates silently.
+
+## Execution ledger
+
+- [x] Strict versioned candidate metadata and safe source navigation, unchanged model inputs/cache.
+- [x] Explicit text selection and mapped spans, prefill/remove, exact original quote preservation.
+- [x] Independent review, CRLF/CR correction with surrogate/overlap regression.
+- [x] Real PostgreSQL + Chrome interactions, export/source preservation, 0 model calls.
+- [x] Backed-up deployment and actual 4320 served hash verification (`325931f`).
+- Remaining visual work is not acceptance of this interaction milestone: source-region overlays, title-level precise text binding and complete real multi-page design extraction remain separate future decisions. Do not silently upgrade existing tasks/candidates.

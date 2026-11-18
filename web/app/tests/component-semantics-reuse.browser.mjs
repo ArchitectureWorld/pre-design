@@ -24,7 +24,7 @@ try{
  await page.goto(f.url);await page.locator('[data-layout-library-open]').click();await page.locator('[data-layout-chat]').waitFor()
  await page.locator('[data-reference-advanced] summary').click()
  assert.equal(await page.locator('[data-reference-components]').isChecked(),false)
- assert.match(await page.locator('[data-reference-advanced]').textContent(),/5–15/)
+ assert.match(await page.locator('[data-reference-advanced]').textContent(),/4–14/)
  assert.equal(await page.locator('[data-reference-semantics]').isChecked(),false);assert.equal(await page.locator('[data-reference-semantics]').isDisabled(),true)
  assert.match(await page.locator('[data-reference-advanced]').textContent(),/每页增加1个/);assert.match(await page.locator('[data-reference-advanced]').textContent(),/额外费用/)
  await page.locator('[data-reference-components]').check();await page.locator('[data-reference-semantics]').check();await page.locator('[data-component-pages]').fill('1')
@@ -36,10 +36,10 @@ try{
  await page.locator('[data-layout-send]').click()
  await f.app.waitForJobs()
  await page.waitForFunction(()=>document.querySelector('[data-chat-messages]')?.textContent.includes('已生成原生'),null,{timeout:45000})
- assert.deepEqual(f.modelCalls.map(c=>c.stage),['observe-1','components-1','semantics-1','profile','design-spec','adapt-1'])
+ assert.deepEqual(f.modelCalls.map(c=>c.stage),['observe-1','components-1','semantics-1','profile','adapt-1'])
  assert.equal(await page.locator('[data-reference-components]').isDisabled(),true)
  const resources=(await f.request('GET','/layout-library')).resources;assert.equal(resources.length,1)
- const resource=await f.request('GET','/layout-library/'+resources[0].id+'/1');assert.equal(resource.visibility,'private');assert.equal(resource.package.rights.shareAllowed,false)
+ const resource=await f.request('GET','/layout-library/'+resources[0].id+'/1');assert.equal(resource.visibility,'private');assert.equal(resource.package.rights.shareAllowed,false);assert(resource.package.source.limitations.some(s=>s.includes('不是源文件母版')))
  await page.screenshot({path:resolve(out,'component-private-candidate.png')});assert.deepEqual(errors,[])
  const path='/layout-library/'+resource.id+'/1',layoutId=resource.package.layouts[0].id
  const bindings=await f.request('GET',f.base+'/layout-bindings'),[pageId,source]=Object.entries(bindings.contentSources)[0]
@@ -64,7 +64,7 @@ try{
 
  const exported=await f.request('GET',path+'/export');const serialized=JSON.stringify(exported)
  for(const v of source.sources)assert(!serialized.includes(v.quote),'reusable export must not leak project text')
- assert.equal((await f.request('GET',path)).visibility,'private');assert.equal(f.modelCalls.length,6)
+ assert.equal((await f.request('GET',path)).visibility,'private');assert.equal(f.modelCalls.length,5)
  await writeFile(resolve(out,'result.json'),JSON.stringify({passed:true,realBrowser:true,realUpload:true,realPostgres:true,model:'controlled-no-remote-calls',stages:f.modelCalls.map(c=>c.stage),private:true,reviewGate:true,explicitReview:'test-simulated-not-user-approval',binding:true,export:true,longSourceRejected:true,remoteModelCalls:0,visualFidelity:'not-evaluated'},null,2))
  console.log('component upload browser PASS (controlled model, not visual fidelity)')
 }finally{await browser.close();await f.close()}

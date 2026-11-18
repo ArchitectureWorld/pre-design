@@ -187,6 +187,7 @@ const contracts={
 /** Each model stage is a real isolated runLayoutReference invocation. Returned
  * analysis belongs only to the owning job, never to the reusable package. */
 export async function runReferenceWorkflow({jobId,payload,images=[],policy,signal,onEvent=()=>{},runModel,skill='',loadArtifact,stageCheckpoints,loadImageBatch,onCoverage=()=>{},stageOutputTokenLimits,stopAfterProfile=false}){
+ if(payload.referenceDerivedSpecVersion!==undefined&&(payload.referenceDerivedSpecVersion!==1||payload.referenceComponentVersion!==3||payload.referencePipeline!=='native-v3'))throw fail('未知派生结构声明版本。',409,'REFERENCE_DERIVED_SPEC_VERSION_INVALID')
  if(payload.referenceProjectSourceVersion!==undefined&&(payload.referenceProjectSourceVersion!==1||payload.referenceComponentVersion!==3||payload.referencePipeline!=='native-v3'))throw fail('未知项目来源栏版本。',409,'REFERENCE_PROJECT_SOURCE_VERSION_INVALID')
  if(payload.referenceEmphasisCandidateVersion!==undefined&&(payload.referenceEmphasisCandidateVersion!==1||payload.referenceVisualSemanticsVersion!==1))throw fail('未知强调候选版本。',409,'REFERENCE_EMPHASIS_CANDIDATE_VERSION_INVALID')
  if(payload.referenceVisualSemanticsVersion!==undefined&&(payload.referenceVisualSemanticsVersion!==1||payload.referenceComponentVersion!==3||payload.referencePipeline!=='native-v3'))throw fail('未知视觉语义版本。',409,'REFERENCE_VISUAL_SEMANTICS_VERSION_INVALID')

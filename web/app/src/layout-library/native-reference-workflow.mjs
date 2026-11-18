@@ -1,3 +1,4 @@
+import {canDeriveComponentDesignSpec,deriveComponentDesignSpec} from './component-derived-spec.mjs'
 import {adaptComponentProposal,componentSourceForArchetype,componentFidelityFeatures,componentAdaptationSchema} from './component-upload-workflow.mjs'
 import {prototypePdfImageCandidates} from './pdf-image-inventory.mjs'
 import {summarizeDesignFacts} from './reference-design-summary.mjs'
@@ -80,12 +81,15 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
  analysis.prototypeContractVersions=Object.fromEntries(analysis.profile.archetypes.map(a=>[a.id,versions[a.id]??([1,2,3].includes(payload.referenceComponentVersion)?'component-bound-v3':'role-bound-v2')]))
  const context={inventory:analysis.inventory,observations:analysis.observations}
  const specInput=bounded({...(payload.referenceComponentVersion===3?{designSpecJsonSchema:z.toJSONSchema(designSpecSchema)}:{}),profile:analysis.profile,scope:payload.referenceScope??'deck',fidelity:payload.referenceFidelity??'standard',nativeSources:analysis.referenceBundle.sources.map(s=>({sha256:s.sha256,coverage:s.coverage,masterLayoutGraph:s.native?.masterLayoutGraph??null})),request:payload.text})
- analysis.designSpec=await stage('design-spec',specInput,[],raw=>{
+ const derive=payload.referenceDerivedSpecVersion===1&&canDeriveComponentDesignSpec(analysis.referenceBundle)
+ if(payload.referenceDerivedSpecVersion===1)analysis.designSpecDerivation=derive?{version:1,status:'applied',provenance:'derived-platform-organization',sourceNativeHierarchy:false}:{version:1,status:'not-applied',reason:'native-or-unsupported-source'}
+ const acceptSpec=raw=>{
   const value=validateDesignSpec(raw,context)
   if(packageDigest(value.profile)!==analysis.profileHash)throw fail('Design Spec 改写了已验证的来源Profile。',409,'REFERENCE_PROFILE_CHANGED')
   if(value.scope!==specInput.scope||value.fidelity!==specInput.fidelity)throw fail('Design Spec 改变了本轮设计范围或保真级别。',409,'DESIGN_SPEC_INVALID')
   return value
- })
+ }
+ analysis.designSpec=derive?await localStage('design-spec-derived',()=>acceptSpec(deriveComponentDesignSpec({profile:analysis.profile,scope:specInput.scope,fidelity:specInput.fidelity,context}))):await stage('design-spec',specInput,[],acceptSpec)
  analysis.prototypes=[];analysis.prototypeSources=[]
  if(payload.referenceComponentVersion===3)analysis.componentReviews=[]
  for(const [index,archetype] of analysis.profile.archetypes.entries()){
@@ -146,6 +150,7 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
   for(const review of analysis.componentReviews)if(review.titleReuse)pkg.source.limitations.push('标题采用可复用宽度派生，保留源位置，不缩小字体或截断；容量'+review.titleReuse.maxTitleCharacters+'字为保守估计，仍须真实内容浏览器试排；并非原稿标题几何还原。')
   if(payload.referenceProjectSourceVersion===1)pkg.source.limitations.push('底部项目来源栏为平台派生，用于完整显示当前项目引用，不是原稿提取特征；不移动原组件，没有独立空白则拒绝生成，仍需真实内容试排。')
   if(payload.referenceVisualSemanticsVersion===1)pkg.source.limitations.push('视觉语义v1仅从页面图像推导列表与图注策略；不自动转录强调词或生成文字绑定。未知、未映射强调和整体视觉均待人工审阅，已提供图注不会移除。')
+  if(derive)pkg.source.limitations.push('结构声明由平台依据已校验Profile确定性组织，每页独立母版/版式/页面只是派生关系，不是源文件母版或原生继承提取；未新增设计样式或视觉验收结论。')
   pkg.fidelityFeatures=pkg.layouts.flatMap((layout,index)=>componentFidelityFeatures(layout,analysis.componentReviews[index],componentSourceForArchetype(analysis.profile,analysis.profile.archetypes.find(a=>a.id===layout.archetypeId),analysis.componentObservations),{emphasisCandidates:payload.referenceEmphasisCandidateVersion===1}))
   validatePackage(pkg)
  }
