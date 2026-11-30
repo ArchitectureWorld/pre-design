@@ -1,9 +1,13 @@
+// Stage deadlines are independent of the whole reference task and provider stream idle limits.
+const deepReferenceStages = new Set(['deck-learn', 'profile', 'design-spec'])
+export const referenceStageTimeoutMs = stage => deepReferenceStages.has(stage) ? 540_000 : 180_000
+
 // Per-run caps, never persisted into the user's provider settings.
 const invalid=()=>Object.assign(Error('REFERENCE_STAGE_LIMIT_INVALID'),{code:'REFERENCE_STAGE_LIMIT_INVALID'})
 export function validateStageOutputLimits(limits){
  if(limits===undefined)return
  if(!limits||typeof limits!=='object'||Array.isArray(limits))throw invalid()
- for(const [stage,cap]of Object.entries(limits))if(!/^(profile|design-spec|(?:prototype|observe|components|semantics|adapt)-[1-9]\d*)$/.test(stage)||!Number.isSafeInteger(cap)||cap<256||cap>32768)throw invalid()
+ for(const [stage,cap]of Object.entries(limits))if(!/^(profile|design-spec|(?:prototype|observe|components|semantics|adapt)-[1-9]\d*|template-designer-[1-9]\d*(?:-[12])?)$/.test(stage)||!Number.isSafeInteger(cap)||cap<256||cap>32768)throw invalid()
 }
 export function stagePolicyWithOutputLimit(policy,kind,limits,role='parent'){
  validateStageOutputLimits(limits)

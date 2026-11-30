@@ -61,7 +61,7 @@ async function loadTemplate(mode) {
 }
 
 /** Compile only the task inputs; the supplied graph and prompt-upsample instructions stay versioned. */
-export async function compileFlux3Workflow({ mode, prompt, width, height, seed, referenceImage, requestId = randomUUID() } = {}) {
+export async function compileFlux3Workflow({ mode, prompt, width, height, seed, referenceImage, auxiliaryReferenceImage, preserveStructure = false, referenceDenoise = 0.28, requestId = randomUUID() } = {}) {
   modeInfo(mode)
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 32000 || prompt.includes('\0')) fail('INVALID_INPUT', '图像提示词不能为空或过长')
   nonempty(requestId, '图像请求标识')
@@ -70,24 +70,42 @@ export async function compileFlux3Workflow({ mode, prompt, width, height, seed, 
       || width * height > MAX_IMAGE_PIXELS) fail('INVALID_INPUT', '宽高必须同时提供、为 16 的整数倍，且画布不超过 16MP')
   }
   if (seed !== undefined && (!Number.isSafeInteger(seed) || seed < 0)) fail('INVALID_INPUT', '图像种子必须是非负安全整数')
+  if (preserveStructure && (mode !== 'edit' || width === undefined)) fail('INVALID_INPUT', '结构参考重绘需要指定编辑模式与画布尺寸')
+  if (!Number.isFinite(referenceDenoise)||referenceDenoise<0.15||referenceDenoise>0.85) fail('INVALID_INPUT', '参考保形强度超出范围')
   if (mode === 'edit') {
+    if(auxiliaryReferenceImage!==undefined){
+      safePath(auxiliaryReferenceImage)
+      fileFormat(auxiliaryReferenceImage)
+      if(auxiliaryReferenceImage===referenceImage)fail('INVALID_INPUT','辅助参考必须是独立图像')
+    }
     safePath(referenceImage)
     fileFormat(referenceImage)
-  } else if (referenceImage !== undefined) fail('INVALID_INPUT', '生成模式不接受参考图')
+  } else if (referenceImage !== undefined || auxiliaryReferenceImage !== undefined) fail('INVALID_INPUT', '生成模式不接受参考图')
   const { workflow, info, workflowSha256 } = await loadTemplate(mode)
   const taskSeed = seed ?? randomBytes(6).readUIntBE(0, 6)
   workflow['28'].inputs.value = prompt
   workflow['128:107'].inputs.seed = taskSeed
   workflow['9'].inputs.filename_prefix = `pre-design/flux3_${mode}_${sha256(requestId).slice(0, 24)}`
   if (mode === 'edit') workflow['133'].inputs.image = referenceImage
+  if(auxiliaryReferenceImage!==undefined){
+    workflow['152']={class_type:'LoadImage',inputs:{image:auxiliaryReferenceImage}}
+    workflow['127:146'].inputs['images.image1']=['152',0]
+    workflow['128:136'].inputs['images.image1']=['152',0]
+  }
   if (width !== undefined) {
     const latentId = mode === 'generate' ? '128:106' : '128:139'
     Object.assign(workflow[latentId].inputs, { width, height })
     Object.assign(workflow['128:132'].inputs, { width, height })
     Object.assign(workflow['25'].inputs, { width, height })
   }
+  if (preserveStructure) {
+    // Add noise to the encoded reference before model sampling across the entire canvas.
+    workflow['151'] = { class_type: 'VAEEncode', inputs: { pixels: ['133', 0], vae: ['128:103', 0] } }
+    Object.assign(workflow['128:107'].inputs, { latent_image: ['151', 0], denoise: referenceDenoise })
+  }
   return { workflow, metadata: {
-    workflowId: info.id, workflowVersion: info.version, workflowSha256,
+    workflowId: preserveStructure ? `${info.id}-structure` : info.id,
+    workflowVersion: info.version, workflowSha256: preserveStructure || auxiliaryReferenceImage ? sha256(JSON.stringify(workflow)) : workflowSha256,
     model: info.model, mode, requestId, seed: taskSeed,
     ...(width !== undefined ? { width, height } : {}),
   } }
@@ -161,9 +179,9 @@ export class ComfyUIClient {
     this.fetchImpl = fetchImpl
   }
 
-  async _request(path, { method = 'GET', body, signal, responseType = 'json', submission = false, details = {} } = {}) {
+  async _request(path, { method = 'GET', body, signal, responseType = 'json', submission = false, details = {}, requestTimeoutMs = 30000 } = {}) {
     interruption(signal, details)
-    const requestSignal = combinedSignal(signal, Math.min(this.timeoutMs, 30000))
+    const requestSignal = combinedSignal(signal, Math.min(this.timeoutMs, requestTimeoutMs))
     const headers = new Headers(this.headers)
     if (typeof body === 'string') headers.set('Content-Type', 'application/json')
     else if (body instanceof FormData) headers.delete('Content-Type')
@@ -194,7 +212,7 @@ export class ComfyUIClient {
     }
   }
 
-  async probe({ mode = 'generate', signal } = {}) {
+  async probe({ mode = 'generate', preserveStructure = false, signal } = {}) {
     const { info, workflow, workflowSha256 } = await loadTemplate(mode)
     const metadata = { workflowId: info.id, workflowVersion: info.version, workflowSha256, model: info.model }
     let catalog
@@ -204,7 +222,9 @@ export class ComfyUIClient {
       return { ...metadata, ready: false, missingNodes: [], missingModels: [], error: { code: error.code ?? 'NETWORK_ERROR', message: error.message } }
     }
     if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) fail('INVALID_RESPONSE', 'ComfyUI 节点目录格式无效')
-    const missingNodes = [...new Set(Object.values(workflow).map(node => node.class_type))].filter(name => !Object.hasOwn(catalog, name))
+    const requiredNodes = new Set(Object.values(workflow).map(node => node.class_type))
+    if (preserveStructure) requiredNodes.add('VAEEncode')
+    const missingNodes = [...requiredNodes].filter(name => !Object.hasOwn(catalog, name))
     const missingModels = []
     for (const [nodeId, node] of Object.entries(workflow)) {
       for (const input of ['unet_name', 'clip_name', 'vae_name']) {
@@ -227,7 +247,7 @@ export class ComfyUIClient {
     form.set('type', 'input')
     form.set('overwrite', 'false')
     form.set('subfolder', `pre-design/${randomUUID()}`)
-    const result = await this._request('/upload/image', { method: 'POST', body: form, signal })
+    const result = await this._request('/upload/image', { method: 'POST', body: form, signal, requestTimeoutMs:90000 })
     const name = safePath(result?.name, { filename: true, code: 'INVALID_RESPONSE' })
     const subfolder = safePath(result?.subfolder ?? '', { allowEmpty: true, code: 'INVALID_RESPONSE' })
     if (result.type !== 'input' || fileFormat(name, 'INVALID_RESPONSE') !== fileFormat(filename)) fail('INVALID_RESPONSE', 'ComfyUI 上传返回了不匹配的图片类型')

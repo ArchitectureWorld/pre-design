@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { FLUX3_IMAGE_CONFIG, DEFAULT_SEARCH_POLICY } from './service-defaults.mjs'
+import { STANDARD_PROJECT_LIMIT } from './account-concurrency.mjs'
+import { SECTION_AGENT_LIMIT_IDS, LEGACY_SECTION_AGENT_LIMIT_IDS } from './section-agent-roles.mjs'
 
 const fail = (statusCode, message, details = {}) => Object.assign(new Error(message), { statusCode, ...details })
 const clone = value => JSON.parse(JSON.stringify(value))
@@ -23,7 +25,12 @@ const retiredModelKeys = new Set([
 const capabilities = (text, vision = false, image = false) => ({ text, tools: false, vision, image })
 const yaoguang = { provider: 'yaoguang-codex', model: 'yaoguang02-gpt-6-astra' }
 const yaoguangKey = keyOf(yaoguang)
-const sources = { SenseNova: 'SenseNova', 'deepseek-official': 'DeepSeek 官方', 'Comfyui-PIC': 'ComfyUI', '启航引擎AIGC组': '启航引擎 AIGC 组', 'yaoguang-codex': '瑶光' }
+const yaoguang62 = { provider: yaoguang.provider, model: 'yaoguang02-gpt-6.2-astra' }
+const yaoguang62Key = keyOf(yaoguang62)
+const exactYaoguangKeys = new Set([yaoguangKey, yaoguang62Key])
+const bailianProvider = 'bailian-token-plan'
+const bailianModels = ['qwen4-max', 'qwen3.8-max', 'qwen3.8-flash']
+const sources = { SenseNova: 'SenseNova', 'deepseek-official': 'DeepSeek 官方', 'Comfyui-PIC': 'ComfyUI', '启航引擎AIGC组': '启航引擎 AIGC 组', 'yaoguang-codex': '瑶光', [bailianProvider]: '阿里云百炼 Token Plan' }
 function entry(provider, model, declaredCapabilities, extra = {}) {
   return { source: sources[provider], provider, model, runtimeProvider: provider, status: 'unverified', declaredCapabilities,
     capabilities: { ...declaredCapabilities }, ...extra }
@@ -46,11 +53,18 @@ const historicalCatalog = freeze([
   entry('启航引擎AIGC组', 'tt-image-2.5-flare', capabilities(false, false, true)),
   entry('启航引擎AIGC组', 'tt-image-2.5-sunburst', capabilities(false, false, true)),
   entry(yaoguang.provider, yaoguang.model, capabilities(true), { maxOutputTokens: 8192, compat: { protocol: 'openai-responses' } }),
+  entry(yaoguang62.provider, yaoguang62.model, capabilities(true), { maxOutputTokens: 8192, compat: { protocol: 'openai-responses' } }),
+  ...bailianModels.map(model => entry(bailianProvider, model, capabilities(true), {
+    ...(model === 'qwen4-max' ? { contextWindow: 1000000 } : {}),
+    maxOutputTokens: model === 'qwen4-max' ? 131072 : 32768,
+    compat: { protocol: 'openai-completions' },
+    credentialRef: 'credential:DSH_BAILIAN_TOKEN_PLAN_API_KEY',
+  })),
 ])
 export const MODEL_CATALOG = freeze(historicalCatalog.filter(item => !retiredModelKeys.has(keyOf(item))))
 const catalogByKey = new Map(MODEL_CATALOG.map(item => [keyOf(item), item]))
 const snapshotCatalogByKey = new Map(historicalCatalog.map(item => [keyOf(item), item]))
-const requiredCatalogKeys = MODEL_CATALOG.filter(item => keyOf(item) !== yaoguangKey).map(keyOf)
+const requiredCatalogKeys = MODEL_CATALOG.filter(item => !exactYaoguangKeys.has(keyOf(item)) && item.provider !== bailianProvider).map(keyOf)
 const roles = ['parent', 'text', 'web', 'vision', 'image', 'imageLlm']
 const roleCapabilities = {
   // Research and chapter text agents submit through the native structured_output tool.
@@ -58,6 +72,7 @@ const roleCapabilities = {
   vision: ['text', 'vision'], image: ['image'], imageLlm: ['text', 'tools'],
 }
 const positiveInteger = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
+export const sectionAgentInstanceLimitsSchema = z.partialRecord(z.enum([...SECTION_AGENT_LIMIT_IDS,...LEGACY_SECTION_AGENT_LIMIT_IDS]),positiveInteger)
 const capabilitiesSchema = z.object({ text: z.boolean(), tools: z.boolean(), vision: z.boolean(), image: z.boolean() }).strict()
 const identifier = z.string().min(1).max(160).regex(/^[\p{L}\p{N}_.:@/-]+$/u)
 const modelKeySchema = z.object({ provider: identifier, model: identifier }).strict()
@@ -90,7 +105,8 @@ const policySchema = z.object({
   revision: positiveInteger.optional(), models: z.array(modelSchema).min(requiredCatalogKeys.length).max(historicalCatalog.length),
   routes: z.object(Object.fromEntries(roles.map(role => [role, routeSchema]))).strict(),
   limits: z.object({ globalConcurrency: positiveInteger, perUserConcurrency: positiveInteger,
-    maxQueuedPerUser: positiveInteger, maxDailyJobsPerUser: positiveInteger.nullable() }).strict(),
+    maxQueuedPerUser: positiveInteger, maxDailyJobsPerUser: positiveInteger.nullable(),
+    maxConcurrentProjectsPerUser:positiveInteger.optional(), maxConcurrentSectionAgents:positiveInteger.optional(), sectionAgentInstanceLimits:sectionAgentInstanceLimitsSchema.optional(), unlimitedProjectConcurrency:z.boolean().optional() }).strict(),
   search: z.discriminatedUnion('provider', [
     z.object({ ...searchLimits, provider: z.literal('deepseek-search-api'), baseURL: serviceURL, credentialRef: credentialRef.optional() }).strict(),
     z.object({ ...searchLimits, provider: z.literal('ddg') }).strict(),
@@ -99,14 +115,16 @@ const policySchema = z.object({
   ]).optional(),
 }).strict()
 
+export const DEFAULT_SECTION_AGENT_INSTANCES = 4
+
 export function defaultPolicy() {
   const main = { provider: 'SenseNova', model: 'sensenova-6.8-flash-lite' }
   return {
-    revision: 1, models: clone(MODEL_CATALOG),
+    revision: 1, models: clone(MODEL_CATALOG.filter(item => keyOf(item) !== yaoguang62Key && item.provider !== bailianProvider)),
     routes: Object.fromEntries(roles.map(role => [role, {
       primary: role === 'image' ? { provider: 'Comfyui-PIC', model: 'Klein' } : { ...main }, fallbacks: [],
     }])),
-    limits: { globalConcurrency: 2, perUserConcurrency: 1, maxQueuedPerUser: 10, maxDailyJobsPerUser: 20 },
+    limits: { globalConcurrency: 2, perUserConcurrency: 1, maxQueuedPerUser: 10, maxDailyJobsPerUser: 20, maxConcurrentProjectsPerUser:STANDARD_PROJECT_LIMIT, maxConcurrentSectionAgents:DEFAULT_SECTION_AGENT_INSTANCES },
     search: { ...DEFAULT_SEARCH_POLICY },
   }
 }
@@ -115,6 +133,11 @@ export function defaultPolicy() {
 export function migrateServicePolicy(input) {
   const next = clone(input)
   let changed = false
+  if (next.limits.maxConcurrentProjectsPerUser === undefined || Object.hasOwn(next.limits,'unlimitedProjectConcurrency')) {
+    next.limits.maxConcurrentProjectsPerUser ??= STANDARD_PROJECT_LIMIT
+    delete next.limits.unlimitedProjectConcurrency
+    changed = true
+  }
   const retained = next.models.filter(row => !retiredModelKeys.has(keyOf(row)))
   if (retained.length !== next.models.length) {
     next.models = retained; changed = true
@@ -161,12 +184,20 @@ function parsePolicy(input) {
 export function validatePolicy(input) { return validatePolicyShape(input) }
 function validatePolicyShape(input, historical = false) {
   const policy = parsePolicy(input)
+  if (!historical) {
+    policy.limits.maxConcurrentProjectsPerUser ??= STANDARD_PROJECT_LIMIT
+    policy.limits.maxConcurrentSectionAgents ??= DEFAULT_SECTION_AGENT_INSTANCES
+    delete policy.limits.unlimitedProjectConcurrency
+  }
   const models = new Map(), runtimeSources = new Map(), canonicalKeys = new Set()
   for (const item of policy.models) {
     const key = keyOf(item), canonicalKey = historical ? catalogKeyOf(item) : key, registered = (historical ? snapshotCatalogByKey : catalogByKey).get(canonicalKey)
     if (!registered || canonicalKeys.has(canonicalKey)) invalid('模型目录必须保留规定的条目及来源，不能重复或引入其他身份')
     canonicalKeys.add(canonicalKey)
-    const exactYaoguang = key === yaoguangKey
+    const exactYaoguang = exactYaoguangKeys.has(key)
+    if (item.provider === bailianProvider && (item.runtimeProvider !== bailianProvider || item.compat?.protocol !== 'openai-completions' || item.credentialRef !== registered.credentialRef)) {
+      invalid('百炼 Token Plan 必须使用登记的提供方、协议与凭据引用')
+    }
     if (exactYaoguang && (item.runtimeProvider !== registered.runtimeProvider || item.compat?.protocol !== 'openai-responses')) {
       invalid('瑶光02必须保留精确运行提供方与 openai-responses 协议')
     }

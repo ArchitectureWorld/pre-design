@@ -213,7 +213,7 @@ export function verifyModuleSourceValues(corpus: MaterialCorpus, candidates: rea
   return values
 }
 
-function calculate(operation: NonNullable<ModuleClaim['calculation']>['operation'], values: number[], weights?: number[]): number {
+export function calculateModuleOperation(operation: NonNullable<ModuleClaim['calculation']>['operation'], values: number[], weights?: number[]): number {
   let result: number
   switch (operation) {
     case 'sum': result = values.reduce((a, b) => a + b, 0); break
@@ -334,7 +334,7 @@ export function validateModuleClaims(input: { outputs: Record<string, unknown>; 
       const computation = claim.calculation!
       if (computation.basis === 'scenario' && !claim.rationale) fail('MODULE_CALCULATION_SCENARIO_RATIONALE_REQUIRED', claim.claimId)
       if (computation.operation !== 'weighted_mean' && computation.weights) fail('MODULE_CALCULATION_WEIGHTS', claim.claimId)
-      const result = calculate(computation.operation, computation.operands.map(operand), computation.weights?.map(operand))
+      const result = calculateModuleOperation(computation.operation, computation.operands.map(operand), computation.weights?.map(operand))
       if (Math.abs(result - (claim.value as number)) > 1e-12 * Math.max(1, Math.abs(result))) fail('MODULE_CALCULATION_MISMATCH', claim.claimId)
       limitations.push(computation.basis === 'scenario'
         ? `${claim.claimId} [scenario calculation]: 条件情景复算，继承全部输入假设、来源时点和适用限制；不是实际经营数据、现场实测或确定预测。${claim.rationale}`

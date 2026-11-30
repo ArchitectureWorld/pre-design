@@ -100,10 +100,10 @@ export async function createPlatformStore(db, users) {
     throw databaseFailure(error)
   }
 
-  async function getPolicy() {
+  async function getPolicy(connection=db, lockForDispatch=false) {
     try {
-      const { rows: [row] } = await db.query(`SELECT s.revision,v.policy FROM platform_policy_state s
-        JOIN platform_policy_versions v ON v.revision=s.revision WHERE s.id=1`)
+      const { rows: [row] } = await connection.query(`SELECT s.revision,v.policy FROM platform_policy_state s
+        JOIN platform_policy_versions v ON v.revision=s.revision WHERE s.id=1`+(lockForDispatch?' FOR SHARE OF s':''))
       if (!row || row.policy?.revision !== row.revision) throw fail(503, '当前模型配置版本不完整', 'PLATFORM_POLICY_STATE_MISSING')
       return validatePolicy(row.policy)
     } catch (error) { throw databaseFailure(error) }

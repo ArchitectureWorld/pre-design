@@ -88,3 +88,37 @@ test('folder selection retains same-name files in different directories and filt
  assert.equal(context.state.rejectedMaterials[0].path,'资料/建筑/平面.dwg')
  assert.equal(context.state.rejectedMaterials[1].path,'资料/结构/平面.dwg')
 })
+
+test('项目入口只处理当前总览里的单一有效目标，晚到的登录结果不会抢回导航',async()=>{
+ const {context,actions}=ui(),notices=[],requests=[]
+ const id='87f2b61e-4d3d-4698-ba65-fb6d77fe82a4'
+ context.projectRecords=[{id,name:'当前账号可访问的项目'}]
+ context.URLSearchParams=URLSearchParams
+ context.location={search:''}
+ context.toast=msg=>notices.push(msg)
+ context.fetch=async url=>{requests.push(url);throw Error('不应读取项目')}
+ vm.runInContext(source+'\nglobalThis.test={openInitialProjectLink};',context)
+ for(const search of ['?project=invalid','?view=skills','?project='+id+'&view=unknown','?project='+id+'&project='+id,'?project=af2601ee-95b5-4a51-9da0-166540f6bb6d']){
+  context.location.search=search
+  await context.test.openInitialProjectLink(0)
+ }
+ assert.equal(notices.length,5)
+ context.location.search='?project='+id+'&view=skills'
+ await context.test.openInitialProjectLink(-1)
+ assert.equal(notices.length,5)
+ assert.deepEqual(requests,[])
+ assert.deepEqual(actions,[])
+})
+
+
+test('已授权项目的 agents 直达展开动态，skills 直达继续打开原面板',async()=>{
+ const {context}=ui(),id='87f2b61e-4d3d-4698-ba65-fb6d77fe82a4',opens=[],notices=[]
+ Object.assign(context,{URLSearchParams,projectRecords:[{id}],location:{search:''},recordOpen:(id,options)=>opens.push([id,options.openAgents,options.openSkills]),toast:t=>notices.push(t)})
+ vm.runInContext(source+'\nopenExistingProject=globalThis.recordOpen;globalThis.test={openInitialProjectLink};',context)
+ for(const view of ['agents','skills']){context.location.search='?project='+id+'&view='+view;await context.test.openInitialProjectLink(0)}
+ context.location.search='?project='+id+'&view=agents&follow=live';await context.test.openInitialProjectLink(0)
+ for(const suffix of ['view=agents&unexpected=1','view=skills&follow=live','view=agents&follow=other','view=agents&follow=live&follow=live']){
+  context.location.search='?project='+id+'&'+suffix;await context.test.openInitialProjectLink(0)
+ }
+ assert.deepEqual(opens,[[id,true,false],[id,false,true],[id,true,false]]);assert.equal(notices.length,4)
+})

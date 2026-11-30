@@ -60,3 +60,12 @@ test('component trial stage caps target exact routes without altering saved poli
   assert(policy.models.every(m=>m.maxOutputTokens===16000))
  }
 })
+
+test('deep reference stages have a separate model deadline from short design JSON', async()=>{
+ const {referenceStageTimeoutMs}=await import('../src/layout-library/reference-stage-policy.mjs')
+ for(const stage of ['deck-learn','profile','design-spec'])assert.equal(referenceStageTimeoutMs(stage),540_000)
+ for(const stage of ['page-layout-1','template-designer-1','template-designer-4-2',undefined])assert.equal(referenceStageTimeoutMs(stage),180_000)
+ const {result}=await run(2,{count:1})
+ assert.equal(result.execution.stages.find(s=>s.stage==='profile').responseTimeoutMs,540_000)
+ assert.equal(result.execution.stages.find(s=>s.stage==='observe-1').responseTimeoutMs,180_000)
+})

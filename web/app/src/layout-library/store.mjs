@@ -1,3 +1,5 @@
+import {validateReferenceProfile} from './reference-profile.mjs'
+import {mediaStyleLabels,resolveMediaStyle} from './media-style.mjs'
 import {validateResourceStyleOrigin} from './resource-style-origin.mjs'
 import {samplePages} from './validation.mjs'
 import {renderNativeDocument} from './render.mjs'
@@ -228,6 +230,23 @@ export async function createLayoutLibrary(db){
   const [r]=await query('SELECT * FROM layout_project_bindings WHERE project_id=$1',[p.id],c)
   return r?{revision:r.revision,draftId:r.draft_id,...r.document}:{revision:0,draftId:null,global:null,local:{},manual:{}}
  }
+ async function mediaStyles(actor,c=db,jobId=null){
+  const rows=await query(`SELECT j.id,j.payload->>'name' AS name,j.result->'analysis'->'profile' AS profile
+   FROM jobs j LEFT JOIN layout_library_deletions removed ON removed.target_kind='conversation'
+    AND removed.target_id::text=COALESCE(j.payload->>'conversationId',j.id::text)
+   WHERE j.owner_id=$1 AND j.kind='layout-reference' AND j.status IN ('completed','failed')
+    AND ($2::uuid IS NULL OR j.id=$2) AND removed.target_id IS NULL
+    AND (j.result->'analysis'->'profile'->'rules' @> '[{"property":"media-palette"}]'::jsonb
+      OR j.result->'analysis'->'profile'->'rules' @> '[{"property":"media-treatment"}]'::jsonb
+      OR j.result->'analysis'->'profile'->'rules' @> '[{"property":"media-text-relation"}]'::jsonb)
+   ORDER BY j.created_at DESC LIMIT 40`,[actor.id,jobId],c)
+  const result=[]
+  for(const row of rows){
+   const style=resolveMediaStyle(validateReferenceProfile(row.profile))
+   if(style?.sourcePages.length&&mediaStyleLabels(style).length)result.push({jobId:row.id,name:row.name??'参考风格',style})
+  }
+  return result
+ }
  async function freezeRef(actor,ref,c,{preview=false}={}){
   if(!ref)return null
   const x=await get(actor,ref.resourceId,ref.version,c)
@@ -249,10 +268,17 @@ export async function createLayoutLibrary(db){
    const previous=await bindings(p,c)
    if(previous.revision!==b.expectedRevision)throw fail('版式配置已更新，请刷新后重试。',409)
    const same=previous.draftId===draft.id
-   const doc={global:same?previous.global:null,globalOverrides:same?{...previous.globalOverrides}:{},local:same?structuredClone(previous.local):{},manual:same?structuredClone(previous.manual):{},contentMappings:same?structuredClone(previous.contentMappings??{}):{},reviewPageIds:same?[...previous.reviewPageIds??[]]:[]}
+   const doc={...(previous.mediaStyle?{mediaStyle:previous.mediaStyle}:{}),global:same?previous.global:null,globalOverrides:same?{...previous.globalOverrides}:{},local:same?structuredClone(previous.local):{},manual:same?structuredClone(previous.manual):{},contentMappings:same?structuredClone(previous.contentMappings??{}):{},reviewPageIds:same?[...previous.reviewPageIds??[]]:[]}
    if(b.scope==='content'&&b.pageIds?.length!==1)throw fail('文字映射必须逐页明确保存。',409)
    if(b.scope!=='content'&&b.contentMapping!==undefined)throw fail('文字映射需要明确指定内容范围。',409)
-   if(b.scope==='global'){doc.global=await freezeRef(actor,b.resource,c);doc.globalOverrides=patchSchema.parse(b.overrides??{})}
+   if(b.scope==='media'){
+    if(b.mediaStyleJobId){
+     const [preset]=await mediaStyles(actor,c,b.mediaStyleJobId)
+     if(!preset)throw fail('请选择已完成提取的素材风格。',404)
+     doc.mediaStyle=preset
+    }else delete doc.mediaStyle
+   }
+   else if(b.scope==='global'){doc.global=await freezeRef(actor,b.resource,c);doc.globalOverrides=patchSchema.parse(b.overrides??{})}
    else{
     if(!b.pageIds?.length||b.pageIds.some(id=>!pages.some(p=>p.id===id)))throw fail('选择页面不属于当前稿件。',404)
     for(const id of b.pageIds){
@@ -269,7 +295,7 @@ export async function createLayoutLibrary(db){
      }else throw fail('绑定范围不合法。')
     }
    }
-   compilePages(pages,doc)
+   if(b.scope!=='media')compilePages(pages,doc)
    await assertPreflight?.(c)
    signal?.throwIfAborted()
    const revision=previous.revision+1
@@ -286,19 +312,32 @@ export async function createLayoutLibrary(db){
    const saved=page.contentMappingSource
    if(saved&&packageDigest(page.item)!==saved.projectedFingerprint)throw fail('映射后的页面内容已变化，请回到原稿重新核对。',409)
    const source=saved?.item??page.item,mapping=config.contentMappings?.[page.id]
-   const {contentMappingSource:_previous,...base}=page
+   const {contentMappingSource:_previous,mediaStyle:_previousMediaStyle,...base}=page
    const item=mapping?projectContentMapping(source,mapping):structuredClone(source)
+   if(page.illustrationPlan)item.illustration=structuredClone(page.illustrationPlan)
    const projected={...base,item,...(mapping?{contentMappingSource:{item:structuredClone(source),projectedFingerprint:packageDigest(item)}}:{})}
    const local=config.local[page.id],refs=[config.global,local?.resource].filter(Boolean).map(r=>({resourceId:r.resourceId,version:r.version,hash:r.hash}))
    const manual={...(page.protectedLayout??{}),...(config.manual[page.id]??{}),theme:{...page.protectedLayout?.theme,...config.manual[page.id]?.theme}}
    const nativeLayout=resolvePage({page:projected,globalPackage:config.global?.package,globalOverrides:config.globalOverrides,local:{package:local?.resource?.package,overrides:local?.overrides},manual,resourceRefs:refs})
-   return {...projected,nativeLayout}
+   return {...projected,nativeLayout,...(config.mediaStyle?{mediaStyle:config.mediaStyle.style}:{})}
   })
  }
- // The draft writer owns the project lock and transaction.
- async function carryBindings(p,previous,draft,c){
-  const [row]=await query('SELECT * FROM layout_project_bindings WHERE project_id=$1 FOR UPDATE',[p.id],c)
-  if(!row||row.draft_id!==previous.id)return
+ function carryDocument(row,previous,draft){
+  if(!row||row.draft_id!==previous?.id)return
+  if(draft.imageRevision){
+   const contentMappings={...row.document.contentMappings}
+   const previousItems=new Map(previous.document.blocks.flatMap(b=>(b.items??[]).map(i=>['visual-page-'+i.id,i])))
+   for(const item of draft.blocks.flatMap(b=>b.items??[])){
+    const id='visual-page-'+item.id,mapping=contentMappings[id]
+    if(!mapping||!draft.imageRevision.pageIds.includes(id))continue
+    if(mapping.sourceFingerprint!==packageDigest(previousItems.get(id)))throw fail('文字映射来源已变化，请重新核对。',409)
+    contentMappings[id]={...mapping,sourceFingerprint:packageDigest(item)}
+   }
+   return {...row.document,contentMappings,carriedFromDraftId:previous.id}
+  }
+  if(draft.generationMode==='one-pass'&&!draft.changedBlockId&&!draft.siteDesign){
+   return {...(row.document.mediaStyle?{mediaStyle:row.document.mediaStyle}:{}),global:row.document.global??null,globalOverrides:row.document.globalOverrides??{},local:{},manual:{},contentMappings:{},reviewPageIds:[],carriedFromDraftId:previous.id}
+  }
   const ids=new Set(draft.blocks.flatMap(block=>(block.items??[]).map(item=>'visual-page-'+item.id)))
   const oldBlock=previous.document.blocks.find(block=>block.id===draft.changedBlockId),newBlock=draft.blocks.find(block=>block.id===draft.changedBlockId)
   // Whole-section generation assigns item IDs by position. A rewritten multi-page
@@ -310,9 +349,28 @@ export async function createLayoutLibrary(db){
   const keep=([id])=>ids.has(id)&&!resetIds.has(id)
   const document={...row.document,local:Object.fromEntries(Object.entries(row.document.local??{}).filter(keep)),
    manual:Object.fromEntries(Object.entries(row.document.manual??{}).filter(keep)),contentMappings:{},reviewPageIds,carriedFromDraftId:previous.id}
+  return document
+ }
+ async function previewCarryBindings(p,previous,draft){
+  const [row]=await query('SELECT * FROM layout_project_bindings WHERE project_id=$1',[p.id])
+  const document=carryDocument(row,previous,draft)
+  return document?{...document,draftId:draft.id,revision:row.revision+1}:null
+ }
+ // The draft writer owns the project lock and transaction.
+ async function carryBindings(p,previous,draft,c){
+  const [row]=await query('SELECT * FROM layout_project_bindings WHERE project_id=$1 FOR UPDATE',[p.id],c)
+  const document=carryDocument(row,previous,draft)
+  if(!document)return
   const revision=row.revision+1
   await c.query('UPDATE layout_project_bindings SET draft_id=$2,revision=$3,document=$4,updated_at=now() WHERE project_id=$1',[p.id,draft.id,revision,document])
   await c.query('INSERT INTO layout_binding_versions(project_id,revision,draft_id,document) VALUES($1,$2,$3,$4)',[p.id,revision,draft.id,document])
+ }
+ async function visualAuditForLayout(actor,resourceId,version,layoutId){
+  const [row]=await query(`SELECT result->'analysis'->'visualAudit' AS audit
+   FROM jobs WHERE kind='layout-reference' AND status='completed' AND owner_id=$1
+    AND result->>'id'=$2 AND result->>'version'=$3 AND result->'analysis'->'visualAudit' IS NOT NULL
+   ORDER BY created_at DESC LIMIT 1`,[actor.id,resourceId,String(version)])
+  return row?.audit?.pages?.find(page=>page.layoutId===layoutId)??null
  }
  async function confirmReferenceReview(actor,body){
   return mutation(actor,body.requestId,{...body,op:'reference-review'},async c=>{
@@ -320,5 +378,5 @@ export async function createLayoutLibrary(db){
    return reviews.confirm(actor,body,c)
   })
  }
- return {referenceComparison:reviews.comparison,confirmReferenceReview,previewRef:(actor,ref)=>freezeRef(actor,ref,undefined,{preview:true}),sourceFile,list,get,create,revise,deriveSparse,deriveStyle,resolveStyleSource,saveValidation,publish,retire,requestShare,bindings,bindingMutationResult,saveBindings,carryBindings,compilePages,freezeRef,exportReusable,isRemoved,remove:(actor,b)=>changeDeletion(actor,b),restore:(actor,b)=>changeDeletion(actor,b,true)}
+ return {referenceComparison:reviews.comparison,confirmReferenceReview,visualAuditForLayout,previewRef:(actor,ref)=>freezeRef(actor,ref,undefined,{preview:true}),sourceFile,list,get,create,revise,deriveSparse,deriveStyle,resolveStyleSource,saveValidation,publish,retire,requestShare,bindings,mediaStyles,bindingMutationResult,saveBindings,previewCarryBindings,carryBindings,compilePages,freezeRef,exportReusable,isRemoved,remove:(actor,b)=>changeDeletion(actor,b),restore:(actor,b)=>changeDeletion(actor,b,true)}
 }

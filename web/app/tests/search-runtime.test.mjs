@@ -65,7 +65,7 @@ function mounted(t, policy, { environment, boundary = true, materialized, onAudi
   const apiConfig = { ...apiPatch.config }
   new WebRuntime(ctx, volatile(webConfig))
   if (!apiPatch.disabled) direct.apply(ctx, volatile(apiConfig))
-  httpFetch.apply(ctx, httpFetch.Config({}))
+  httpFetch.apply(ctx, httpFetch.Config(output.patches.find(patch => patch.id === 'web-fetch-http').config))
   new SystemPrompt(ctx, {})
   new ToolRuntime(ctx)
   toolWeb.apply(ctx, toolWeb.Config(output.patches.find(patch => patch.id === 'tool-web').config))
@@ -331,4 +331,16 @@ test('Exa 经原生搜索工具仅发送固定 MCP 调用，返回真实来源�
   assert.equal(new Headers(requests[0].options.headers).has('authorization'), false)
   assert.equal(host.accountReads(), 0); assert.equal(host.credentialReads(), 0)
   assert.ok(host.audits.every(row => row.provider === 'exa'))
+})
+
+test('设计发布页的长页头不会在正文前耗尽 DSH 读取额度',()=>{
+ const search=runtime.materializeSearchRuntime({enabled:true,provider:'ddg'})
+ const provider=httpFetch.Config(search.patches.find(patch=>patch.id==='web-fetch-http').config)
+ const tool=toolWeb.Config(search.patches.find(patch=>patch.id==='tool-web').config)
+ const body='<html><head><script>'+('pageMetadata;'.repeat(20_000))+'</script></head><body><article><p>窄巷的两处入口服务不同人群。</p></article></body></html>'
+ assert(body.length>100_000)
+ const fetched={url:'https://www.gooood.cn/article.htm',statusCode:200,body:{kind:'html',content:body.slice(0,provider.maxBodyChars)},truncated:body.length>provider.maxBodyChars}
+ const text=toolWeb.formatFetchOutput(fetched,tool.fetchMaxOutputChars)
+ assert.match(text,/窄巷的两处入口服务不同人群/u)
+ assert.doesNotMatch(text,/pageMetadata/u)
 })

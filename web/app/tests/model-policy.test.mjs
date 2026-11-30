@@ -99,9 +99,9 @@ test('历史14项快照保持可读且不被填充，不能用瑶光替换历史
   assert.equal(snapshot.revision, 17)
   assert.deepEqual(historical, before)
   assert.throws(() => snapshot.models.push({ ...yaoguang }), TypeError)
-  for (let index = 0; index < MODEL_CATALOG.length - 1; index++) {
+  for (const required of defaultPolicy().models.filter(row => row.provider !== yaoguang.provider)) {
     const invalidSubset = defaultPolicy()
-    invalidSubset.models.splice(index, 1)
+    invalidSubset.models = invalidSubset.models.filter(row => row.provider !== required.provider || row.model !== required.model)
     invalid(() => validatePolicy(invalidSubset))
   }
 })
@@ -131,7 +131,7 @@ test('default routes keep suggested primaries unverified and do not invent fallb
     assert.deepEqual(first.routes[role], { primary: sense('sensenova-6.8-flash-lite'), fallbacks: [] })
   }
   assert.deepEqual(first.routes.image, { primary: { provider: 'Comfyui-PIC', model: 'Klein' }, fallbacks: [] })
-  assert.deepEqual(first.limits, { globalConcurrency: 2, perUserConcurrency: 1, maxQueuedPerUser: 10, maxDailyJobsPerUser: 20 })
+  assert.deepEqual(first.limits, { globalConcurrency: 2, perUserConcurrency: 1, maxQueuedPerUser: 10, maxDailyJobsPerUser: 20, maxConcurrentProjectsPerUser:2, maxConcurrentSectionAgents:4 })
   assert.ok(first.models.every(item => item.status === 'unverified'))
   first.models[0].capabilities.text = false
   assert.equal(second.models[0].capabilities.text, true)
@@ -190,6 +190,26 @@ test('normalization cannot drop handed-over budgets or collapse different source
     policy => { find(policy, official('deepseek-flash')).runtimeProvider = 'sensenova' },
   ]
   for (const change of changes) { const policy = defaultPolicy(); change(policy); invalid(() => validatePolicy(policy)) }
+})
+
+test('旧跨项目不限开关迁移为默认两项目，管理员的新配置与历史快照可回读',()=>{
+ const old=ready()
+ delete old.limits.maxConcurrentProjectsPerUser
+ old.limits.unlimitedProjectConcurrency=true
+ const before=structuredClone(old),updated=migrateServicePolicy(old)
+ assert.equal(updated?.limits.maxConcurrentProjectsPerUser,2)
+ assert(!Object.hasOwn(updated.limits,'unlimitedProjectConcurrency'))
+ assert.equal(migrateServicePolicy(updated),null)
+ assert.equal(validateSnapshot(old,['parent']).limits.unlimitedProjectConcurrency,true)
+ assert.deepEqual(old,before)
+ assert.equal(validatePolicy(old).limits.maxConcurrentProjectsPerUser,2)
+ const adjusted=structuredClone(updated)
+ adjusted.limits.maxConcurrentProjectsPerUser=5
+ assert.equal(validatePolicy(adjusted).limits.maxConcurrentProjectsPerUser,5)
+ assert.equal(migrateServicePolicy(adjusted),null)
+ const forbidden=structuredClone(updated)
+ forbidden.limits.maxConcurrentProjectsPerUser=0
+ invalid(()=>validatePolicy(forbidden))
 })
 
 test('routes reject excluded keys, duplicate candidates and incompatible verified models', () => {

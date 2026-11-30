@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {isDeepStrictEqual} from 'node:util'
 import {relative} from 'node:path'
 import {assertOutlineExecutable,OUTLINE_CHAPTERS,outlineInputHash,assertOutlineConfirmable,parseOutline} from './outline-contract.mjs'
 import {adjustChapters,bindSubmittedTasks,chooseTask,handoffPrompt,planningError,proposedPlan,validatePlanSubmission} from './outline-planning.mjs'
@@ -10,7 +11,22 @@ export function nextOutlineFlow(state,draft,payload){
  if(state.flow.length&&(submittedFlow(state)||!['recommend','fromDiscussion'].includes(payload.planningMode)))return state.flow
  return draft.chapters.filter(c=>c.disposition==='include').map(c=>c.id)
 }
-export async function createOutlineStore(db){
+export function canReplayOutlineDossier(previous,current,reportJobIds){
+ if(!previous||!current)return false
+ const jobIds=new Set(reportJobIds)
+ const additions=current.sources.filter(source=>jobIds.has(source.jobId)&&source.sourceId==='job:'+source.jobId
+  &&source.kind==='conversation'&&source.intent==='requirement'
+  &&!previous.sources.some(old=>old.sourceId===source.sourceId))
+ if(!additions.length)return false
+ const sourceIds=new Set(additions.map(source=>source.sourceId))
+ const carriedRecords=current.records.filter(record=>!sourceIds.has(record.evidence?.sourceId))
+ const carriedSources=current.sources.filter(source=>!sourceIds.has(source.sourceId))
+ const carriedCoverage=current.coverage.filter(source=>!sourceIds.has(source.sourceId))
+ return isDeepStrictEqual(carriedSources,previous.sources)
+  &&isDeepStrictEqual(carriedRecords,previous.records)&&isDeepStrictEqual(carriedCoverage,previous.coverage)
+  &&current.records.every(record=>!sourceIds.has(record.evidence?.sourceId)||record.informationClass==='user_requirement')
+}
+export async function createOutlineStore(db,{checkPublishedInstructions=false}={}){
  const query=async(sql,params=[])=>(await db.query(sql,params)).rows
  await query(`CREATE TABLE IF NOT EXISTS outline_versions(project_id uuid REFERENCES projects(id),version integer NOT NULL,input_hash text NOT NULL,job_id uuid UNIQUE REFERENCES jobs(id),draft jsonb NOT NULL,created_at timestamptz NOT NULL DEFAULT now(),confirmed_at timestamptz,confirmed_by text,PRIMARY KEY(project_id,version));
  CREATE TABLE IF NOT EXISTS outline_confirmations(project_id uuid REFERENCES projects(id),request_id text NOT NULL,fingerprint text NOT NULL,result jsonb NOT NULL,PRIMARY KEY(project_id,request_id));
@@ -29,12 +45,34 @@ export async function createOutlineStore(db){
   const [lastJob]=await read("SELECT id,status FROM jobs WHERE project_id=$1 AND kind='outline' ORDER BY created_at DESC,id DESC LIMIT 1",[p.id])
   const busy=!!(await read("SELECT id FROM jobs WHERE project_id=$1 AND status IN ('queued','running','cancelling') LIMIT 1",[p.id])).length
   const dossier=row?.planning?await dossierHead(p.id,read):null
-  const sourceChanged=row?.planning&&(dossier?.hash??null)!==(row.planning.dossier?.hash??null)
+  let sourceChanged=row?.planning&&(dossier?.hash??null)!==(row.planning.dossier?.hash??null)
+  if(sourceChanged&&checkPublishedInstructions&&row.confirmed_at&&row.input_hash===hash&&(!lastJob||lastJob.id===row.job_id)){
+   sourceChanged=!await archivedPublishedInstructionsOnly(p.id,row,dossier,read)
+  }
   const stale=row&&(row.input_hash!==hash||sourceChanged||(lastJob&&lastJob.id!==row.job_id))
   const decisions=row?await read('SELECT DISTINCT ON(question_id) * FROM outline_question_decisions WHERE project_id=$1 AND version=$2 ORDER BY question_id,created_at DESC,request_id DESC',[p.id,row.version]):[]
   const waivers=decisions.filter(r=>r.action==='skip').map(r=>({questionId:r.question_id,prompt:r.prompt,reason:r.reason,chapterIds:r.chapter_ids,userId:r.user_id,createdAt:r.created_at,version:r.version}))
   const retainedWaivers=(row?.retained_waivers??[]).filter(w=>!decisions.some(d=>d.action==='reopen'&&d.question_id===w.questionId&&d.prompt===w.prompt)).filter(w=>!waivers.some(x=>x.questionId===w.questionId&&x.prompt===w.prompt&&x.reason===w.reason))
   return {retainedWaivers,flow:row?.flow??row?.draft.chapters.filter(c=>c.disposition==='include').map(c=>c.id)??[],flowReviewed:row?.flow_reviewed??false,waivers,version:row?.version??0,inputHash:row?.input_hash??hash,currentInputHash:hash,status:!row?'empty':stale?'stale':row.confirmed_at?'confirmed':'draft',draft:row?.draft??null,planning:row?.planning??null,planningInputsChanged:!!(row&&(sourceChanged||row.input_hash!==hash)),confirmedAt:row?.confirmed_at??null,confirmedBy:row?.confirmed_by??null,busy,catalog:OUTLINE_CHAPTERS,lastJob:lastJob??null}
+ }
+ async function archivedPublishedInstructionsOnly(projectId,row,head,read){
+  const oldHash=row.planning.dossier?.hash
+  if(!oldHash||!head?.hash)return false
+  // Only an instruction already applied by a published report under this confirmed outline can be archived without re-confirming the outline.
+  const origins=await read(`SELECT DISTINCT prior.id,prior.payload->>'text' AS instruction FROM workflow_drafts d
+   JOIN pd_dossier_tasks t ON t.project_id=d.project_id AND t.job_id=d.job_id
+   JOIN jobs prior ON prior.project_id=d.project_id AND 'job:'||prior.id::text=t.payload->>'taskInstructionSourceId'
+   WHERE d.project_id=$1 AND d.outline_version=$2 AND d.input_hash=$3
+    AND t.payload->>'snapshotHash'=$4 AND prior.kind='workflow'
+    AND EXISTS(SELECT 1 FROM workflow_visuals v WHERE v.project_id=d.project_id AND v.draft_id=d.id)`,
+   [projectId,row.version,row.input_hash,oldHash])
+  if(!origins.length)return false
+  const versions=await read('SELECT snapshot_hash,payload FROM pd_dossier_versions WHERE project_id=$1 AND snapshot_hash IN ($2,$3)',
+   [projectId,oldHash,head.hash])
+  const before=versions.find(v=>v.snapshot_hash===oldHash)?.payload,after=versions.find(v=>v.snapshot_hash===head.hash)?.payload
+  const published=origins.filter(origin=>origin.instruction&&after?.sources.some(src=>src.sourceId==='job:'+origin.id&&
+   src.sha256===createHash('sha256').update(origin.instruction).digest('hex'))).map(origin=>origin.id)
+  return canReplayOutlineDossier(before,after,published)
  }
  async function requireConfirmed(p,kind,selection){const state=await current(p);if(state.status!=='confirmed')throw fail('请先完成资料梳理并确认最新章节流程，再开展后续研究。');if(kind)assertOutlineExecutable(state,kind,selection);return state}
  async function prepare(p,body){
@@ -55,6 +93,15 @@ export async function createOutlineStore(db){
  }
  async function dossierHead(projectId,read=query) {
   return (await read('SELECT revision,snapshot_hash AS hash FROM pd_dossier_versions WHERE project_id=$1 ORDER BY revision DESC LIMIT 1',[projectId]))[0]??null
+ }
+ async function dossierReplayAllowed(projectId,previousHash,currentHash,inputHash){
+  if(previousHash===currentHash)return true
+  if(!previousHash||!currentHash)return false
+  const versions=await query('SELECT snapshot_hash,payload FROM pd_dossier_versions WHERE project_id=$1 AND snapshot_hash IN ($2,$3)',[projectId,previousHash,currentHash])
+  const current=versions.find(row=>row.snapshot_hash===currentHash)?.payload
+  const previous=versions.find(row=>row.snapshot_hash===previousHash)?.payload
+  const failed=await query("SELECT id FROM jobs WHERE project_id=$1 AND kind='workflow' AND status IN ('failed','interrupted') AND payload->>'outlineInputHash'=$2 AND payload->>'deepReport'='true'",[projectId,inputHash])
+  return canReplayOutlineDossier(previous,current,failed.map(job=>job.id))
  }
  async function preparePlanning(p,body,state) {
   const mode=body.planningMode
@@ -107,6 +154,7 @@ export async function createOutlineStore(db){
   const files=(await query('SELECT * FROM materials WHERE project_id=$1',[p.id])).map(f=>({...f,sourceRelativePath:relative(p.workspace,f.path)}))
   const mode=job.payload.planningMode,version=state.version+1
   let plan=state.planning?structuredClone(state.planning):null,draft
+  const openIssueRecoveries=[]
   if(mode||plan){
    const head=await dossierHead(p.id)
    if((head?.hash??null)!==(job.payload.planningDossier?.hash??null))throw planningError('整理期间总档已变化，请重新编排。')
@@ -118,7 +166,7 @@ export async function createOutlineStore(db){
    plan.previousVersion=state.version
    draft.questions=draft.questions.filter(q=>!q.chapterIds.some(id=>plan.changed.includes(id)))
   }else{
-   draft=parseOutline(response,files,reads,{requireAssessment:!!job.payload.assessmentSkillHash})
+   draft=parseOutline(response,files,reads,{requireAssessment:!!job.payload.assessmentSkillHash,openIssueRecoveries})
    if(mode==='fromDiscussion'||mode==='recommend')plan=proposedPlan(draft,{source:job.payload.planningSource??null,dossier:job.payload.planningDossier},state)
   }
   const planningPass=['fromDiscussion','recommend','adjust'].includes(mode)
@@ -144,7 +192,8 @@ export async function createOutlineStore(db){
    const old=state.draft.questions.find(q=>q.id===w.questionId),next=draft.questions.find(q=>q.id===w.questionId)
    if(old&&next&&questionKey(old)===questionKey(next))await query('INSERT INTO outline_question_decisions(project_id,version,question_id,request_id,fingerprint,action,reason,prompt,chapter_ids,user_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[p.id,version,w.questionId,`carry:${version}:${w.questionId}`,createHash('sha256').update(JSON.stringify(next)).digest('hex'),'skip',w.reason,w.prompt,JSON.stringify(w.chapterIds),w.userId])
   }
-  return {version,draft}
+  const retainedIssues=openIssueRecoveries.filter(entry=>draft.questions.some(q=>q.id===entry.questionId))
+  return {version,draft,...(retainedIssues.length?{openIssueRecoveries:retainedIssues}:{})}
  }
  async function confirm(p,body,userId){
   const fingerprint=createHash('sha256').update(JSON.stringify(body)).digest('hex')
@@ -167,5 +216,5 @@ export async function createOutlineStore(db){
   return {version:state.version,questionId:question.id,action:body.action}
  }
  const history=id=>query("SELECT payload->>'text' AS text FROM jobs WHERE project_id=$1 AND kind='outline' ORDER BY created_at,id",[id])
- return {current,prepare,preparePlanning,discussionContext,changeTask,save,confirm,requireConfirmed,history,decide}
+ return {current,prepare,preparePlanning,dossierReplayAllowed,discussionContext,changeTask,save,confirm,requireConfirmed,history,decide}
 }

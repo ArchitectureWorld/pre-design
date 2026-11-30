@@ -7,6 +7,9 @@ const material={id:'a3a94266-8b52-4ffb-bfef-9377f98e497d',filename:'任务书.tx
 test('十一章草案保留竞品依赖、尺度和可追溯资料，拒绝缺章或伪造引用',()=>{
  assert.equal(typeof outline.parseOutline,'function')
  const input=draft(material.id),parse=value=>outline.parseOutline(JSON.stringify(value),[material],[readFixture(material)])
+ const blankLocator=structuredClone(input)
+ blankLocator.evidence[0].locator='  '
+ assert.match(parse(blankLocator).evidence[0].locator,/行/)
  assert.equal(parse(input).chapters[4].title,'竞品与案例分析')
  for(const change of [x=>x.chapters.pop(),x=>x.chapters[4].dependsOn=[],x=>x.evidence[0].materialId='fake',x=>x.chapters[0].basis=['fake'],x=>x.chapters[0].title='旧目录',x=>x.questions.push({...x.questions[0]})]){const value=structuredClone(input);change(value);assert.throws(()=>parse(value))}
  assert.throws(()=>outline.parseOutline('这是一段没有草案的普通回复',[material]))
@@ -56,4 +59,33 @@ test('扫描PDF实际读取但需要OCR时可形成带缺口的草案，不能�
  assert.match(parsed.chapters[0].gaps.join(' '),/OCR/)
  value.evidence[0].kind='content';value.evidence[0].pages=[1]
  assert.throws(()=>outline.parseOutline(JSON.stringify(value),[file],receipts))
+})
+
+test('完整章数的草案字段出错时定位到原字段，错误信息不带私有模型原文',()=>{
+ const value=draft(material.id);value.chapters[1].readiness='private-value'
+ assert.throws(()=>outline.parseOutline(JSON.stringify(value),[material],[readFixture(material)]),e=>{
+  assert.equal(e.code,'OUTLINE_INVALID')
+  assert.ok(e.outlineSchemaIssues?.some(issue=>issue.path==='chapters.1.readiness'))
+  assert.match(e.message,/chapters\.1\.readiness/)
+  assert.ok(!e.message.includes('private-value'))
+  return true
+ })
+})
+
+test('十一章回复可有一段带说明的明确 JSON 围栏，并拒绝截断或两个候选',()=>{
+ const raw=JSON.stringify(draft(material.id)), fence=String.fromCharCode(96).repeat(3)
+ const parse=value=>outline.parseOutline(value,[material],[readFixture(material)])
+ const once='已核对本轮材料。\n'+fence+'json\n'+raw+'\n'+fence+'\n目录供审阅。'
+ assert.equal(parse(once).chapters.length,11)
+ assert.throws(()=>parse(once+'\n'+fence+'json\n'+raw+'\n'+fence),/JSON|草案/)
+ assert.throws(()=>parse(once.slice(0,once.indexOf(raw)+50)),/JSON|草案/)
+})
+
+test('推荐或核对可返回独占末尾的完整对象，说明中可以提章序但不能选取相互竞争的候选',()=>{
+ const parse=s=>outline.parseOutline(s,[material],[readFixture(material)])
+ const raw=JSON.stringify(draft(material.id))
+ assert.equal(parse('已核对 [01,02]；说明属于内部记录。\n\n'+raw).chapters.length,11)
+ assert.throws(()=>parse('上一版 {"summary":"不同结果"}\n'+raw),/草案|JSON/)
+ assert.throws(()=>parse('[{"summary":"备选"}]\n'+raw),/草案|JSON/)
+ assert.throws(()=>parse('分析。\n'+raw+'\n另一个候选\n'+raw),/草案|JSON/)
 })

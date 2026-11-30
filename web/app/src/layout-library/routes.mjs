@@ -1,3 +1,7 @@
+import {imageActivityTarget,pageActivityTarget} from '../activity-targets.mjs'
+import {verifyPublishedRaster} from '../workflow-visual-media.mjs'
+import {nativeFigures as activityFigures} from './composition-render.mjs'
+import {detectReferencePanels,compareReferencePanels} from './reference-signature-panels.mjs'
 import {createContentStylePreviews} from './content-style-preview.mjs'
 import {createContentMappingPreflight} from './content-mapping-preflight.mjs'
 import {prepareLayoutPreview} from './layout-preview.mjs'
@@ -15,9 +19,10 @@ const id=z.string().uuid(),version=z.number().int().positive(),requestId=z.strin
 const target=z.object({requestId,id,version}).strict()
 const mutation=z.object({requestId}).strict()
 const ref=z.object({resourceId:id,version}).strict().nullable()
-const binding=z.object({requestId,baseRevision:z.number().int().nonnegative(),draftId:id,expectedRevision:z.number().int().nonnegative(),scope:z.enum(['global','local','manual','content']),pageIds:z.array(z.string().max(150)).min(1).max(200).refine(a=>new Set(a).size===a.length).optional(),resource:ref.optional(),overrides:patchSchema.optional(),contentMapping:contentMappingSchema.optional(),remove:z.boolean().optional()}).strict()
+const binding=z.object({requestId,baseRevision:z.number().int().nonnegative(),draftId:id,expectedRevision:z.number().int().nonnegative(),scope:z.enum(['global','local','manual','content','media']),mediaStyleJobId:id.nullable().optional(),pageIds:z.array(z.string().max(150)).min(1).max(200).refine(a=>new Set(a).size===a.length).optional(),resource:ref.optional(),overrides:patchSchema.optional(),contentMapping:contentMappingSchema.optional(),remove:z.boolean().optional()}).strict()
+ .refine(b=>b.scope==='media'?b.mediaStyleJobId!==undefined&&b.pageIds===undefined&&b.resource===undefined&&b.overrides===undefined&&b.remove===undefined:b.mediaStyleJobId===undefined,'素材风格须单独选用')
  .refine(b=>b.scope==='content'?b.pageIds?.length===1&&(b.remove?b.contentMapping===undefined:!!b.contentMapping):b.contentMapping===undefined,'文字映射须单页明确提交或移除')
-export function registerLayoutRoutes({app,library,annotations,uploads,project,workflows,serial,event,enqueueReference,listReferenceJobs,cancelReference,referenceConfiguration,retryReference,listConversations,getConversation,recordReferenceImport,resolveLayoutAssets=async pages=>pages,validator=validatePublication,mappingMeasure,editorialPreview}){
+export function registerLayoutRoutes({runProjectAgent=(_project,_role,action)=>action(),app,library,annotations,uploads,project,workflows,serial,event,enqueueReference,listReferenceJobs,cancelReference,referenceConfiguration,retryReference,listConversations,getConversation,recordReferenceImport,resolveLayoutAssets=async pages=>pages,validator=validatePublication,mappingMeasure,editorialPreview}){
  const contentFit=createContentFitPreviews({library})
  const contentStyle=editorialPreview??createContentStylePreviews({library,workflows})
  const mappingPreflight=createContentMappingPreflight({measure:mappingMeasure})
@@ -130,7 +135,13 @@ export function registerLayoutRoutes({app,library,annotations,uploads,project,wo
   const nativeImagePlacements=source&&uploads?.placementEvidence?await uploads.placementEvidence(req.user,source.fileId,source.sourceSha256,source.page):undefined
   const receipt=await library.referenceComparison(req.user,{id:resourceId,version:v,layoutId:b.layoutId,source,html})
   reply.header('Cache-Control','private, no-store')
-  return {receipt,html,...(styleSource?{sourcePreviewHtml:styleSource.html,sourceIdentity:Object.fromEntries(Object.entries(styleSource).filter(([k])=>k!=='html'))}:{}),profile:x.package.designProfile,references,fixture:true,source:source?{name:source.name,page:source.page,sha256:source.sha256,...(nativeImagePlacements?{nativeImagePlacements}:{}),dataUrl:'data:'+source.mimeType+';base64,'+source.data.toString('base64')}:null}
+  const visualAudit=/^ref-page-\d+$/u.test(b.layoutId)?await library.visualAuditForLayout?.(req.user,resourceId,v,b.layoutId):null
+  if(visualAudit&&source){
+   const layout=x.package.layouts.find(l=>l.id===b.layoutId),panels=await detectReferencePanels(source.data)
+   visualAudit.signaturePanels=compareReferencePanels(panels,layout,x.package.canvas)
+   if(visualAudit.signaturePanels.missing.length)visualAudit.composition={...visualAudit.composition,status:'review'}
+  }
+  return {receipt,html,...(visualAudit?{visualAudit}:{}),...(styleSource?{sourcePreviewHtml:styleSource.html,sourceIdentity:Object.fromEntries(Object.entries(styleSource).filter(([k])=>k!=='html'))}:{}),profile:x.package.designProfile,references,fixture:true,source:source?{name:source.name,page:source.page,sha256:source.sha256,...(nativeImagePlacements?{nativeImagePlacements}:{}),dataUrl:'data:'+source.mimeType+';base64,'+source.data.toString('base64')}:null}
  })
  app.post('/api/layout-library/:resourceId/:version/reference-review',async req=>{
   const b=mutation.extend({packageHash:z.string().regex(/^[a-f0-9]{64}$/),comparisonIds:z.array(id).min(1).max(100),reviewed:z.literal(true)}).strict().parse(req.body)
@@ -165,6 +176,7 @@ export function registerLayoutRoutes({app,library,annotations,uploads,project,wo
   if(!selected)throw fail('未找到此版式。',404)
   return {html:renderNativeDocument([selected],{title:p.name}),renderer:selected.nativeLayout.renderer,fixture:true}
  })
+ app.get('/api/layout-library/media-styles',req=>library.mediaStyles(req.user))
  app.get('/api/projects/:id/layout-bindings',async req=>{
   const p=await project(req),config=await library.bindings(p),state=await workflows.current(p)
   const draft=state.current,contentSources=draft&&!draft.stale?Object.fromEntries(draft.blocks.flatMap(block=>(block.items??[]).map(item=>['visual-page-'+item.id,contentSourceOptions(item)]))):{}
@@ -212,7 +224,26 @@ export function registerLayoutRoutes({app,library,annotations,uploads,project,wo
    .refine(v=>v.scope||v.resource===undefined&&v.overrides===undefined,'预览覆盖需要指定范围')
    .refine(v=>v.scope==='content'?(v.remove?v.contentMapping===undefined:!!v.contentMapping):v.contentMapping===undefined&&v.remove===undefined,'预览映射须明确提交或移除').parse(req.body)
   const p=await project(req),state=await workflows.current(p)
-  const {identity,...preview}=await prepareLayoutPreview({actor:req.user,p,state,b,library,resolveLayoutAssets});return preview
+  const deck=state.visuals?.current
+  const page=!b.resource&&state.current?.id===b.draftId&&!state.current.stale&&deck?.draftId===b.draftId&&!deck.stale?
+   deck.pages.find(row=>row.id===b.pageId):null
+  const generated={}
+  if(page){
+   for(const figure of activityFigures(page.item).filter(f=>f.generated)){
+    const key=figure.generatedKey,asset=page.nativeAssets?.generated?.[key]
+    if(!asset)continue
+    const target=imageActivityTarget(page,deck.id,key)
+    generated[key]=await runProjectAgent(p.id,'review',()=>verifyPublishedRaster(asset),{
+     taskId:page.id+':'+key,target,stage:'checking_image',
+    })
+   }
+  }
+  const run=async()=>{
+   const {identity,...preview}=await prepareLayoutPreview({actor:req.user,p,state,b,library,resolveLayoutAssets,generated})
+   return preview
+  }
+  const target=page?pageActivityTarget(page,deck.id):{kind:'page',id:b.pageId,pageId:b.pageId,version:b.draftId,title:'版式预览'}
+  return runProjectAgent(p.id,'layout',run,{taskId:b.pageId,target,stage:'layout_preview'})
  })
  app.post('/api/projects/:id/layout-save-page',async req=>{
   const b=mutation.extend({visualId:id,pageId:z.string().min(1).max(150),name:z.string().min(1).max(100)}).parse(req.body)
@@ -228,7 +259,7 @@ export function registerLayoutRoutes({app,library,annotations,uploads,project,wo
   app.get('/api/layout-library/conversations/:conversationId',req=>{id.parse(req.params.conversationId);return getConversation(req)})
   app.post('/api/layout-library/conversations',async req=>{
    const b=mutation.extend({conversationId:id.optional(),resourceId:id.optional(),resourceVersion:version.optional(),package:z.unknown().optional(),
-    referenceVisualSemantics:z.boolean().optional(),referenceExtraction:z.literal('components').optional(),componentPages:z.array(z.number().int().min(1)).min(1).max(6).optional(),referencePipeline:z.enum(['native-v3','legacy-v2']).optional(),referenceScope:z.enum(['brand','style','layout','deck']).optional(),referenceFidelity:z.enum(['standard','fidelity']).optional(),referenceIntent:z.enum(['style','structure']).optional(),name:z.string().trim().min(1).max(100).optional(),text:z.string().trim().max(16000).default(''),
+    referenceVisualSemantics:z.boolean().optional(),referenceExtraction:z.enum(['components','pages']).optional(),pageLayoutPages:z.array(z.number().int().min(1).max(24)).min(1).max(24).optional(),componentPages:z.array(z.number().int().min(1)).min(1).max(6).optional(),referencePipeline:z.enum(['native-v3','legacy-v2']).optional(),referenceScope:z.enum(['brand','style','layout','deck']).optional(),referenceFidelity:z.enum(['standard','fidelity']).optional(),referenceIntent:z.enum(['style','structure']).optional(),name:z.string().trim().min(1).max(100).optional(),text:z.string().trim().max(16000).default(''),
     files:z.array(z.union([z.object({id}).strict(),z.object({name:z.string().min(1).max(180),text:z.string().min(1).max(16000)}).strict()])).max(8).default([]),
     selection:z.object({layoutId:z.string().max(48),slot:z.enum(['title','claim','body','image','table','chart','timeline','diagram','source']),slotId:z.string().min(1).max(48).optional()}).strict().nullable().optional(),
     allowModel:z.literal(true)}).strict().refine(b=>b.text||b.files.length,'请输入消息或上传参考文件').refine(b=>!b.resourceId||b.resourceVersion,'请选择具体版式版本').parse(req.body)

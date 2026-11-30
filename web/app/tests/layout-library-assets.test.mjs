@@ -11,7 +11,7 @@ test('实际核验原件之后仍能从文件起点读取图像，绑定项目�
  const workspace=await mkdtemp(join(tmpdir(),'layout-asset-'));t.after(()=>rm(workspace,{recursive:true,force:true}))
  await mkdir(join(workspace,'原始资料'));const id=randomUUID(),path=join(workspace,'原始资料','test.png')
  const image=await sharp({create:{width:96,height:64,channels:3,background:'#446688'}}).png().toBuffer();await writeFile(path,image)
- const file={id,path,bytes:image.length,sha256:createHash('sha256').update(image).digest('hex'),image:{width:96,height:64}}
+ const file={id,path,filename:'test.png',bytes:image.length,sha256:createHash('sha256').update(image).digest('hex'),image:{width:96,height:64}}
  const resolver=createLayoutAssetResolver({query:async(_q,args)=>({rows:args[0]==='own'&&args[1]===id?[file]:[]})})
  const page={id:'one',item:{figure:{materialId:id,caption:'样例原件'}}}
  const [rendered]=await resolver([page],{id:'own',workspace});assert.match(rendered.nativeAssets.image.dataUrl,/^data:image\/webp;base64,/);assert.equal(rendered.nativeAssets.image.sourceHash,file.sha256)

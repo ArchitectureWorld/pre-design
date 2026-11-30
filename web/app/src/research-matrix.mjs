@@ -1,13 +1,65 @@
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {z} from 'zod'
-const registry=JSON.parse(readFileSync(new URL('./dossier/capability-registry.json',import.meta.url),'utf8'))
+const registrySource=readFileSync(new URL('./dossier/capability-registry.json',import.meta.url))
+const registry=JSON.parse(registrySource)
 const skill=readFileSync(new URL('./skills/professional-research/SKILL.md',import.meta.url),'utf8')
-export const researchSkillHash=createHash('sha256').update(skill).update(JSON.stringify(registry.skills.filter(s=>s.family==='C'))).digest('hex')
+const registryHash=createHash('sha256').update(registrySource).digest('hex')
+export const researchSkillHash=createHash('sha256').update(skill).update(registrySource).digest('hex')
+export const researchSectionTemplates=Object.freeze(registry.sections.map(section=>Object.freeze(section)))
+const roleNames=Object.keys(registry.roles)
+const professionalIds=new Set(registry.skills.filter(s=>s.family==='C').map(s=>s.id))
+const sectionsById=new Map(researchSectionTemplates.map(section=>[section.id,section]))
+const rolesBySection=new Map(researchSectionTemplates.map(s=>[s.id,Object.fromEntries(roleNames.map(role=>[role,[]]))]))
+for(const {sectionId,skillId,role} of registry.relations)rolesBySection.get(sectionId)[role].push(skillId)
 const fail=message=>{throw Object.assign(new Error(message),{code:'WORKFLOW_RESEARCH_INVALID',statusCode:409})}
-const text=z.string().trim().min(1).max(1600)
-const conclusion=z.object({kind:z.enum(['fact','inference','proposal']),text,evidenceIndexes:z.array(z.number().int().nonnegative()).max(80),assumptions:z.array(text).max(8)}).strict()
-export const researchFindingsSchema=z.array(z.object({taskId:z.string().regex(/^outline-(0[1-9]|1[01])-([1-9]|1[0-2])$/),skillIds:z.array(z.string()).min(1).max(5),status:z.enum(['supported','conditional','insufficient']),answer:text,conclusions:z.array(conclusion).max(8),gaps:z.array(text).max(12)}).strict()).max(132)
+const narrative=z.string().trim().min(1)
+const text=narrative.max(1600)
+const conclusion=z.object({kind:z.enum(['fact','inference','proposal','internal_note']),text:narrative,evidenceIndexes:z.array(z.number().int().nonnegative()),assumptions:z.array(text)}).strict()
+export const researchFindingsSchema=z.array(z.object({taskId:z.string().regex(/^outline-(0[1-9]|1[01])-([1-9]|1[0-2])$/),skillIds:z.array(z.string()).max(5),status:z.enum(['supported','conditional','insufficient']),answer:narrative,conclusions:z.array(conclusion),gaps:z.array(text)}).strict()).max(132)
+
+function professionalMethods(roles){
+ return [...new Set([...roles.owner,...roles.support].filter(id=>professionalIds.has(id)))]
+}
+
+function bindSection(chapter,title,entries){
+ const byTitle=name=>researchSectionTemplates.find(s=>s.chapterId===chapter.id&&s.title===name)
+ const fallback=reason=>({basis:'chapter_default',reason})
+ const matching=(entries??[]).filter(row=>row.state!=='deferred'&&row.text===title)
+ if(matching.length>1||chapter.tasks.filter(t=>t===title).length>1)return fallback('同名任务对应多条记录，沿用本章可选方法。')
+ let template=byTitle(title),basis='exact_title'
+ const row=matching[0]
+ if(row&&row.original!==title){
+  // The editor retains the original of an adopted row even after reordering or deferring its neighbours.
+  const original=byTitle(row.original)
+  if(row.state!=='adopted'||!original||researchSectionTemplates.some(s=>s.title===title&&s.id!==original.id)){
+   return fallback('编辑前后的任务没有唯一对应的同章模板，沿用本章可选方法。')
+  }
+  template=original
+  basis='adopted_template'
+ }
+ if(!template)return fallback('任务标题和已采纳的原建议均未对应本章登记模板，沿用本章可选方法。')
+ const recorded=chapter.taskTemplates?.find(ref=>ref.title===template.title)
+ if(recorded){
+  if(recorded.sectionId!==template.id)return fallback('已存的节编号与当前登记标题不符，沿用本章可选方法。')
+  if(basis==='exact_title')basis='section_id'
+ }
+ return {basis,sectionId:template.id,title:template.title,roles:structuredClone(rolesBySection.get(template.id)),
+  ...(basis==='adopted_template'?{adoptedRow:{original:row.original,text:row.text,state:row.state}}:{})}
+}
+
+// The task store and the card validator both use this exception. A blank list in a legacy or custom task is still invalid.
+export function sectionWithoutProfessionalMethod(task){
+ const binding=task.sectionBinding,template=sectionsById.get(binding?.sectionId)
+ if(!template||task.chapterId!==template.chapterId||binding.title!==template.title)return false
+ if(binding.basis==='adopted_template'){
+  const row=binding.adoptedRow
+  if(row?.state!=='adopted'||row.original!==template.title||row.text!==task.title)return false
+ }else if(task.title!==template.title||!['section_id','exact_title'].includes(binding.basis))return false
+ const roles=rolesBySection.get(template.id)
+ return professionalMethods(roles).length===0&&roleNames.every(role=>JSON.stringify(binding.roles?.[role])===JSON.stringify(roles[role]))
+}
+
 export function compileResearchPlan(outline){
  const flow=outline?.flow
  if(!Array.isArray(flow)||!flow.length||new Set(flow).size!==flow.length)fail('研究编排章节缺失或重复')
@@ -17,7 +69,12 @@ export function compileResearchPlan(outline){
   if(!skillIds.length||!chapter?.tasks?.length||chapter.tasks.length>12)fail('研究章节或任务不合法')
   const depth=chapter.assessment?.level??'inventory'
   if(!['inventory','conditional','quantitative','implementation','blocked'].includes(depth))fail('研究深度不合法')
-  return chapter.tasks.map((title,i)=>({id:`outline-${id}-${i+1}`,chapterId:id,title,skillIds,depth,limitations:[...new Set([...(chapter.gaps??[]),...(chapter.cannotDo??[])])]}))
+  return chapter.tasks.map((title,i)=>{
+   if(typeof title!=='string'||!title.trim())fail('研究任务缺少确认标题')
+   const sectionBinding=bindSection(chapter,title,outline.planning?.entries?.[id])
+   return {id:`outline-${id}-${i+1}`,chapterId:id,title,skillIds:sectionBinding.roles?professionalMethods(sectionBinding.roles):[...skillIds],
+    sectionBinding,depth,limitations:[...new Set([...(chapter.gaps??[]),...(chapter.cannotDo??[])])]}
+  })
  })
  const executionOrder=[],visiting=new Set(),visited=new Set(),selected=new Set(flow),externalDependencies=[]
  function visit(id){
@@ -32,29 +89,66 @@ export function compileResearchPlan(outline){
   visiting.delete(id);visited.add(id);executionOrder.push(id)
  }
  for(const id of ['01','02','06','03','04','05','07','08','09','10','11'].filter(id=>selected.has(id)))visit(id)
- return {schemaVersion:'pre-design.research-plan.v1',skillHash:researchSkillHash,outlineVersion:outline.version,reportOrder:[...flow],executionOrder,externalDependencies,tasks,skillCatalog:registry.skills.filter(s=>s.family==='C'&&tasks.some(t=>t.skillIds.includes(s.id))).map(({id,name})=>({id,name})),
+ const selectedSkills=new Set(tasks.flatMap(t=>[...t.skillIds,...Object.values(t.sectionBinding.roles??{}).flat()]))
+ return {schemaVersion:'pre-design.research-plan.v1',skillHash:researchSkillHash,registryHash,registryVersion:registry.schemaVersion,
+  outlineVersion:outline.version,reportOrder:[...flow],executionOrder,externalDependencies,tasks,
+  skillCatalog:registry.skills.filter(s=>selectedSkills.has(s.id)).map(({id,name})=>({id,name})),
   feedback:flow.includes('03')&&flow.some(id=>['04','05'].includes(id))?[{from:['04','05'].filter(id=>flow.includes(id)),to:'03',action:'review_direction',requiresNewVersion:true}]:[],
   acceptance:'unreviewed',mode:'combined-research-and-writing'}
 }
-export function validateResearchFindings(input,plan,evidence){
+function validateReferencedConclusions(task,finding,available){
+ const roles=task.sectionBinding?.roles
+ if(!roles)return
+ const dossierOnly=roles.owner.includes('D09')&&!task.skillIds.length
+ if(roles.owner.length&&!dossierOnly)return
+ const assertions=finding.conclusions.filter(c=>c.kind!=='internal_note'&&(!dossierOnly||c.kind!=='fact'))
+ if(!assertions.length)return
+ const conclusions=available
+  .filter(source=>source.taskId!==task.id&&source.status!=='insufficient'&&source.skillIds.some(id=>roles.reference.includes(id)))
+  .flatMap(source=>source.conclusions.map(c=>({...c,conditional:source.status==='conditional'||c.assumptions.length>0})))
+ for(const c of assertions){
+  const matching=conclusions.filter(upstream=>upstream.kind===c.kind)
+  if(!c.evidenceIndexes.length||c.evidenceIndexes.some(i=>!matching.some(upstream=>upstream.evidenceIndexes.includes(i)))){
+   fail('本节须引用对应已有研究结论的原文依据，并保留原有事实、推断或建议的性质。资料不足时应列出缺口')
+  }
+  if(c.kind!=='fact'&&finding.status==='supported'&&c.evidenceIndexes.some(i=>!matching.some(upstream=>!upstream.conditional&&upstream.evidenceIndexes.includes(i)))){
+   finding.status='conditional'
+  }
+ }
+}
+
+export function validateResearchFindings(input,plan,evidence,{upstreamFindings}={}){
  let findings
  try{findings=researchFindingsSchema.parse(input)}catch{fail('研究卡结构不完整；原稿保留')}
  const byId=new Map(findings.map(f=>[f.taskId,f]))
  if(findings.length!==plan.tasks.length||byId.size!==findings.length||plan.tasks.some(t=>!byId.has(t.id)))fail('研究卡须逐项覆盖本轮确认任务，不能遗漏或添加任务')
  for(const task of plan.tasks){
   const finding=byId.get(task.id)
-  if(new Set(finding.skillIds).size!==finding.skillIds.length||finding.skillIds.some(id=>!task.skillIds.includes(id)))fail('研究卡 Skill 不属于本章或重复')
+  if((!finding.skillIds.length&&!sectionWithoutProfessionalMethod(task))||new Set(finding.skillIds).size!==finding.skillIds.length||finding.skillIds.some(id=>!task.skillIds.includes(id)))fail('研究卡须列出本节实际使用的专业方法，且应在冻结的允许范围内')
   if(finding.status==='insufficient'&&!finding.gaps.length)fail('资料不足必须说明具体研究缺口')
-  if(finding.status!=='insufficient'&&!finding.conclusions.length)fail('研究判断必须保留结论')
+  if(finding.status!=='insufficient'&&!finding.conclusions.some(c=>c.kind!=='internal_note'))fail('研究判断必须保留结论')
   if(task.depth==='blocked'&&finding.status!=='insufficient')fail('暂缓研究任务不得返回已支持结论')
+  validateReferencedConclusions(task,finding,upstreamFindings??findings)
   for(const c of finding.conclusions){
-   if(new Set(c.evidenceIndexes).size!==c.evidenceIndexes.length||c.evidenceIndexes.some(i=>!['content','official_policy'].includes(evidence[i]?.kind)))fail('研究结论只能引用已读取的内容依据')
+   if(c.kind==='internal_note'){
+    if(c.evidenceIndexes.length||c.assumptions.length||!finding.gaps.includes(c.text))fail('内部核查项须绑定原备注，不得充作有据结论')
+    continue
+   }
+   if(new Set(c.evidenceIndexes).size!==c.evidenceIndexes.length||c.evidenceIndexes.some(i=>!verifiedResearchSource(evidence[i])))fail('研究结论只能引用已读取的内容或已核对的项目登记原话')
    if(c.kind==='fact'&&!c.evidenceIndexes.length)fail('事实结论缺少内容依据')
    if(c.kind==='fact'&&c.assumptions.length)fail('带假设的结论不能标为事实')
    if(!c.evidenceIndexes.length&&!c.assumptions.length)fail('研究推断或建议缺少依据及明确假设')
   }
-  if(finding.status==='supported'&&finding.conclusions.some(c=>c.assumptions.length||!c.evidenceIndexes.length))fail('含未核假设的研究须标为条件性结论')
+  // Assumptions in non-factual conclusions determine the reliable status.
+  if(finding.status==='supported'&&finding.conclusions.some(c=>c.assumptions.length))finding.status='conditional'
  }
  return plan.tasks.map(t=>byId.get(t.id))
 }
-export function researchPrompt(plan){return `${skill}\n本轮研究编排（程序冻结，非业务验收结果）：${JSON.stringify(plan)}\n请先形成每个任务的 researchFindings，再据此写正文；只返回一次总JSON，不另行执行提交。`}
+export function verifiedResearchSource(source){
+ if(['content','official_policy','official_public'].includes(source?.kind))return true
+ return source?.kind==='project_record'&&source.sourceKind==='metadata'&&/^metadata:[\da-f-]{36}$/iu.test(source.sourceId??'')&&
+  !!source.recordId&&!!source.quote&&/^[a-f0-9]{64}$/u.test(source.contentHash??'')&&/^[a-f0-9]{64}$/u.test(source.dossierHash??'')&&
+  Number.isSafeInteger(source.startLine)&&source.startLine>0&&Number.isSafeInteger(source.endLine)&&source.endLine>=source.startLine&&
+  ['user_statement','user_requirement','user_preference','user_decision'].includes(source.informationClass)
+}
+export function researchPrompt(plan){return `${skill}\n按每个确认任务的 skillIds 选择本节实际使用的专业方法。sectionBinding.roles 登记主责、协同、既有成果引用、审核和下游制作分工。引用仅能使用已有成果。只有无专业主责或协同的登记节允许 skillIds 为空，缺少所需成果时写清缺口。资料服务、工具和审核的执行以各自收执为准。\n本轮研究编排（程序冻结，非业务验收结果）：${JSON.stringify(plan)}\n请先形成每个任务的 researchFindings，再据此写正文；只返回一次总JSON，不另行执行提交。`}

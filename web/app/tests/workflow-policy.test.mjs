@@ -41,8 +41,12 @@ test('基本情况中已有两节时仍能增补政策节，已安排政策任�
 })
 test('官方来源编号、政策节及局部修订保持绑定，缺少证据时显式保留待研究状态',()=>{
  const outline={flow:['01'],draft:draft('2b51dd03-9734-4058-9f91-69a12ad87d74'),waivers:[],retainedWaivers:[]}
- const make=(id,heading,sectionText,index)=>({id,heading,sectionText,sectionEvidenceIndexes:[index],items:[{title:heading,paragraphs:['本页呈现'+heading+'的主要依据。'],points:['当前主题为'+heading+'。'],presentation:{layout:'points',note:'以文字要点呈现。'},evidenceIndexes:[index]}],internalNotes:[]})
- const blocks=[make('outline-01-1','项目位置','本项目位于武汉市。',0),make('outline-01-2','自然地理','周边具有河流水系。',0),make('outline-01-3','政策背景','市域规划明确了流域综合治理的方向。',1)]
+ const make=(id,heading,sectionText,index,conclusion,point)=>({id,heading,sectionText,sectionEvidenceIndexes:[index],items:[{title:heading,paragraphs:[conclusion],points:[point],presentation:{layout:'points',note:'以文字要点呈现。'},evidenceIndexes:[index]}],internalNotes:[]})
+ const blocks=[
+  make('outline-01-1','项目位置','本项目位于武汉市。',0,'项目坐落于武汉市域。','行政归属：武汉市'),
+  make('outline-01-2','自然地理','周边具有河流水系。',0,'河道构成项目周边的自然地理条件。','水系与片区相邻。'),
+  make('outline-01-3','政策背景','市域规划明确了流域综合治理的方向。',1,'武汉市示例规划明确了流域综合治理要求。','统筹流域治理与生态环境保护。'),
+ ]
  const input={reportTitle:'项目概况',blocks,policySources:[source],policyGaps:[]}
  const options={requireStructured:true,requireReport:true,sectionPages:true,policyResearch:true,webReads:[read]}
  const parsed=parseWorkflowResult(JSON.stringify(input),outline,undefined,options)

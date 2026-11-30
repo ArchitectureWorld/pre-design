@@ -1,6 +1,20 @@
 import test from 'node:test';import assert from 'node:assert/strict'
 const mod=await import('../src/layout-library/content-mapping-preflight.mjs').catch(()=>({}))
 const snapshot=()=>({html:'<html>synthetic</html>',identity:{draft:'d',bindingRevision:0}})
+test('普通试排名额已满时，管理员仍可同时发起多项独立试排',async()=>{
+ const gate=Promise.withResolvers()
+ let started=0
+ const service=mod.createContentMappingPreflight({measure:async()=>{started++;await gate.promise;return {pages:1,issues:[]}}})
+ const opts={prepare:async()=>snapshot(),commit:async save=>save(async()=>1)}
+ const actors=[{id:'a',role:'user'},{id:'b',role:'user'},...Array(3).fill({id:'director',role:'admin'})]
+ const done=Promise.allSettled(actors.map(actor=>service.run(actor,opts)))
+ try{
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(started,5)
+  await assert.rejects(service.run({id:'c',role:'user'},opts),{statusCode:429})
+ }finally{gate.resolve();await done}
+ assert.deepEqual((await done).map(r=>r.status),Array(5).fill('fulfilled'))
+})
 test('preflight checks outside commit then rechecks identical snapshot before saving',async()=>{assert.equal(typeof mod.createContentMappingPreflight,'function');const order=[],gate=mod.createContentMappingPreflight({measure:async()=>{order.push('measure');return{pages:1,issues:[]}}});const r=await gate.run({id:'a'},{prepare:async()=>{order.push('prepare');return snapshot()},commit:async fn=>{order.push('lock');return fn(async receipt=>({saved:true,receipt}))}});assert.deepEqual(order,['prepare','measure','lock','prepare']);assert.equal(r.saved,true);assert.equal(r.receipt.status,'passed')})
 test('failure or stale snapshot never saves and releases admission',async()=>{assert.equal(typeof mod.createContentMappingPreflight,'function');let fail=true,saved=0,n=0;const gate=mod.createContentMappingPreflight({measure:async()=>({pages:1,issues:fail?[{code:'overflow',slotId:'text-1',privateText:'secret'}]:[]})});const options={prepare:async()=>snapshot(),commit:async fn=>fn(async()=>saved++)};await assert.rejects(gate.run({id:'a'},options),e=>e.code==='CONTENT_MAPPING_UNFIT'&&!e.message.includes('secret'));assert.equal(saved,0);fail=false;await assert.rejects(gate.run({id:'a'},{...options,prepare:async()=>({...snapshot(),identity:{n:n++}})}),e=>e.code==='CONTENT_MAPPING_PREFLIGHT_STALE');assert.equal(saved,0);await gate.run({id:'a'},options);assert.equal(saved,1)})
 test('bounded admission rejects same owner and third global request without queueing',async()=>{assert.equal(typeof mod.createContentMappingPreflight,'function');let release;const wait=new Promise(r=>release=r),gate=mod.createContentMappingPreflight({measure:async()=>{await wait;return{pages:1,issues:[]}}});const opts={prepare:async()=>snapshot(),commit:async fn=>fn(async()=>1)};const a=gate.run({id:'a'},opts),b=gate.run({id:'b'},opts);await assert.rejects(gate.run({id:'a'},opts),e=>e.statusCode===429);await assert.rejects(gate.run({id:'c'},opts),e=>e.statusCode===429);release();await Promise.all([a,b]);assert.equal(await gate.run({id:'c'},opts),1)})

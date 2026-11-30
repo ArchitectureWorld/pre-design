@@ -45,7 +45,7 @@ function connection(source,target){
 }
 
 /** Pure, deterministic columns and rows. No element measurement or render recursion. */
-export function layoutWorkflowGraph({chapters=[],records={},projectName='',measureText,positions={}}={}){
+export function layoutWorkflowGraph({chapters=[],records={},projectName='',measureText,positions={},mergePresentation=false}={}){
  const title=String(projectName||'项目')
  const groups=chapters.map((chapter,index)=>({
   chapter,index,sections:(chapter.sections??[]).map(section=>{
@@ -64,7 +64,7 @@ export function layoutWorkflowGraph({chapters=[],records={},projectName='',measu
     const id=section.script?.id,record=scriptRecord(records,id)
     if(record)scripts.push({id,entry:section,record,scriptTitle:sectionTitle+' · 文字脚本',legacy:true})
    }
-   return {section,sectionTitle,scripts}
+   return {section,sectionTitle,scripts:mergePresentation?scripts.filter(s=>s.visual):scripts}
   })
  }))
  const sections=groups.flatMap(group=>group.sections),scripts=sections.flatMap(row=>row.scripts)
@@ -77,7 +77,7 @@ export function layoutWorkflowGraph({chapters=[],records={},projectName='',measu
  const columns={},measures={},padding=32,columnGap=72,rowGap=22,chapterGap=42
  let x=padding
  for(const [kind,spec] of Object.entries(metrics)){
-  if(kind==='article'&&!titles.article.length)continue
+  if((kind==='article'&&(mergePresentation||!titles.article.length))||(mergePresentation&&kind==='script'))continue
   const cache=new Map()
   const measure=text=>{
    if(!cache.has(text)){
@@ -107,7 +107,7 @@ export function layoutWorkflowGraph({chapters=[],records={},projectName='',measu
   const rows=group.sections.map(row=>{
    let nextScriptY=0
    const scripts=row.scripts.map(script=>{
-    const h=Math.max(columns.script.h,script.subdivided?columns.article.h:0,script.visual?columns.artifact.h:0)
+    const h=mergePresentation?columns.artifact.h:Math.max(columns.script.h,script.subdivided?columns.article.h:0,script.visual?columns.artifact.h:0)
     const centerY=nextScriptY+h/2
     nextScriptY+=h+rowGap
     return {...script,centerY}
@@ -143,6 +143,11 @@ export function layoutWorkflowGraph({chapters=[],records={},projectName='',measu
    edges.push(connection(chapterNode,sectionNode))
    for(const {id,entry,record,scriptTitle,visual,visualTitle,legacy,subdivided,centerY:offsetY} of scripts){
     const scriptCenterY=group.sectionY+scriptY+offsetY
+    if(mergePresentation){
+     const page=node('artifact',visual.id,visualTitle,scriptCenterY-columns.artifact.h/2,{chapter,section,entry,visual})
+     edges.push(connection(sectionNode,page))
+     continue
+    }
     const script=node('script',id,scriptTitle,scriptCenterY-columns.script.h/2,{chapter,section,entry,record,legacy,subdivided})
     let parent=sectionNode
     if(subdivided){
@@ -208,6 +213,7 @@ export function updateWorkflowGraphGeometry(layout,{board,nodeLayer,edgeLayer}){
  }
  const edges=new Map(layout.edges.map(edge=>[edge.id,edge.path]))
  for(const path of edgeLayer.querySelectorAll('[data-edge-id]'))if(edges.has(path.dataset.edgeId))path.setAttribute('d',edges.get(path.dataset.edgeId))
+ board.dispatchEvent(new board.ownerDocument.defaultView.Event('workflowgeometrychange'))
 }
 
 function titleMarkup(node){return node.titleLines.map(line=>`<span class="workflow-graph-title-line">${escape(line)}</span>`).join('')}
@@ -228,13 +234,15 @@ export function renderWorkflowGraph({board,nodeLayer,edgeLayer,makeNode,renderSc
  board.style.width=layout.boardW+'px';board.style.height=layout.boardH+'px'
  edgeLayer.setAttribute('width',layout.boardW);edgeLayer.setAttribute('height',layout.boardH);edgeLayer.setAttribute('viewBox',`0 0 ${layout.boardW} ${layout.boardH}`)
  for(const item of layout.nodes){
+  const blockedSections=item.kind==='chapter'?(item.chapter.sections??[]).filter(section=>section.dataBlocked).length:0
+  const dataBlocked=!!blockedSections||item.kind==='section'&&item.section.dataBlocked
   let html
   if(item.kind==='root')html=`<div class="root-head">PRE—DESIGN / 项目</div><div class="root-name">${titleMarkup(item)}</div><div class="root-meta">${input.chapters?.length??0} 章 · ${layout.sectionCount} 节</div>`
   else if(item.kind==='chapter'){
    const [background,color]=colors[item.index%colors.length]
    const badge=input.chapters.length>1?`<div class="chap-num" style="--chap-bg:${background};--chap-clr:${color}">${String(item.index+1).padStart(2,'0')}</div>`:''
-   html=`${badge}<div class="chap-label"><strong>${titleMarkup(item)}</strong><span>${item.chapter.sections?.length??0} 节${item.scriptCount?` · ${item.scriptCount} 份脚本`:''}</span></div>`
-  }else if(item.kind==='section')html=`<div class="sec-bullet"></div><div class="workflow-section-label"><div class="sec-main">${titleMarkup(item)}</div><div class="sec-info">${item.section.sectionBody?'汇报正文':'大纲 · 章节标题'}</div></div>`
+   html=`${badge}<div class="chap-label"><strong>${titleMarkup(item)}</strong><span>${item.chapter.sections?.length??0} 节${blockedSections?` · ${blockedSections} 节缺数据`:item.scriptCount?` · ${item.scriptCount} 份脚本`:''}</span></div>`
+  }else if(item.kind==='section')html=`<div class="sec-bullet"></div><div class="workflow-section-label"><div class="sec-main">${titleMarkup(item)}</div><div class="sec-info">${item.section.dataBlocked?'缺数据 · 暂缓':item.section.sectionBody?'汇报正文':'大纲 · 章节标题'}</div></div>`
   else if(item.kind==='article')html=`<strong class="sec-main">${titleMarkup(item)}</strong>`
   else if(item.kind==='script')html=(item.legacy?renderScriptNode?.(item.section):renderScriptNode?.(item.entry,item.section,titleMarkup(item)))??defaultScriptMarkup(item)
   else html=`<div class="workflow-visual-label"><span class="art-fmt">HTML</span><span>汇报页</span></div><strong class="workflow-script-title">${titleMarkup(item)}</strong><div class="script-bottom">双击预览 <span>↗</span></div>`
@@ -244,8 +252,18 @@ export function renderWorkflowGraph({board,nodeLayer,edgeLayer,makeNode,renderSc
    element.addEventListener('click',event=>{event.stopPropagation();onSelectNode?.(item.id,event)})
    element.addEventListener('keydown',event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();onSelectNode?.(item.id,event)}})
   }
-  element.dataset.nodeId=item.id;element.dataset.nodeKind=item.kind;element.title=item.title;element.setAttribute('aria-label',item.title)
+  if(dataBlocked)element.classList.add('workflow-data-blocked')
+  element.dataset.nodeId=item.id;element.dataset.nodeKind=item.kind;element.title=item.title;element.setAttribute('aria-label',dataBlocked?item.title+'，缺数据':item.title)
   Object.assign(element.style,{left:item.x+'px',top:item.y+'px',width:item.w+'px',height:item.h+'px'})
+  if(item.kind==='section'&&item.section.activityTaskId&&item.section.outlineVersion!=null){
+   if(item.section.activityBlockId){element.dataset.activityBlock=item.section.activityBlockId;element.dataset.workflowDraftId=item.section.siteDraftId}
+   element.dataset.activitySection=item.section.activityTaskId;element.dataset.outlineVersion=String(item.section.outlineVersion)
+  }
+  if(item.kind==='section'&&item.section.siteDraftId&&(item.section.sitePointId||item.section.siteBriefId)){
+   element.dataset.activityPoint=item.section.sitePointId??item.section.siteBriefId
+   if(item.section.siteBriefId)element.dataset.siteBriefId=item.section.siteBriefId
+   element.dataset.workflowDraftId=item.section.siteDraftId
+  }
   if(item.kind==='section'&&item.section.sectionBody)element.addEventListener('dblclick',event=>{event.stopPropagation();onOpenScript?.(item.section)})
   if(['article','script'].includes(item.kind)){
    if(item.record.itemId)element.dataset.itemId=item.record.itemId
@@ -257,6 +275,9 @@ export function renderWorkflowGraph({board,nodeLayer,edgeLayer,makeNode,renderSc
    })
   }else if(item.kind==='artifact'){
    element.dataset.itemId=item.visual.itemId
+   element.dataset.activityPage=item.visual.id
+   if(item.visual.visualId)element.dataset.visualId=item.visual.visualId
+   if(item.visual.draftId)element.dataset.workflowDraftId=item.visual.draftId
    element.addEventListener('dblclick',event=>{event.stopPropagation();onOpenVisual?.(item.visual)})
   }
   nodeLayer.append(element)

@@ -5,11 +5,11 @@ export function mountLayoutMatrix(container,{layouts,renderPreview,onSelect=()=>
  const select=id=>{for(const button of container.querySelectorAll('[data-layout-select]'))button.setAttribute('aria-pressed',String(button.dataset.layoutSelect===id));onSelect(id)}
  async function pump(){while(!disposed&&running<3&&queue.length){const {layout,box}=queue.shift();running++;void(async()=>{let handle;try{const result=await renderPreview(layout.id,{signal:controller.signal});if(disposed)return;handle=mountNativePreview(box,result.html);handles.push(handle);if(verifyRendered)await verifyRendered(handle.host,{signal:controller.signal});if(!disposed){box.removeAttribute('aria-busy');onPreviewState(layout.id,'passed')}}catch(error){handle?.dispose();if(!disposed){box.textContent=error?.message?'此版式暂不能展示当前内容：'+error.message:'预览暂不可用';box.setAttribute('role','status');box.removeAttribute('aria-busy');onPreviewState(layout.id,'failed')}}finally{running--;pump()}})()}}
  const observer=view.IntersectionObserver?new view.IntersectionObserver(entries=>{for(const entry of entries)if(entry.isIntersecting){observer.unobserve(entry.target);queue.push(entry.target._preview);pump()}},{rootMargin:'300px'}):null
- for(const layout of layouts){onPreviewState(layout.id,'pending');const card=doc.createElement('article');card.className='ll-layout-card';card.dataset.layoutCard=layout.id
-  const selectButton=doc.createElement('button');selectButton.type='button';selectButton.dataset.layoutSelect=layout.id;selectButton.setAttribute('aria-pressed',String(layout.id===selectedId));selectButton.setAttribute('aria-label','选择版式 '+layout.label)
+ for(const [index,layout] of layouts.entries()){onPreviewState(layout.id,'pending');const card=doc.createElement('article');card.className='ll-layout-card';card.dataset.layoutCard=layout.id
+  const selectButton=doc.createElement('button');selectButton.type='button';selectButton.dataset.layoutSelect=layout.id;selectButton.setAttribute('aria-pressed',String(layout.id===selectedId));selectButton.setAttribute('aria-label','选择第 '+(index+1)+' 张预览')
   const box=doc.createElement('div');box.className='ll-preview ll-matrix-thumbnail';box.setAttribute('aria-busy','true');box.textContent='正在加载预览…';box.setAttribute('aria-hidden','true');selectButton.append(box)
-  const label=doc.createElement('strong');label.textContent=layout.label;selectButton.append(label);selectButton.onclick=()=>select(layout.id)
-  const open=doc.createElement('button');open.type='button';open.dataset.layoutOpen=layout.id;open.textContent='放大预览';open.setAttribute('aria-label','放大预览 '+layout.label);open.onclick=()=>onOpen(layout.id,open)
+  selectButton.onclick=()=>select(layout.id)
+  const open=doc.createElement('button');open.type='button';open.dataset.layoutOpen=layout.id;open.textContent='放大预览';open.setAttribute('aria-label','放大第 '+(index+1)+' 张预览');open.onclick=()=>onOpen(layout.id,open)
   card.ondblclick=event=>{if(!event.target.closest('[data-layout-open]'))onOpen(layout.id,selectButton)};card.append(selectButton,open);container.append(card)
   const item={layout,box};if(observer){card._preview=item;observer.observe(card)}else queue.push(item)
  }
@@ -18,8 +18,8 @@ export function mountLayoutMatrix(container,{layouts,renderPreview,onSelect=()=>
 }
 
 export function openLayoutPreview({document,layout,renderPreview,onSelect,onClose=()=>{},returnFocus,contextLabel,verifyRendered,onPreviewState=()=>{}}){
- const dialog=document.createElement('dialog');dialog.className='ll-large-preview';dialog.setAttribute('aria-label','放大预览 '+layout.label)
- const heading=document.createElement('h2');heading.textContent=layout.label
+ const dialog=document.createElement('dialog');dialog.className='ll-large-preview';dialog.setAttribute('aria-label','放大预览')
+ const heading=document.createElement('h2');heading.textContent='版式预览'
  const closeButton=document.createElement('button');closeButton.type='button';closeButton.textContent='关闭预览';closeButton.setAttribute('aria-label','关闭放大预览')
  const box=document.createElement('div');box.className='ll-preview';box.textContent='正在加载预览…';box.setAttribute('aria-busy','true');dialog.append(heading,closeButton);if(contextLabel){const context=document.createElement('p');context.dataset.previewContext='';context.textContent=contextLabel;dialog.append(context)}dialog.append(box);document.body.append(dialog)
  const controller=new AbortController();let disposed=false,handle

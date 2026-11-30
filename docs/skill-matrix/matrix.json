@@ -2,6 +2,7 @@
   "schemaVersion": "pre-design.skill-matrix.review.v1",
   "date": "2026-11-04",
   "status": "review-proposal",
+  "currentRegistry": "../../web/app/src/dossier/capability-registry.json",
   "gitHead": "7f9d21be1da0072377a74e070a1ce89916cd9918",
   "baseline": "current working tree including uncommitted changes; not a runtime capability registry",
   "dependencyMeaning": "capability composition; per-run required and conditional input edges must be compiled for the selected scenario",
@@ -206,7 +207,7 @@
         "H04"
       ],
       "acceptance": "03初步方向→04需求→05竞品案例→03方向复核能执行，且不会把反馈边强塞进同版DAG。",
-      "current_gap": "已有选章、拖放和旧模块依赖；新章任务图与阶段语义未统一。",
+      "current_gap": "点位深化按上传的独立点位冻结说明和鸟瞰，一项对应一个小节，覆盖校验逐项拒绝合并和漏项。",
       "evidence_refs": [
         "E03",
         "E05",
@@ -1304,7 +1305,7 @@
         "R06"
       ],
       "acceptance": "活动和场景能对应真实资源与服务对象，避免只有主题名称。",
-      "current_gap": "旧专业规格和执行器可复用；需按新章节职责整理输入输出、阶段依赖及真实业务验收。",
+      "current_gap": "按点位说明活动、到达、设施及夜间使用条件，总体活动组合另在项目级表达。",
       "evidence_refs": [
         "E06"
       ],
@@ -1442,7 +1443,7 @@
         "C05.04"
       ],
       "acceptance": "图文对应真实空间目的，案例做法经条件转换，不直接复制案例场景。",
-      "current_gap": "旧专业规格和执行器可复用；需按新章节职责整理输入输出、阶段依赖及真实业务验收。",
+      "current_gap": "采用的点位独立成节，绑定本点位说明与现场航拍，保留空间锚点、拟议干预及实施限制。",
       "evidence_refs": [
         "E06"
       ],
@@ -1936,7 +1937,7 @@
         "S06"
       ],
       "acceptance": "图片须与所述对象匹配；没有来源或用途依据的素材不自动当作可公开交付。",
-      "current_gap": "已有素材来源和图片校验；新总档与页面的素材采用链待整合。",
+      "current_gap": "用项目原始鸟瞰作基准，可补同点位的已核验地面照，核对原件身份和哈希。",
       "evidence_refs": [
         "E12",
         "E16"
@@ -1960,7 +1961,7 @@
         "S06"
       ],
       "acceptance": "保留方案关键关系；参考图归属核验；未知提交结果不重发；概念图不证明现场事实。",
-      "current_gap": "Flux3文生图和图生图有真实服务验收记录；新11章条目到生图任务仍需衔接。",
+      "current_gap": "日景图生图使用原始鸟瞰；夜景、人视引用同一日景母图，保存参考和派生图哈希。",
       "evidence_refs": [
         "E12",
         "E17"
@@ -1984,7 +1985,7 @@
         "S06"
       ],
       "acceptance": "首次按整稿统一生成；局部改版保持其他页和主题；不放未生成素材的假占位成果。",
-      "current_gap": "工作区有基于正文的HTML页及局部布局；复杂图文装配仍主要在旧Core。",
+      "current_gap": "点位小节按现状、日间鸟瞰、夜间鸟瞰和人视分别组版，每页实际有图。",
       "evidence_refs": [
         "E04",
         "E13"

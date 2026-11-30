@@ -170,62 +170,9 @@ add('S06','资产与成果存取','验证原件、图片、研究包和导出成
 add('S07','部署健康与备份恢复','保持固定入口，监控服务与数据库，并验证可恢复的数据备份。','运行配置；服务状态；数据库与文件快照','可用入口；健康状态；恢复演练记录','S01 S02','Web仍为4320、DSH仍为HTTPS3080；恢复同时覆盖数据库、原件和成果；旧库目录不删除。','systemd与固定入口已有；数据库oneshot启动不等于持续健康监控，完整恢复仍未验收。','E17',kind='工程服务',stage='P1')
 add('S08','Skill版本与回归评测','为每项能力维护契约、提示、样本、预算、变更记录及采用条件。','矩阵ID；实现；验收样本；模型与依赖版本','skill登记；回归结果；候选或采用版本；回退依据','S02 S05','改一个skill能定位受影响样本；新版本先验证，旧成果仍能定位原skill版本。','代码测试很多，但没有覆盖新矩阵的统一skill登记及业务质量样本体系。','E06 E15 E17',kind='工程服务',stage='P0',status='待建立')
 
-QUICK_OVERVIEW = '''# Pre-design Web Skill 总流程
+OVERVIEW = '''# Pre-design Web Skill 矩阵历史评审稿
 
-先按工作过程理解平台，再展开每个环节的Skill。以下为建议的整体组织方式。
-
-```mermaid
-flowchart LR
-  D[项目资料总档] --> A[本轮任务]
-  A --> C[专业研究]
-  C --> W[整稿审阅]
-  W --> V[图文成果]
-  V -. 新信息与反馈 .-> D
-```
-
-文件、用户回答和检索证据持续进入总档。后续任务共享这些依据；资料、研究或用户决定改变时，更新对应版本并复核受影响环节。
-
-| 环节 | 核心工作 | 产出 |
-| --- | --- | --- |
-| 资料总档 | 读取 → 提取 → 核对 → 持续归档 | 可追溯、持续更新的项目依据 |
-| 本轮任务 | 理解目标 → 判断条件 → 选择任务 → 确认范围 | 本轮做什么、做到多深、按什么顺序 |
-| 专业研究 | 基础研究 → 检验方向 → 形成方案 | 11章按需组合的研究成果 |
-| 整稿审阅 | 组织论证 → 写正文 → 整理备注 → 审阅修改 | 经明确确认的章、节、条脚本 |
-| 图文成果 | 选择图类 → 制作图文 → 统一排版 → 检查导出 | 可审阅、可修改、可交付的成果 |
-
-用户问询、来源与质量核查、权限和版本管理贯穿全程。
-
-## 专业研究内部的关系
-
-```mermaid
-flowchart TD
-  BASE[01项目情况 · 02城市周边 · 06场地现状] --> FIRST[03 初步发展方向]
-  FIRST --> PEOPLE[04 人群与需求]
-  PEOPLE --> PEERS[05 竞品与案例]
-  PEERS --> REVIEW[03 复核方向并形成新版本]
-  REVIEW --> PRODUCT[07 功能与项目内容]
-  PRODUCT --> SPACE[08 空间方案]
-  PRODUCT --> OPS[09 开发与运营]
-  SPACE --> COST[10 投资与实施]
-  OPS --> COST
-  COST --> END[11 结论与建议]
-```
-
-这是完整项目的研究关系示意；按本轮任务选择工作，按已知条件决定深度。研究顺序与最终汇报目录分别管理。
-
-## 需要细看时再展开
-
-- [完整Skill分工与验收明细](DETAILS.md)
-- [场景测试与 Skill 修订记录](场景测试与修订记录.md)
-- [可筛选表格](matrix.csv)
-- [结构化登记](matrix.json)
-
-每轮场景测试都在修订记录中追加一条。写清实际调用的 Skill、出现的问题、对应改动、复测证据和业务评审状态。
-
-当前的“项目资料总档”需求，位于第一环节；其问询、版本和变更影响能力供后续全部环节共同使用。
-'''
-
-OVERVIEW = '''# Pre-design Web Skill 矩阵评审稿
+> 此页保留 2026 年 11 月 4 日的 88 项研发评审口径。现行 98 项能力及职责关系见[平台登记](../../web/app/src/dossier/capability-registry.json)，当前运行状态见项目总档的「开发进度」。
 
 版本：1.0。日期：2026-11-04。适用范围：当前 `pre-design-web-v210` 工作区和新11章体系。
 
@@ -473,6 +420,7 @@ def build():
     counts={key:sum(r['family']==key for r in ROWS) for key in FAMILIES}
     mapping=[dict(**m,proposedSkills=[r['id'] for r in ROWS if m['id'] in r['legacy_modules']]) for m in catalog]
     data=dict(schemaVersion='pre-design.skill-matrix.review.v1',date=DATE,status='review-proposal',
+        currentRegistry='../../web/app/src/dossier/capability-registry.json',
         gitHead=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
         baseline='current working tree including uncommitted changes; not a runtime capability registry',
         dependencyMeaning='capability composition; per-run required and conditional input edges must be compiled for the selected scenario',
@@ -507,7 +455,6 @@ def build():
         intro+='| '+' | '.join(map(cell,[m['id'],m['title'],m['currentWebChapter'],'、'.join(m['proposedSkills']),action]))+' |\n'
     intro+=f'\n## 十五 文件与维护\n\n- `README.md`：主流程与研究关系总览。\n- `DETAILS.md`：本评审稿与完整矩阵，供按需查阅。\n- `matrix.json`：相同{len(ROWS)}项能力的结构化登记、章节和旧模块映射、代码来源哈希；不是运行配置。\n- `matrix.csv`：可在表格软件中筛选、排序和批注。\n- `build_matrix.py`：文档生成源；修改能力条目后统一生成以上文件。\n\n在项目根目录运行 `python3 docs/skill-matrix/build_matrix.py` 可重新生成；读取仓库自带锁定目录和当前章节映射，不依赖临时缓存或外网。\n\n验证范围：能力ID唯一、依赖引用存在且无环、11章有覆盖、旧62项均有复用去向、代码依据路径存在、详细矩阵与两个数据输出的记录数和内容一致。业务运行和模型质量沿各项验收另行验证。\n'
     (HERE/'DETAILS.md').write_text(intro)
-    (HERE/'README.md').write_text(QUICK_OVERVIEW)
     with (HERE/'matrix.csv').open('w',encoding='utf-8-sig',newline='') as f:
         writer=csv.writer(f)
         writer.writerow(['ID','能力组','章节','名称','实现方式','优先级','现状','触发','职责','输入','输出','上游能力','关键验收','现状差距','来源','旧模块'])

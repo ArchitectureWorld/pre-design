@@ -69,9 +69,11 @@ try{
  // Separate intentional-write phase. Authored native-v1 test resource exercises the real
  // selection/apply/export path while the comparisons above exercise native-v3.
  await f.prepareApply()
+ const bindings=await f.request('GET',f.base+'/layout-bindings')
+ await f.post('/layout-bindings',{draftId:f.context.draftId,expectedRevision:bindings.revision,scope:'manual',pageIds:[f.context.pageId],resource:null,overrides:{layoutId:'image-left'}})
  await page.reload();await page.getByRole('button',{name:'打开历史项目 '+f.project.name,exact:true}).click();await page.locator('#workspaceStage:not(.workspace-transitioning)').waitFor()
  await page.locator('[data-node-kind=script] [data-layout-page="'+f.context.pageId+'"]').click()
- await page.locator('[data-layout-layer]').selectOption('manual');await page.locator('[data-canvas-accent]').fill('#7a2244');await page.locator('[data-canvas-layout-kind]').selectOption('image-left');await page.locator('[data-save-page-layout]').click()
+ await page.locator('[data-layout-layer]').selectOption('manual');await page.locator('[data-canvas-accent]').fill('#7a2244');await page.locator('[data-save-page-layout]').click()
  await page.waitForFunction(()=>document.querySelector('[data-layout-status]')?.textContent.includes('已保存'))
  const manualBefore=(await f.request('GET',f.base+'/layout-bindings')).manual[f.context.pageId]
  assert.equal(manualBefore.layoutId,'image-left');assert.equal(manualBefore.theme.accent,'#7a2244')

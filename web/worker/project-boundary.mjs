@@ -28,7 +28,7 @@ function externalUrl(value) {
       && !host.endsWith('.localhost') && !host.endsWith('.local') && !host.endsWith('.internal')
   } catch { return false }
 }
-export function createProjectToolGuard({ workspace, sessionId, agents, readContext, readOnly = false, allowWebRead = false }) {
+export function createProjectToolGuard({ workspace, sessionId, agents, readContext, readOnly = false, allowWebRead = false, allowCalculation = false }) {
   const root = realpathSync(workspace)
   const belongs = agent => {
     const visited = new Set()
@@ -47,6 +47,7 @@ export function createProjectToolGuard({ workspace, sessionId, agents, readConte
   return exec => {
     try {
       if (!exec.agent || !belongs(exec.agent)) return 'WEB_AGENT_SCOPE_FORBIDDEN'
+      if(exec.name==='preplanning_calculate'&&allowCalculation&&readOnly&&String(exec.agent.id)===sessionId)return undefined
       const webRead=allowWebRead&&['web_search','web_fetch'].includes(exec.name)
       if(readOnly && !webRead&&!['preplanning_get_context','preplanning_read_material'].includes(exec.name))return 'WEB_OUTLINE_READ_ONLY'
       const parent = String(exec.agent.id) === sessionId

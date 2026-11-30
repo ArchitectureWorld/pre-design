@@ -331,3 +331,14 @@ test('章节名称高度大于个别脚本组时，章节点仍居中于首末�
  assert.equal(scripts.length,3)
  assert.equal(center(result.rects.get(chapter.id)),(center(scripts[0])+center(scripts.at(-1)))/2)
 })
+
+test('图文合并模式从节直接打开成果页，隐藏中间脚本节点',()=>{
+ const input=fixture([1])
+ const section=input.chapters[0].sections[0]
+ const id='outline-01-1-item-1'
+ section.scripts=[{id,title:'完整汇报页',record:{body:'汇报内容',item:{presentation:{}}},visual:{id:'visual-page-'+id,itemId:id,number:1}}]
+ const result=layout({...input,mergePresentation:true})
+ assert.equal(result.columns.script,undefined)
+ assert.equal(result.nodes.some(n=>n.kind==='script'||n.kind==='article'),false)
+ assert(result.edges.some(e=>e.source.id===section.id&&e.target.id==='visual-page-'+id))
+})

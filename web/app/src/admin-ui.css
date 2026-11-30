@@ -16,3 +16,22 @@
 .pd-admin-execution{margin:10px 0}.pd-admin-call{padding:10px 12px;margin:8px 0;background:var(--adm-input);border:1px solid var(--adm-border);border-radius:9px;overflow-wrap:anywhere}.pd-admin-call h4{font-size:11px;margin:0 0 5px}.pd-admin-call-model{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 12px;font-size:11px}.pd-admin-call-model p{margin:2px 0}.pd-admin-job-error{padding:8px 10px;border-radius:7px;background:var(--adm-warn-bg);color:var(--adm-warn);font-size:11px;overflow-wrap:anywhere}
 body.theme-dark .pd-admin-entry{background:rgba(50,63,84,.82);border-color:rgba(210,230,255,.14);color:#c7d2e3}body.theme-dark .pd-admin-overlay{--adm-bg:#202c3e;--adm-card:#29364a;--adm-text:#e4ebf7;--adm-muted:#a8b7cd;--adm-border:#3a4a61;--adm-input:#243146;--adm-accent:#8daeff;--adm-pale:#334869;--adm-warn-bg:#4d4130;--adm-warn:#f1d494;--adm-ready-bg:#2a463e;--adm-ready:#a0d9ba;background:rgba(8,17,29,.6);color-scheme:dark}body.theme-dark .pd-admin-primary{background:#496ed0;border-color:#496ed0;color:#fff}
 @media(max-width:700px){.pd-admin-overlay{padding:10px}.pd-admin-dialog{height:calc(100dvh - 20px);border-radius:18px}.pd-admin-header{padding:19px 18px 12px}.pd-admin-header h2{font-size:22px}.pd-admin-tabs{padding:0 14px 10px;gap:2px}.pd-admin-tab{padding:8px 12px}.pd-admin-content{padding:16px}.pd-admin-route-grid{grid-template-columns:1fr}.pd-admin-model-fields,.pd-admin-limits{grid-template-columns:repeat(2,minmax(0,1fr))}.pd-admin-footer{padding:12px 16px;flex-wrap:wrap;gap:8px}.pd-admin-actions{margin-left:auto}.pd-admin-notice{padding:9px 16px}.pd-admin-entry{padding:7px 9px;font-size:10px}.pd-admin-badge{white-space:normal;text-align:right}.pd-admin-route>.pd-admin-row{align-items:flex-start}}
+
+.pd-admin-dialog.pd-permission-dialog{width:min(620px,100%);height:auto;max-height:90dvh}
+.pd-permission-dialog .pd-admin-limits{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media(max-width:520px){.pd-permission-dialog .pd-admin-limits{grid-template-columns:1fr}}
+
+.pd-permission-dialog .pd-admin-header{padding-block:16px 10px}
+.pd-permission-dialog .pd-admin-content{padding-block:12px}
+.pd-permission-dialog .pd-admin-section+.pd-admin-section{margin-top:18px}
+.pd-permission-dialog .pd-admin-limits{gap:8px 16px}
+.pd-permission-dialog .pd-admin-limits>.pd-admin-field{margin:0}
+.pd-permission-dialog .pd-agent-instance-grid{margin-top:8px}
+.pd-permission-dialog .pd-agent-instance-grid .pd-admin-field{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) 64px;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+}
+.pd-permission-dialog .pd-agent-instance-grid .pd-admin-input{min-height:30px;padding:4px 6px}

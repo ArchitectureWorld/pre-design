@@ -22,17 +22,30 @@ test('阶段稿按原任务映射正文、引用、审阅状态，不创建专�
  assert.deepEqual(record.limitations,['本轮已跳过：缺少现状调查','范围待核验'])
 })
 
+test('同一轮继续研究和继续汇报沿用各自原作业，批注单独提交',()=>{
+ const p=project(),sourceJobId='source-job'
+ p.workflow.agentRun={jobId:sourceJobId,outlineVersion:6,status:'partial'}
+ p.workflow.sectionRecovery={sourceJobId,outlineVersion:6,kind:'presentation',text:'原任务的委托范围'}
+ assert.deepEqual(ui.workflowDraftMutation(p),{outlineVersion:6,researchMatrix:true,deepReport:true,sectionAgents:true,recoverSectionRunJobId:sourceJobId,text:'原任务的委托范围'})
+ assert.deepEqual(ui.sectionResearchRequest(p),{outlineVersion:6})
+ p.workflow.sectionRecovery.kind='section-research'
+ assert.deepEqual(ui.sectionResearchRequest(p),{outlineVersion:6,recoverSectionRunJobId:sourceJobId})
+ assert.equal(ui.workflowDraftMutation(p).recoverSectionRunJobId,undefined)
+ p.workflow.sectionRecovery.sourceJobId='old-job'
+ assert.deepEqual(ui.sectionResearchRequest(p),{outlineVersion:6})
+})
+
 test('旧稿只读，可按本轮流程整理条目脚本',()=>{
  assert.equal(typeof ui.workflowDraftMutation,'function')
  const p=project(),record=ui.workflowRecord(p,draft.blocks[0])
- assert.deepEqual(ui.workflowDraftMutation(p),{outlineVersion:6,researchMatrix:true})
+ assert.deepEqual(ui.workflowDraftMutation(p),{outlineVersion:6,researchMatrix:true,deepReport:true,sectionAgents:true})
  assert.throws(()=>ui.workflowDraftMutation(p,record,'请补充范围说明。','draft-1'),/旧版脚本.*整理条目/)
  assert.throws(()=>ui.workflowReviewMutation(p,record),/旧版脚本.*整理条目/)
  assert.throws(()=>ui.workflowDraftMutation(p,record,'修改','older-draft'),/引用.*旧版|重新引用/)
  p.workflow.current.stale=true
  assert.throws(()=>ui.workflowDraftMutation(p,record,'修改','draft-1'),/旧版|重新生成/)
  assert.throws(()=>ui.workflowReviewMutation(p,record),/旧版|重新生成/)
- assert.deepEqual(ui.workflowDraftMutation(p),{outlineVersion:6,researchMatrix:true},'旧稿不妨碍按当前已确认流程重新生成')
+ assert.deepEqual(ui.workflowDraftMutation(p),{outlineVersion:6,researchMatrix:true,deepReport:true,sectionAgents:true},'旧稿不妨碍按当前已确认流程重新生成')
  p.outline.status='stale'
  assert.throws(()=>ui.workflowDraftMutation(p),/确认.*流程/)
 })
@@ -81,9 +94,10 @@ test('工作台持续显示真实任务活动与耗时，结束后保留审阅�
  t.after(()=>status.destroy())
  p.jobs=[{id:'job-2',kind:'workflow',status:'running',started_at:new Date(Date.now()-65000).toISOString(),progress:{label:'正在读取任务书',updatedAt:new Date().toISOString()}}]
  status.update({project:p,connection:'live'})
- assert.match(document.querySelector('[data-workflow-status]').textContent,/阶段初稿.*运行中/s)
+ assert.match(document.querySelector('[data-workflow-status]').textContent,/图文汇报.*运行中/s)
  assert.match(document.querySelector('[data-workflow-status]').textContent,/1 分 5 秒/)
  assert.match(document.querySelector('[data-workflow-status]').textContent,/正在读取任务书/)
+ assert.equal(document.querySelector('[data-workflow-approve]'),null)
  document.querySelector('[data-workflow-cancel]').click()
  assert.deepEqual(calls[0],['job-2','project-1'])
  p.jobs[0].status='completed';p.jobs[0].finished_at=new Date().toISOString();status.update({project:p,connection:'live'})
@@ -122,4 +136,31 @@ test('确认整稿后，未逐条点过审阅的条目也显示已审阅',()=>{
  assert.equal(ui.workflowRecord(p,block,item).approved,false)
  draft.approval={draftId:draft.id}
  assert.equal(ui.workflowRecord(p,block,item).approved,true)
+})
+
+test('本稿注明实际独立审核状态，打开历史版本仍从当时的研究记录取值',()=>{
+ const p=project(),block=p.workflow.current.blocks[0]
+ p.workflow.current.research={reviewStatus:'approved',findings:[{taskId:block.id,status:'supported',answer:'原有入口邻接街道。',skillIds:['C06.01'],conclusions:[],gaps:[]}]}
+ const preview=()=>ui.workflowPreviewMarkup(ui.workflowRecord(p,block),{number:'1.1',name:block.title})
+ assert.match(preview(),/研究结论 · 独立审核通过/)
+ p.workflow.current.research.reviewStatus='unreviewed'
+ assert.match(preview(),/研究结论 · 尚未独立业务验收/)
+})
+
+test('已保存的排版断点显示继续排版，目录变化后恢复整套生成',t=>{
+ const dom=new JSDOM('<aside><div id="chatHistory"></div></aside>')
+ const old=globalThis.document;globalThis.document=dom.window.document
+ t.after(()=>{globalThis.document=old;dom.window.close()})
+ const p=project();p.workflow.current=null;p.workflow.layoutCheckpoint={sourceJobId:'source-job',draftId:'staged',outlineVersion:6}
+ const choices=[]
+ const status=ui.mountWorkflowStatus(document.querySelector('#chatHistory'),{onGenerate:()=>{},onGenerateFresh:()=>choices.push('fresh'),onOpen:()=>{}})
+ t.after(()=>status.destroy())
+ status.update({project:p,connection:'live'})
+ assert.equal(document.querySelector('[data-workflow-generate]').textContent,'继续排版')
+ assert.equal(ui.currentLayoutCheckpoint(p).sourceJobId,'source-job')
+ const fresh=document.querySelector('[data-workflow-start-over]');assert.ok(fresh&&!fresh.hidden);fresh.click();assert.deepEqual(choices,['fresh'])
+ p.outline.version=7
+ status.update({project:p,connection:'live'})
+ assert.equal(ui.currentLayoutCheckpoint(p),null);assert.equal(fresh.hidden,true)
+ assert.equal(document.querySelector('[data-workflow-generate]').textContent,'生成整套图文')
 })

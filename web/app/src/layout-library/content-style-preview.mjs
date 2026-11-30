@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {reservePreviewSlot} from '../account-concurrency.mjs'
 import {packageDigest,validatePackage,resolvePage,fail} from './contract.mjs'
 import {compileNativeDesignPackageV3} from './native-design-compiler.mjs'
 import {renderNativeDocument} from './render.mjs'
@@ -58,8 +59,9 @@ export function createContentStylePreviews({library,workflows,createMeasurer=cre
  }
  async function preview(actor,p,body,{signal,refreshProject}={}){
   const b=requestSchema.parse(body);if(typeof refreshProject!=='function')invalid('缺少项目授权读取。');signal?.throwIfAborted()
-  if(active.has(actor.id)||active.size>=2)invalid('正在试排或并发已满，请稍后重试。',429)
-  active.add(actor.id);const controller=new AbortController(),abort=()=>controller.abort(signal.reason),timer=setTimeout(()=>controller.abort(Error('试排超时，未返回成果。')),timeoutMs);signal?.addEventListener('abort',abort,{once:true})
+  const release=reservePreviewSlot(active,actor)
+  if(!release)invalid('正在试排或并发已满，请稍后重试。',429)
+  const controller=new AbortController(),abort=()=>controller.abort(signal.reason),timer=setTimeout(()=>controller.abort(Error('试排超时，未返回成果。')),timeoutMs);signal?.addEventListener('abort',abort,{once:true})
   if(signal?.aborted)abort();let measurer
   const stop=()=>controller.signal.throwIfAborted()
   let onAbort;const aborted=new Promise((_,reject)=>{onAbort=()=>reject(controller.signal.reason);controller.signal.addEventListener('abort',onAbort,{once:true});if(controller.signal.aborted)onAbort()})
@@ -84,7 +86,7 @@ export function createContentStylePreviews({library,workflows,createMeasurer=cre
     return{html,experimental:true,visualAcceptance:'pending',projectId:p.id,draftId:b.draftId,pageId:b.pageId,resourceId:b.resourceId,version:b.version,sourceHash:b.expectedHash,sourceLayoutId:b.layoutId,bindingRevision:initial.config.revision,policyVersion:policy.version,composition:{mode:candidate.id,columns:candidate.flow.columns},fallback:candidate.selectionRole==='fallback-only',typography:{title:{fontSize:candidate.typography.title.fontSize},claim:{fontSize:candidate.typography.claim.fontSize},body:{fontSize:candidate.typography.body.fontSize}},limitations:['实验试排未保存、未发布、未改变版式绑定；不代表最终成果采用此设计。',...(candidate.flow.columns===2?['当前双栏按完整段落和原文顺序实测重设计，并非原参考布局还原。']:[]),...(plan.receipt.sourceFooter?.mode==='derived'?['当前页脚按项目引用推导，非原参考页脚还原。']:[]),...(initial.config.manual?.[b.pageId]||initial.protectedLayout?['本页已有手动或保护版式，保持未修改。']:[])]}
    }
    invalid('所有实测候选未通过完整单页检查；未截断正文或返回示例，请明确调整分页。')
-  }finally{clearTimeout(timer);controller.signal.removeEventListener('abort',onAbort);signal?.removeEventListener('abort',abort);try{await measurer?.close()}finally{active.delete(actor.id)}}
+  }finally{clearTimeout(timer);controller.signal.removeEventListener('abort',onAbort);signal?.removeEventListener('abort',abort);try{await measurer?.close()}finally{release()}}
  }
  return{preview}
 }

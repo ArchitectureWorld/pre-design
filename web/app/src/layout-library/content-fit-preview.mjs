@@ -6,6 +6,7 @@ import {validatePackage,resolvePage} from './contract.mjs'
 import {adaptationFingerprint,proposeContentFitAdaptation} from './content-fit-adaptation.mjs'
 import {validateContentFitPolicy} from './content-fit-policy.mjs'
 import {measureContentFitHtml} from './content-fit-browser.mjs'
+import {reservePreviewSlot} from '../account-concurrency.mjs'
 const key=z.string().regex(/^[a-z][a-z0-9-]{0,47}$/)
 const input=z.object({layoutId:key,title:z.string().trim().min(1).max(100),textBlocks:z.array(z.object({key,text:z.string().min(1).max(5000)}).strict()).min(1).max(32),policies:z.array(z.object({slotId:key,direction:z.enum(['left','up','down'])}).strict()).min(1).max(32)}).strict()
 const confirmation=z.object({previewId:z.string().uuid(),requestId:z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),reviewed:z.literal(true)}).strict()
@@ -16,11 +17,11 @@ export function createContentFitPreviews({library,measure=measureContentFitHtml,
  async function current(actor,id,version,hash){const r=await library.get(actor,id,version);if(r.ownerId!==actor.id)fail('只允许适配自己的版式。',403);if(r.deleted||r.retired||r.version!==version||r.latestVersion!==version||hash&&hash!==r.hash)fail('原版已变化，请重新预览。');return r}
  async function preview(actor,id,version,body,{signal}={}){
   const b=input.parse(body);signal?.throwIfAborted()
-  if(active.size>=2||active.has(actor.id))fail('正在生成适配预览，请稍后重试。',429)
-  active.add(actor.id)
+  const release=reservePreviewSlot(active,actor)
+  if(!release)fail('正在生成适配预览，请稍后重试。',429)
   const controller=new AbortController(),abort=()=>controller.abort(signal.reason),timer=setTimeout(()=>controller.abort(Error('CONTENT_FIT_TIMEOUT')),60000)
   signal?.addEventListener('abort',abort,{once:true})
-  try{return await performPreview(actor,id,version,b,controller.signal)}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);active.delete(actor.id)}
+  try{return await performPreview(actor,id,version,b,controller.signal)}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);release()}
  }
  async function performPreview(actor,id,version,b,signal){
   signal.throwIfAborted();clean();if(pending.size>=32||[...pending.values()].filter(p=>p.ownerId===actor.id).length>=8)fail('待确认预览过多，请稍后重试。',429)

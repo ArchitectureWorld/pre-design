@@ -13,6 +13,9 @@ const PROXY_ENV = 'PRE_WEB_SEARCH_PROXY_URL'
 const anonymousProviders = { ddg: { name: 'DuckDuckGo', endpoint: DDG_SEARCH_ENDPOINT, create: createDdgSearchProvider },
   bing: { name: 'Bing', endpoint: BING_SEARCH_ENDPOINT, create: createBingSearchProvider },
   exa: { name: 'Exa', endpoint: EXA_SEARCH_ENDPOINT, create: createExaSearchProvider } }
+// DSH applies both caps before HTML conversion. Large publisher heads can
+// otherwise consume the complete budget before the article begins.
+const articleReadChars = 800_000
 const defaults = Object.freeze({ maxResults: 8, maxQueries: 4, timeoutMs: 30000 })
 
 function searchConfiguration(policy) {
@@ -65,7 +68,8 @@ export function materializeSearchRuntime(searchPolicy, credentials = {}, { proxy
       { id: 'web-deepseek-api', disabled: !directReady, config: {
         apiKey: '', apiKeyEnv: CREDENTIAL_ENV, baseURL: directReady ? config.baseURL : '', count: config.maxResults, sendOriginalQuestion: false,
       } },
-      { id: 'tool-web', config: { search: ready, fetch: true, searchMaxResults: config.maxResults,
+      { id: 'web-fetch-http', config: { maxBodyChars: articleReadChars } },
+      { id: 'tool-web', config: { search: ready, fetch: true, fetchMaxOutputChars: articleReadChars, searchMaxResults: config.maxResults,
         searchMaxQueries: config.maxQueries, searchTimeoutMs: config.timeoutMs } },
     ],
     env: directReady ? { [CREDENTIAL_ENV]: credential } : ready && proxyURL ? { [PROXY_ENV]: proxyURL } : {},

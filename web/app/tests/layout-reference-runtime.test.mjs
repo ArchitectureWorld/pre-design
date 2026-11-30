@@ -180,3 +180,11 @@ test('只记录已报告的数值token用量，不伪造费用或重复计算事
   assert.equal(reference.layoutReferenceExecution([{...event,data:{usage}}],{sessionId:'layout-job',policy:defaultPolicy()}).actualUsage,null)
  }
 })
+
+test('provider stream idle timeout has a distinct safe failure category',()=>{
+ const policy=defaultPolicy()
+ const sessionId='layout-idle'
+ const events=[{type:'turn/end',seq:1,time:1,data:{reason:{kind:'error',error:{code:'TIMEOUT',message:'pi-ai stream idle timeout after 300000ms'}}}}]
+ const result=reference.layoutReferenceExecution(events,{sessionId,policy})
+ assert.deepEqual(result.failure,{code:'TIMEOUT',httpStatus:null,category:'provider_stream_idle_timeout'})
+})

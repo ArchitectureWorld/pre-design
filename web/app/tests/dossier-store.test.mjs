@@ -2,8 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {createTestDb,createBaseTables} from './support/dossier-db.mjs';
-import {createDossierStore} from '../src/dossier/store.mjs';
+import {createDossierStore,dossierHistory} from '../src/dossier/store.mjs';
 import {validateCandidate} from '../src/dossier/contract.mjs';
+test('重复的未完成整稿要求不让已归档总档过期，保留不同要求与已归档记录',()=>{
+ const payload={deepReport:true,outlineInputHash:'frozen',text:'本轮整稿按同一批原件生成'};
+ const old={id:'archive',kind:'workflow',payload,status:'failed',archived:true};
+ const same={...old,id:'retry',archived:false,status:'interrupted'};
+ const changed={...same,id:'new',payload:{...payload,text:'增加建设范围'}};
+ const newMaterials={...same,id:'new-data',payload:{...payload,outlineInputHash:'new'}};
+ const completed={...same,id:'complete',status:'completed'};
+ assert.deepEqual(dossierHistory([old,same,changed,newMaterials,completed]),[old,changed,newMaterials,completed]);
+ assert.deepEqual(dossierHistory([same]),[same]);
+});
 test('历史DWG和压缩包留在来源清单，默认整理只选可用输入，显式复核原件不会入队',async t=>{
  const f=await fixture(t);
  const ids={};
@@ -71,3 +81,115 @@ test('空查询成员新增后任务失效，无关字段任务保持可复用',
 test('未知图片不会通过资料归档而变为现场结论',async t=>{const f=await fixture(t);await f.db.query('INSERT INTO materials(id,project_id,filename,path,sha256,bytes) VALUES($1,$2,$3,$4,$5,$6)',[randomUUID(),f.p.id,'a.png','/isolated/project/原始资料/1/a.png','1'.repeat(64),30]);const current=await f.store.current(f.p);assert.equal(current.inventory.find(s=>s.kind==='material').kind,'material');assert.equal(current.snapshot,null);});
 test('没有总档时兼容已有任务；有新输入时正式阶段稿须由协调器阻断',async t=>{const f=await fixture(t);assert.equal(await f.store.freezeForJob(f.p,{id:randomUUID(),kind:'workflow',payload:{}}),null);await publishUser(f);await f.store.addInteraction(f.p,{requestId:randomUUID(),text:'新要求',intent:'requirement'},'tester');const context=await f.store.freezeForJob(f.p,{id:randomUUID(),kind:'workflow',payload:{}});assert.equal(context.available,false);assert.equal(context.state,'pending_inputs');});
 test('用户原话改版后仍能按来源哈希回查当时完整原话',async t=>{const f=await fixture(t),{snapshot}=await publishUser(f);const r=snapshot.records[0];await f.db.query('UPDATE pd_dossier_interactions SET text=$1 WHERE project_id=$2',['新原话，仅用于测试历史定位',f.p.id]);const src=await f.store.source(f.p,r.evidence.sourceId,r.evidence.sourceHash);assert.equal(src.text,'服务对象为周边居民。');assert.equal(src.sha256,r.evidence.sourceHash);});
+
+test('续排绑定原写稿时的总档，新总档及待归并决定都应阻止旧稿发布',async t=>{
+ const f=await fixture(t),sourceId=randomUUID();
+ await f.store.assertLayoutSourceCurrent(f.p,sourceId);
+ await publishUser(f);
+ await assert.rejects(f.store.assertLayoutSourceCurrent(f.p,sourceId),{code:'DOSSIER_TASK_STALE'});
+ await f.db.query('INSERT INTO jobs(id,project_id,kind,payload,status) VALUES($1,$2,$3,$4,$5)',[sourceId,f.p.id,'workflow',{},'failed']);
+ const frozen=await f.store.freezeForJob(f.p,{id:sourceId,kind:'workflow',payload:{}});
+ assert.ok(frozen.taskId);
+ await f.store.assertLayoutSourceCurrent(f.p,sourceId);
+ await f.store.addInteraction(f.p,{requestId:randomUUID(),text:'改变本轮开放对象。',intent:'requirement'},'tester');
+ await assert.rejects(f.store.assertLayoutSourceCurrent(f.p,sourceId),{code:'DOSSIER_TASK_STALE'});
+});
+
+async function repairJobPair(f,change={},project=f.p){
+ const original={id:randomUUID(),kind:'workflow',payload:{sectionAgents:true,deepReport:true,generatePresentation:true,baseRevision:0,outlineVersion:2,
+   sectionContractHash:'1'.repeat(64),inputFingerprint:'2'.repeat(64),outlineInputHash:'3'.repeat(64),text:'按当前原件和已确认目录完成整套图文'}}
+ const insert=(p,j,status)=>f.db.query("INSERT INTO jobs(id,project_id,kind,payload,status) VALUES($1,$2,$3,$4,$5)",[j.id,p.id,j.kind,j.payload,status])
+ await insert(f.p,original,'running')
+ const frozen=await f.store.freezeForJob(f.p,original)
+ await f.db.query("UPDATE jobs SET status='partial' WHERE id=$1",[original.id])
+ const recovery={id:randomUUID(),kind:'workflow',payload:{...original.payload,sectionContractHash:'4'.repeat(64),
+  sectionRecovery:{jobId:original.id,contractHash:original.payload.sectionContractHash},...change}}
+ await insert(project,recovery,'running')
+ return {original,recovery,frozen}
+}
+
+test('仅具备完整冻结来源和契约的逐节恢复指令可从来源流去重',()=>{
+ const payload={sectionAgents:true,deepReport:true,generatePresentation:true,baseRevision:0,outlineVersion:1,outlineInputHash:'3'.repeat(64),
+  inputFingerprint:'2'.repeat(64),sectionContractHash:'1'.repeat(64),text:'同一条指令'}
+ const old={id:'old',kind:'workflow',payload,status:'partial'},link={id:'new',kind:'workflow',status:'running',
+  payload:{...payload,sectionContractHash:'4'.repeat(64),sectionRecovery:{jobId:'old',contractHash:payload.sectionContractHash}}}
+ assert.deepEqual(dossierHistory([old,link]),[old])
+ for(const invalid of [{...link,payload:{...link.payload,sectionContractHash:null}},{...link,payload:{...link.payload,sectionRecovery:{jobId:'old',contractHash:'not-the-source'}}}]){
+  assert.deepEqual(dossierHistory([old,invalid]),[old,invalid])
+ }
+ assert.deepEqual(dossierHistory([{...old,payload:null},link]).map(j=>j.id),['old','new'])
+ assert.deepEqual(dossierHistory([old,{...link,archived:true}]).map(j=>j.id),['old','new'])
+})
+
+test('逐节恢复按原资料包关联新作业，指令同文不让自己过期；原任务、资料和评审依据可回查',async t=>{
+ const {taskContextText}=await import('../src/dossier/service.mjs')
+ const f=await fixture(t);await publishUser(f)
+ const {original,recovery,frozen}=await repairJobPair(f)
+ const current=await f.store.current(f.p)
+ assert.ok(current.inventory.some(s=>s.sourceId==='job:'+original.id))
+ assert.ok(!current.inventory.some(s=>s.sourceId==='job:'+recovery.id),'经冻结指纹核准的技术重试不会成为另一条用户输入')
+ await f.store.assertLayoutSourceCurrent(f.p,original.id)
+ const [a,b]=await Promise.all([f.store.freezeForJob(f.p,recovery),f.store.freezeForJob(f.p,recovery)])
+ assert.notEqual(a.taskId,frozen.taskId)
+ assert.equal(a.taskId,b.taskId)
+ assert.equal(a.sourceTaskId,frozen.taskId);assert.equal(a.sourceJobId,original.id)
+ assert.equal(taskContextText(a),taskContextText((await f.store.task(f.p,frozen.taskId)).payload))
+ assert.equal(a.taskInstructionSourceId,'job:'+original.id)
+ await f.store.assertJobCurrent(f.p,a);await f.store.assertLayoutSourceCurrent(f.p,recovery.id)
+ const byJob=(await f.db.query('SELECT id,job_id,payload FROM pd_dossier_tasks WHERE project_id=$1 ORDER BY created_at',[f.p.id])).rows
+ assert.equal(byJob.length,2)
+ assert.deepEqual(byJob.find(row=>row.job_id===original.id).payload,frozen)
+ assert.equal(byJob.find(row=>row.job_id===recovery.id).id,a.taskId)
+ // The same words in an independent discussion are a new user input.
+ await f.db.query("INSERT INTO jobs(id,project_id,kind,payload,status) VALUES($1,$2,'chat',$3,'completed')",[randomUUID(),f.p.id,{text:original.payload.text}])
+ await assert.rejects(f.store.freezeForJob(f.p,recovery),{code:'DOSSIER_TASK_STALE'})
+ await assert.rejects(f.store.assertJobCurrent(f.p,a),{code:'DOSSIER_TASK_STALE'})
+ await assert.rejects(f.store.assertLayoutSourceCurrent(f.p,recovery.id),{code:'DOSSIER_TASK_STALE'})
+})
+test('逐节资料包恢复拒绝不同指纹、不同业务指令、外项目来源、追加的原件及新总档版本',async t=>{
+ for(const mutation of ['changedText','changedFingerprint','foreign','material','version']){
+  const f=await fixture(t);await publishUser(f)
+  const change=mutation==='changedText'?{text:'改为新的任务'}:mutation==='changedFingerprint'?{inputFingerprint:'9'.repeat(64)}:{}
+  const target=mutation==='foreign'?f.other:f.p
+  const {recovery}=await repairJobPair(f,change,target)
+  if(mutation==='material')await f.db.query('INSERT INTO materials(id,project_id,filename,path,sha256,bytes) VALUES($1,$2,$3,$4,$5,$6)',[randomUUID(),f.p.id,'新增.txt',f.p.workspace+'/原始资料/新增.txt','a'.repeat(64),3])
+  if(mutation==='version'){
+   const link=await f.store.freezeForJob(f.p,recovery)
+   await publishUser(f,'新增的来源陈述','scope.requirement')
+   await assert.rejects(f.store.assertJobCurrent(f.p,link),{code:'DOSSIER_TASK_STALE'})
+  }
+  await assert.rejects(f.store.freezeForJob(target,recovery))
+ }
+})
+
+test('普通重试只可排除自身冻结指令，同文聊天、批注和新增文件仍需归档；旧档回查须核对真实来源和指令字节',async t=>{
+ const f=await fixture(t);await publishUser(f)
+ const {original,recovery,frozen}=await repairJobPair(f)
+ await f.db.query('DELETE FROM jobs WHERE id=$1',[recovery.id])
+ const selected=async()=>original
+ await assert.rejects(f.store.assertWorkflowInputsCurrent(f.p,original.payload),{code:'DOSSIER_PENDING_INPUTS'})
+ assert.equal((await f.store.assertWorkflowInputsCurrent(f.p,original.payload,f.db,selected)).id,original.id)
+ const id=randomUUID(),sourceId='job:'+original.id,pending=frozen.pendingSources.find(s=>s.sourceId===sourceId),bytes={...pending,text:original.payload.text}
+ for(const mutation of [
+   ['INSERT INTO jobs(id,project_id,kind,payload,status) VALUES($1,$2,$3,$4,$5)',[id,f.p.id,'chat',{text:original.payload.text},'completed']],
+   ['INSERT INTO annotations(id,project_id,text,anchor,status) VALUES($1,$2,$3,$4,$5)',[id,f.p.id,original.payload.text,'本项目图像','pending']],
+   ['INSERT INTO materials(id,project_id,path,filename,sha256,bytes) VALUES($1,$2,$3,$4,$5,$6)',[id,f.p.id,f.p.workspace+'/原始资料/补件.txt','补件.txt','c'.repeat(64),10]]
+ ]){
+  const c=await f.db.connect()
+  try{await c.query('BEGIN');await c.query(...mutation)
+   await assert.rejects(f.store.assertWorkflowInputsCurrent(f.p,original.payload,c,selected),{code:'DOSSIER_PENDING_INPUTS'})
+   await c.query('ROLLBACK')
+  }finally{c.release()}
+ }
+ const older=structuredClone(frozen);delete older.pendingSources
+ await f.db.query('UPDATE pd_dossier_tasks SET payload=$1 WHERE id=$2',[older,frozen.taskId])
+ const check=()=>f.store.assertWorkflowInputsCurrent(f.p,original.payload,f.db,selected)
+ await assert.rejects(check(),{code:'DOSSIER_PENDING_INPUTS'})
+ await f.db.query('INSERT INTO pd_dossier_sources(project_id,source_id,source_hash,payload) VALUES($1,$2,$3,$4)',[f.p.id,sourceId,bytes.sha256,bytes])
+ assert.equal((await check()).id,original.id)
+ for(const invalid of [{...bytes,text:bytes.text+'。'},{...bytes,sourceId:'job:'+randomUUID()},{...bytes,jobId:randomUUID()}]){
+  await f.db.query('UPDATE pd_dossier_sources SET payload=$1 WHERE project_id=$2 AND source_id=$3',[invalid,f.p.id,sourceId])
+  await assert.rejects(check(),{code:'DOSSIER_PENDING_INPUTS'})
+ }
+ assert.deepEqual((await f.db.query('SELECT payload FROM pd_dossier_tasks WHERE id=$1',[frozen.taskId])).rows[0].payload,older)
+})

@@ -167,14 +167,14 @@ test('task snapshots survive administrator changes and retries return the origin
   assert.equal(audit[0].execution_metadata.usage, null)
 })
 
-test('global queue reservation limits concurrency and only the owner can cancel a running task', async t => {
+test('普通账号各自启动项目，只有所属账号能取消它的运行任务', async t => {
   const { app, request, create, configure, runs, held } = await fixture(t, { hold: true })
   await configure(p => { p.limits.globalConcurrency = 1 })
   const a = await create(), b = await create('bob')
   const first = await request('alice', 'POST', `/api/projects/${a.id}/chat`, { requestId: 'a-job', baseRevision: 0, text: '分析 A' })
   await until(() => runs.length === 1)
   const second = await request('bob', 'POST', `/api/projects/${b.id}/chat`, { requestId: 'b-job', baseRevision: 0, text: '分析 B' })
-  assert.equal(second.statusCode, 200, second.body); assert.equal(runs.length, 1)
+  assert.equal(second.statusCode, 200, second.body); await until(() => held.has(a.id)&&held.has(b.id))
   assert.equal((await request('bob', 'POST', `/api/projects/${a.id}/jobs/${first.json().id}/cancel`, {})).statusCode, 404)
   const cancelled = await request('alice', 'POST', `/api/projects/${a.id}/jobs/${first.json().id}/cancel`, {})
   assert.equal(cancelled.statusCode, 200, cancelled.body)
@@ -182,6 +182,65 @@ test('global queue reservation limits concurrency and only the owner can cancel 
   held.get(b.id).resolve(); await app.waitForJobs()
   const state = (await request('alice', 'GET', `/api/projects/${a.id}/state`)).json()
   assert.equal(state.jobs[0].status, 'cancelled')
+})
+
+test('管理员可以提交超出普通账号等待队列配额的任务',async t=>{
+ const f=await fixture(t,{hold:true})
+ await f.configure(p=>{p.limits.maxQueuedPerUser=1;p.limits.maxDailyJobsPerUser=null})
+ const p=await f.create('admin')
+ const submit=requestId=>f.request('admin','POST',`/api/projects/${p.id}/chat`,{requestId,baseRevision:0,text:'跟进同一会话'})
+ assert.equal((await submit('active')).statusCode,200)
+ await until(()=>f.held.has(p.id))
+ assert.equal((await submit('pending-one')).statusCode,200)
+ const more=await submit('pending-two')
+ assert.equal(more.statusCode,200,more.body)
+})
+
+test('只有管理员可更新权限，调高后排队项目立即启动并跨重启保留',async t=>{
+ const f=await fixture(t,{hold:true})
+ await f.configure()
+ const route='/api/admin/permissions'
+ assert.equal((await f.request('alice','GET',route)).statusCode,403)
+ const initial=await f.request('admin','GET',route)
+ assert.equal(initial.statusCode,200,initial.body)
+ const {revision,limits}=initial.json()
+ assert.equal(limits.maxConcurrentProjectsPerUser,2)
+ assert.equal(limits.maxConcurrentSectionAgents,4)
+ const roles=initial.json().sectionAgentRoles
+ assert.deepEqual(roles.map(role=>role.label),['主项目 Agent','研究 Agent','前期设计 Agent','汇报 Agent','图像 Agent','版式 Agent','独立质量审核 Agent'])
+ assert.deepEqual(roles.filter(role=>role.configurable).map(role=>role.id),['project','research','design','report','image','layout','review'])
+ const projects=[]
+ for(let i=0;i<3;i++)projects.push(await f.create('alice'))
+ for(const [i,p] of projects.entries()){
+  const submitted=await f.request('alice','POST',`/api/projects/${p.id}/chat`,{requestId:'parallel-'+i,baseRevision:0,text:'讨论当前项目'})
+  assert.equal(submitted.statusCode,200,submitted.body)
+ }
+ await until(()=>f.held.size===2)
+ const before=(await f.request('admin','GET','/api/admin/models')).json()
+ const body={expectedRevision:revision,limits:{...limits,maxConcurrentProjectsPerUser:3,maxConcurrentSectionAgents:5,sectionAgentInstanceLimits:{project:1,research:3,design:2,report:5,image:6,layout:7,review:2}}}
+ assert.equal((await f.request('bob','PUT',route,body)).statusCode,403)
+ for(const bad of [0,1.5,null]){
+  assert.equal((await f.request('admin','PUT',route,{...body,limits:{...body.limits,maxConcurrentSectionAgents:bad}})).statusCode,400)
+ }
+ for(const bad of [{unknown:2},{research:0},{review:1.5},{image:0}]){
+  assert.equal((await f.request('admin','PUT',route,{...body,limits:{...body.limits,sectionAgentInstanceLimits:bad}})).statusCode,400)
+ }
+ assert.equal((await f.request('admin','PUT',route,body)).statusCode,200)
+ await until(()=>f.held.size===3)
+ assert.equal((await f.request('admin','PUT',route,body)).statusCode,409)
+ for(const held of f.held.values())held.resolve()
+ await f.app.waitForJobs();await f.restart()
+ assert.equal((await f.request('admin','GET',route)).json().limits.maxConcurrentProjectsPerUser,3)
+ const after=(await f.request('admin','GET','/api/admin/models')).json()
+ assert.equal(after.limits.maxConcurrentSectionAgents,5)
+ const {maxConcurrentSectionAgents,sectionAgentInstanceLimits,...legacyLimits}=after.limits
+ const legacy=await f.request('admin','PUT',route,{expectedRevision:after.revision,limits:legacyLimits})
+ assert.equal(legacy.statusCode,200,legacy.body)
+ assert.equal(legacy.json().limits.maxConcurrentSectionAgents,maxConcurrentSectionAgents)
+ assert.deepEqual(legacy.json().limits.sectionAgentInstanceLimits,sectionAgentInstanceLimits)
+ assert.deepEqual(sectionAgentInstanceLimits,body.limits.sectionAgentInstanceLimits)
+ assert.deepEqual(after.routes,before.routes)
+ assert.deepEqual(after.models,before.models)
 })
 
 test('selected research is explicit and partial results remain limited, with cross-user resources denied', async t => {

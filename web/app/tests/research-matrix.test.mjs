@@ -29,6 +29,20 @@ test('研究结论逐项绑定确认任务、该章Skill、真实内容引用和
   const changed=structuredClone(value);mutate(changed);assert.throws(()=>validateResearchFindings(changed,plan,o.draft.evidence))
  }
 })
+test('记录了非事实前提的研究卡自动保守标为条件性，带假设的事实仍被拒绝',()=>{
+ const o=outline(),plan=compileResearchPlan(o),value=findings(plan)
+ const finding=value[0]
+ finding.status='supported'
+ const conclusion=finding.conclusions[0]
+ conclusion.kind='proposal'
+ conclusion.assumptions=['须取得现有各使用方同意']
+ const result=validateResearchFindings(value,plan,o.draft.evidence)[0]
+ assert.equal(result.status,'conditional')
+ assert.deepEqual(result.conclusions,finding.conclusions)
+ assert.equal(finding.status,'supported')
+ conclusion.kind='fact'
+ assert.throws(()=>validateResearchFindings(value,plan,o.draft.evidence),/假设/)
+})
 test('输入不足保留真实缺口而不是伪造专业结论；旧任务深度不可默认为完整研究',()=>{
  const o=outline(),plan=compileResearchPlan(o),value=findings(plan)
  value[0]={...value[0],status:'insufficient',answer:'当前只能确认位置',conclusions:[],gaps:['需求量缺少依据']}
@@ -72,17 +86,54 @@ test('执行顺序尊重已确认依赖，未选上游显式标记而非自动�
 test('写稿不得使用关联研究卡之外的依据，防止研究与正文只是并列留痕',()=>{
  const o=state();o.draft.evidence.push({...o.draft.evidence[0],quote:'另一项有效依据'})
  const plan=compileResearchPlan(o),response={blocks:workflowTargets(o).map(t=>({id:t.id,body:'项目已有位置记载。',evidenceIndexes:[1]})),researchFindings:findings(plan)}
- assert.throws(()=>parseWorkflowResult(JSON.stringify(response),o,undefined,{researchPlan:plan}),/研究卡.*依据/)
+ assert.throws(()=>parseWorkflowResult(JSON.stringify(response),o,undefined,{researchPlan:plan}),error=>error.code==='WORKFLOW_INVALID'&&error.editorialFeedback?.some(issue=>issue.field==='研究依据'&&/研究卡.*依据/u.test(issue.direction)))
 })
 test('局部改稿沿用研究来源门禁，不能以不重跑研究绕过引用边界',()=>{
  const o=state();o.draft.evidence.push({...o.draft.evidence[0],quote:'另一个来源'})
  const plan=compileResearchPlan(o),cards=findings(plan)
  const input={blocks:[{id:'outline-01-1',body:'局部正文',evidenceIndexes:[1]}]}
- assert.throws(()=>parseWorkflowResult(JSON.stringify(input),o,'outline-01-1',{existingResearchFindings:cards}),/研究卡.*依据/)
+ assert.throws(()=>parseWorkflowResult(JSON.stringify(input),o,'outline-01-1',{existingResearchFindings:cards}),error=>error.code==='WORKFLOW_INVALID'&&error.editorialFeedback?.some(issue=>issue.field==='研究依据'&&/研究卡.*依据/u.test(issue.direction)))
 })
 test('模型收到实际子能力名称而不只是不可解释的矩阵编号',()=>{
  const p=compileResearchPlan(outline()),prompt=researchPrompt(p)
  assert.ok(p.skillCatalog.some(s=>s.id==='C03.01'&&s.name==='初步发展方向与待检验假说'))
  assert.ok(p.skillCatalog.every(s=>p.tasks.some(t=>t.skillIds.includes(s.id))))
  assert.match(prompt,/发展路径比较与方向复核/)
+})
+
+test('长汇总答案与全部逐项结论一起交接，单项引用仍须有效',()=>{
+ const o=outline(),plan=compileResearchPlan(o),input=findings(plan)
+ const card=input[0]
+ card.conclusions=Array.from({length:18},(_,i)=>({...card.conclusions[0],text:'测试结论 '+(i+1)}))
+ card.conclusions[1].text='经核实的分项判断。'.repeat(205)
+ card.answer=card.conclusions.map(c=>c.text+'\n'+'相关观察。'.repeat(55)).join('\n')
+ const [saved]=validateResearchFindings(input,plan,o.draft.evidence)
+ assert.equal(saved.answer,card.answer)
+ assert.deepEqual(saved.conclusions,card.conclusions)
+ card.conclusions.at(-1).evidenceIndexes=[999]
+ assert.throws(()=>validateResearchFindings(input,plan,o.draft.evidence))
+})
+
+test('仅限内部的核查项与备注逐字绑定，不能计作有据的对外判断',()=>{
+ const o=outline(),plan=compileResearchPlan(o),input=findings(plan),c=input[0]
+ const note={kind:'internal_note',text:'影像仅有元数据。',evidenceIndexes:[],assumptions:[]}
+ c.conclusions.push(note);c.gaps.push(note.text)
+ assert.equal(validateResearchFindings(input,plan,o.draft.evidence)[0].conclusions.at(-1).kind,'internal_note')
+ c.conclusions=[note];assert.throws(()=>validateResearchFindings(input,plan,o.draft.evidence))
+ c.status='insufficient';c.gaps=['其他事项'];assert.throws(()=>validateResearchFindings(input,plan,o.draft.evidence))
+})
+
+test('研究卡可以保留超过八十个已绑定索引，越界和重复仍拒收',()=>{
+ const o=outline(),plan=compileResearchPlan(o),v=findings(plan)
+ const sources=Array.from({length:100},(_,i)=>({kind:'content',quote:'原件条目 '+i}))
+ v[0].conclusions[0].evidenceIndexes=sources.map((_,i)=>i)
+ assert.deepEqual(validateResearchFindings(v,plan,sources)[0].conclusions[0].evidenceIndexes,v[0].conclusions[0].evidenceIndexes)
+ v[0].conclusions[0].evidenceIndexes.push(0);assert.throws(()=>validateResearchFindings(v,plan,sources))
+ v[0].conclusions[0].evidenceIndexes.pop();v[0].conclusions[0].evidenceIndexes.push(100);assert.throws(()=>validateResearchFindings(v,plan,sources))
+})
+test('复杂职责的逐项前提全部保留，事实仍不得夹带任一前提',()=>{
+ const o=outline(),plan=compileResearchPlan(o),v=findings(plan),claim=v[0].conclusions[0]
+ claim.assumptions=Array.from({length:10},(_,i)=>'逐项成立条件 '+i)
+ assert.deepEqual(validateResearchFindings(v,plan,o.draft.evidence)[0].conclusions[0].assumptions,claim.assumptions)
+ claim.kind='fact';assert.throws(()=>validateResearchFindings(v,plan,o.draft.evidence),/假设/)
 })

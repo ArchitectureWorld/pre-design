@@ -18,6 +18,7 @@ export async function createTestDb(){
  native.function('now',()=>new Date().toISOString());
  function query(sql,params=[]){
   if(/pg_advisory_xact_lock/.test(sql))return {rows:[]};
+  sql=sql.replaceAll("(j.payload - 'scopedResearch' #- '{sectionRecovery,previousScopes}')","json_remove(j.payload,'$.scopedResearch','$.sectionRecovery.previousScopes')")
   let indices=[];sql=sql.replace(/\$(\d+)/g,(_s,n)=>{indices.push(Number(n)-1);return '?';}).replace(/ FOR (?:UPDATE|SHARE)/gi,'').replace(/DEFAULT now\(\)/gi,"DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))");
   const args=indices.map(i=>{const v=params[i];return v==null?null:v instanceof Date?v.toISOString():typeof v==='object'?JSON.stringify(v):typeof v==='boolean'?Number(v):v;});
   if(!params.length&&(!/^\s*(SELECT|UPDATE|INSERT|DELETE)/i.test(sql)||sql.trim().split(';').filter(Boolean).length>1)){native.exec(sql);return {rows:[]};}
