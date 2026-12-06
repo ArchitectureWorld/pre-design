@@ -5,7 +5,7 @@ const m = json('docs/version-matrix.json'), p = json('package.json'), failures =
 const check = (ok,message) => {if (!ok) failures.push(message)}
 check(p.version === '2.1.0' && m.product.version === p.version && m.product.packageVersion === p.version,'current version')
 check(m.product.status === 'development-foundation' && m.product.publishedTag === null,'development-only status')
-check(m.activeBranches.current === 'codex/web-v210' && m.activeBranches.development === 'codex/web-v210' && m.activeBranches.mergedSourceCommitSHA === '72de3d2aa0b6665f1e81f88dd81608d03e783f22','development branch')
+check(m.activeBranches.current === 'main' && m.activeBranches.development === 'main' && m.activeBranches.mergedSourceCommitSHA === '72de3d2aa0b6665f1e81f88dd81608d03e783f22','canonical source branch')
 check(m.activeBranches.baselineVersion === '2.0.2' && m.activeBranches.baselineCommitSHA === 'a1c1ad12b469d086037ec66e4bd89c7c0e4ac422','merged main baseline')
 check(read('src/version.ts').includes("PRE_DESIGN_VERSION = '2.1.0'"),'runtime version')
 check(p.engines.node === '>=24.11.0' && m.dshCompatibility.version === '0.2.1-rc.5' && m.dshCompatibility.pnpm === '10.15.1','runtime requirements')
@@ -15,6 +15,6 @@ check(p.devDependencies['@architectureworld/presentation-contracts'] === 'file:v
 for (const folder of ['contracts/v0.6','contracts/v0.7','research/v2.0.1','research/planning-v1.2']) check(existsSync(resolve(root,folder)) && p.files.includes(`${folder}/**`),`retained/packed ${folder}`)
 check(m.implementation.researchV210.execution === 'native-modules-explicit-selection' && m.implementation.researchV210.automatic62Execution === false,'62-module runtime status must not overclaim')
 check(m.implementation.liquidGlassUI.branch === 'pre-V2.0.2','retain UI provenance')
-check(m.implementation.releaseStatus === 'development-not-merged-not-published','release status')
+check(m.implementation.releaseStatus === 'merged-development-not-published','release status')
 if (failures.length) {console.error('PRE_DESIGN_V2_1_0_VERSION_CONSISTENCY_FAIL',failures);process.exit(1)}
 console.log('PRE_DESIGN_V2_1_0_VERSION_CONSISTENCY_PASS')

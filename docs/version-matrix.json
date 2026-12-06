@@ -12,8 +12,8 @@
   },
   "activeBranches": {
     "architecture": "architecture/pre-v2.0.0",
-    "current": "codex/web-v210",
-    "development": "codex/web-v210",
+    "current": "main",
+    "development": "main",
     "mergedSourceCommitSHA": "72de3d2aa0b6665f1e81f88dd81608d03e783f22",
     "baseline": "main",
     "baselineVersion": "2.0.2",
@@ -157,7 +157,7 @@
       "pinExactCommit": true,
       "formalReleasePublished": false
     },
-    "releaseStatus": "development-not-merged-not-published",
+    "releaseStatus": "merged-development-not-published",
     "productionCodeChanged": true,
     "liquidGlassUI": {
       "branch": "pre-V2.0.2",
