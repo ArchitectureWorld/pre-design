@@ -1,3 +1,7 @@
+## 2026-12-07: Preserve diagram reviews after copy recovery
+
+The read-only diagram endpoint now shares the exact recovered-copy proof and requires the immediately preceding review visual and current frozen dossier. No ordinary freshness check changes. Native case preflight verified three readable conditions and all existing edges, with no model call, write to the deck, or final approval.
+
 ## 2026-12-07: Render recovered copy without promoting an intermediate draft
 
 The source-only review stack accepts an exact verified zero-model archive successor after re-proving its frozen dossier. Only one target page may change, with quantities bounded by the prior reviewed copy and the evidence unchanged. Explicit fit in an unmodified native text layout uses measured spare space, preserving fonts and the source note. The read-only real fixture confirmed the recovered head, rejected two stale alternatives, and measured all 80 content pages without overflow. Not final delivery approval or a new model run.

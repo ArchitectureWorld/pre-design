@@ -559,6 +559,21 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       return {projectId:p.id,outline,draft}
     },
   })
+  async function reviewedDraftRow(projectId,id) {
+    return id?(await query(
+      'SELECT d.id,d.version,d.project_id AS "projectId",d.job_id AS "jobId",d.document,j.kind AS "jobKind",j.status AS "jobStatus",j.payload,j.result FROM workflow_drafts d JOIN jobs j ON j.project_id=d.project_id AND j.id=d.job_id WHERE d.id=$1 AND d.project_id=$2',
+      [id,projectId]))[0]:null
+  }
+  async function recoveredCopyGrant(projectId,current,interim) {
+    const selector=current?.payload?.archivedCarry
+    if(selector?.mode!=='copy-only-envelope')return null
+    const get=id=>reviewedDraftRow(projectId,id)
+    interim??=await get(current.document.sourceDraftId)
+    const published=await get(interim?.document.sourceDraftId),prior=await get(published?.document.sourceDraftId),base=await get(prior?.document.sourceDraftId)
+    const lookup=async id=>id?(await query('SELECT id,project_id AS "projectId",kind,status,payload,error FROM jobs WHERE project_id=$1 AND id=$2',[projectId,id]))[0]:null
+    const archiveJob=await lookup(published?.payload?.archivedCarry?.sourceJobId),failed=await lookup(selector.sourceJobId)
+    return deriveRecoveredCopyPreview({projectId,current,interim,published,prior,base,archiveJob,failed})
+  }
   registerRelationReviewRoute({
     app,authorize:requireAdmin,project,render:renderVisualDeck,
     build:(deck,request)=>buildLogicRelationPreview(deck,request,{
@@ -568,17 +583,28 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       const head=await outlines.current(p)
       if(head.status!=='confirmed'||head.busy)return null
       const [row]=await query(`SELECT v.draft_id,d.job_id,d.outline_version,d.input_hash,v.document->>'layoutBindingRevision' AS revision,
+        j.payload->'archivedCarry'->>'mode' AS "carryMode",v.document->>'sourceVisualId' AS "sourceVisualId",
         jsonb_build_object('id',v.id,'draftId',v.draft_id,'version',v.version,'layoutBindingRevision',v.document->'layoutBindingRevision',
           'reviewPreview',true,'publicCopyVersion',v.document->'publicCopyVersion',
           'pages', (SELECT COALESCE(jsonb_agg(page ORDER BY n),'[]'::jsonb)
             FROM jsonb_array_elements(v.document->'pages') WITH ORDINALITY AS item(page,n) WHERE page->>'id'=ANY($3::text[]))) AS deck
         FROM workflow_visuals v JOIN workflow_drafts d ON d.project_id=v.project_id AND d.id=v.draft_id
+          JOIN jobs j ON j.project_id=d.project_id AND j.id=d.job_id
         WHERE v.project_id=$1 AND v.id=$2 AND v.document->'reviewPreview'='true'::jsonb
           AND v.version=(SELECT max(v1.version) FROM workflow_visuals v1 WHERE v1.project_id=v.project_id)
           AND d.version=(SELECT max(d1.version) FROM workflow_drafts d1 WHERE d1.project_id=d.project_id)`,
         [p.id,request.baseVisualId,request.pageIds])
       if(!row||row.outline_version!==head.version||row.input_hash!==head.currentInputHash||row.deck.pages.length!==request.pageIds.length)return null
-      await dossierIntegration.store.assertLayoutSourceCurrent(p,row.job_id)
+      if(row.carryMode==='copy-only-envelope'){
+        const draft=await reviewedDraftRow(p.id,row.draft_id)
+        const derived=await recoveredCopyGrant(p.id,draft)
+        if(!derived||!row.sourceVisualId||!idSchema.safeParse(row.sourceVisualId).success)return null
+        const [prior]=await query(`SELECT draft_id FROM workflow_visuals WHERE project_id=$1 AND id=$2
+         AND document->'reviewPreview'='true'::jsonb AND version=$3`,[p.id,row.sourceVisualId,row.deck.version-1])
+        if(prior?.draft_id!==derived.copyOnlyProof.previousDraftId)return null
+        const {sourceJobId,draftId}=derived.copyEnvelopeProof
+        await dossierIntegration.store.assertLayoutSourceCurrent(p,sourceJobId,db,{copyEnvelope:true,copyEnvelopeHeadId:draftId})
+      }else await dossierIntegration.store.assertLayoutSourceCurrent(p,row.job_id)
       const binding=await layoutLibrary.bindings(p)
       if(binding.draftId!==null&&binding.draftId!==row.draft_id)return null
       return {deck:row.deck,draftId:row.draft_id,revision:binding.revision}
@@ -1847,9 +1873,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         throw Object.assign(fail(409,'项目任务正在执行，请结束后预览。'),{code:'WORKFLOW_BUSY'})
       return serial(p.id,async()=>{
         const [fresh]=await query('SELECT * FROM projects WHERE id=$1',[p.id]);revision(fresh,body.baseRevision)
-        const getReviewedDraft=async id=>id?(await query(
-          'SELECT d.id,d.version,d.project_id AS "projectId",d.job_id AS "jobId",d.document,j.kind AS "jobKind",j.status AS "jobStatus",j.payload,j.result FROM workflow_drafts d JOIN jobs j ON j.project_id=d.project_id AND j.id=d.job_id WHERE d.id=$1 AND d.project_id=$2',
-          [id,p.id]))[0]:null
+        const getReviewedDraft=id=>reviewedDraftRow(p.id,id)
         const draft=await getReviewedDraft(body.draftId)
         if(!draft)throw fail(404,'找不到此项目的初稿。')
         const revisionSource=body.pairMedia??body.compareCharts??body.focusFigures??body.formalPair
@@ -1862,15 +1886,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             const [frozen]=await query('SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,draft.jobId])
             derivedSource=deriveStrictCopyPreview({projectId:p.id,current:draft,prior,research,frozen:frozen?.payload})
           }
-          if(!derivedSource&&draft.payload?.archivedCarry?.mode==='copy-only-envelope'){
-            const published=await getReviewedDraft(prior?.document.sourceDraftId)
-            const publishedParent=await getReviewedDraft(published?.document.sourceDraftId)
-            const base=await getReviewedDraft(publishedParent?.document.sourceDraftId)
-            const lookup=async id=>id?(await query('SELECT id,project_id AS "projectId",kind,status,payload,error FROM jobs WHERE project_id=$1 AND id=$2',[p.id,id]))[0]:null
-            const archiveJob=await lookup(published?.payload?.archivedCarry?.sourceJobId)
-            const failed=await lookup(draft.payload.archivedCarry.sourceJobId)
-            derivedSource=deriveRecoveredCopyPreview({projectId:p.id,current:draft,interim:prior,published,prior:publishedParent,base,archiveJob,failed})
-          }
+          if(!derivedSource)derivedSource=await recoveredCopyGrant(p.id,draft,prior)
           if(!derivedSource)throw fail(409,'未能核实本页仅改正文及原研究版本，原预览保留。')
         }
         if(!draft.document.sourceOnlyResearchJobId&&(!revisionSource||body.formalPair)&&!body.copyRefresh&&draft.payload?.archivedCarry?.mode==='formal-focus'){
