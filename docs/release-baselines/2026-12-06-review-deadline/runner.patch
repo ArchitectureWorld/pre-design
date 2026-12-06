@@ -1,0 +1,29 @@
+--- section-agent-runner.mjs
++++ section-agent-runner.mjs
+@@ -11,6 +11,7 @@
+ import { sectionWebFetches } from './section-web-fetches.mjs'
+ import { materialReadReceipts, calculationReceipts } from './material-read-receipts.mjs'
+ import { isolatedEnvironment } from './model-runtime.mjs'
++import { withSectionReviewDeadline } from './section-review-deadline.mjs'
+ 
+ const guardPath = fileURLToPath(new URL('./section-agent-guard.mjs', import.meta.url))
+ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu
+@@ -202,10 +203,15 @@
+   }
+   const key = project.id + '/' + attemptId.toLowerCase()
+   if (workers.sectionRuns.has(key)) throw duplicate()
+-  const controller = new AbortController(), activeSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
++  const controller = new AbortController()
+   const context = { attemptId, sessionId: 'section-' + role + '-' + attemptId, role, modelRole: role === 'research' ? 'text' : 'vision',
+-    prompt, policy, onEvent, allowWebRead: role === 'research' && allowOriginalRead && allowWebRead,allowOriginalRead,originalReadPaths,calculationContext:role==='research'&&allowOriginalRead?options.calculationContext:undefined, signal: activeSignal }
+-  const done = execute(workers, project, context, terminalResponse)
++    prompt, policy, onEvent, allowWebRead: role === 'research' && allowOriginalRead && allowWebRead,allowOriginalRead,originalReadPaths,calculationContext:role==='research'&&allowOriginalRead?options.calculationContext:undefined }
++  const done = withSectionReviewDeadline({role,signal,controller,
++    run: activeSignal => {context.signal=activeSignal;return execute(workers,project,context,terminalResponse)},
++    asDeadlineError: prior => errorWithReceipt('SECTION_REVIEW_DEADLINE','独立审核超过运行时限，已经停止等待。必须核实原调用回执，不能自动补发。',{
++      ...(prior?.execution ?? receipt(context, [], 'uncertain')), outcome:'uncertain'
++    },504)
++  })
+   workers.sectionRuns.set(key, { close: () => { controller.abort(); return done } })
+   try { return await done } finally { workers.sectionRuns.delete(key) }
+ }
