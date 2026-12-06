@@ -1,5 +1,6 @@
 
 import {readOutputLimitedReview} from './section-output-limit-retry.mjs'
+import {readScopeFormatRetry,sameScopeFormatGrant} from './section-scope-format-retry.mjs'
 import {checkArchivedResearchLineage} from './archived-research-lineage.mjs'
 
 // Only called from a same-instruction retry, after the caller's dossier input guard.
@@ -9,7 +10,8 @@ export async function readyUntouchedDependencies(db,projectId,jobId,authorizedSu
    FROM pd_section_agent_runs r JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id
    WHERE r.project_id=$1 AND r.job_id=$2 AND r.status='partial' AND r.continuation_id IS NULL
     AND j.kind='workflow' AND j.status='partial'
-    AND (j.payload#>>'{sectionRecovery,outputLimitReview,taskId}' IS NOT NULL OR
+    AND (j.payload#>>'{sectionRecovery,scopeFormatRetry,taskId}' IS NOT NULL OR
+    j.payload#>>'{sectionRecovery,outputLimitReview,taskId}' IS NOT NULL OR
     j.payload#>>'{sectionRecovery,restoredIndependentReview,taskId}' IS NOT NULL OR
     j.payload#>>'{sectionRecovery,authorizedReviewRevision,mode}'='archived-identity-revision-v1'
     AND j.payload#>>'{sectionRecovery,authorizedReviewRevision,sourceResearchCount}'='3'
@@ -105,6 +107,40 @@ export async function readyUntouchedDependencies(db,projectId,jobId,authorizedSu
     AND v.receipt#>>'{parent,status}'='recorded'
     AND v.receipt#>'{parent,requests,0}' IS NOT NULL AND v.receipt#>'{calls,0}' IS NOT NULL
     AND NOT EXISTS(SELECT 1 FROM pd_section_agent_attempts a WHERE a.job_id=h.job_id AND a.id<>v.id)
+  UNION ALL
+  SELECT t.task_id
+  FROM lineage h JOIN pd_section_agent_tasks t ON t.job_id=h.job_id AND t.state='approved'
+    AND t.task_id=h.payload#>>'{sectionRecovery,scopeFormatRetry,taskId}'
+    AND t.candidate_id::text=h.payload#>>'{sectionRecovery,scopeFormatRetry,candidateId}'
+    AND t.scope_review_attempt_id::text=h.payload#>>'{sectionRecovery,scopeFormatRetry,originalReviewId}'
+    AND t.revision::text=h.payload#>>'{sectionRecovery,scopeFormatRetry,revision}'
+    AND t.research_count=1 AND t.review_count=3
+  JOIN pd_section_agent_attempts v ON v.job_id=h.job_id AND v.id=t.review_id AND v.role='review'
+    AND v.task_id=t.task_id AND v.revision=t.revision AND v.state='saved' AND v.finished_at IS NOT NULL
+  WHERE h.depth=0 AND h.payload->>'generatePresentation'='true'
+    AND h.payload->>'retryScopeFormatTask'=t.task_id
+    AND h.payload#>>'{sectionRecovery,scopeFormatRetry,researchCount}'='1'
+    AND h.payload#>>'{sectionRecovery,scopeFormatRetry,reviewCount}'='2'
+    AND nullif(h.payload#>>'{sectionRecovery,scopeFormatRetry,authorizedBy}','') IS NOT NULL
+    AND v.result->>'decision'='pass' AND v.result->>'modelDecision' IN ('pass','limited_pass')
+    AND v.receipt->>'scope'='section-agent' AND v.receipt->>'outcome'='completed' AND v.receipt->>'turnOutcome'='completed'
+    AND v.receipt->>'attemptId'=v.id::text AND v.receipt->>'role'='review'
+    AND v.receipt->>'sessionId'='section-review-'||v.id::text
+    AND v.receipt->>'requestedPolicyRevision'=h.policy_revision::text
+    AND v.receipt#>>'{parent,status}'='recorded'
+    AND v.receipt#>'{parent,requests,0}' IS NOT NULL AND v.receipt#>'{calls,0}' IS NOT NULL
+    AND v.receipt#>>'{scopeReview,sourceJobId}'=h.resume_from::text
+    AND v.receipt#>>'{scopeReview,sourceAttemptId}'=t.scope_review_attempt_id::text
+    AND v.receipt#>>'{scopeReview,sourceCandidateId}'=t.candidate_id::text
+    AND v.receipt#>>'{scopeReview,sourceCandidateHash}'=h.payload#>>'{sectionRecovery,scopeFormatRetry,candidateHash}'
+    AND v.receipt#>>'{scopeReview,scopeHash}'=h.payload#>>'{sectionRecovery,scopeFormatRetry,scopeHash}'
+    AND v.receipt#>>'{scopeReview,reply,taskId}'=t.task_id
+    AND v.receipt#>>'{scopeReview,reply,candidateHash}'=h.payload#>>'{sectionRecovery,scopeFormatRetry,candidateHash}'
+    AND v.receipt#>>'{scopeReview,reply,scopeHash}'=h.payload#>>'{sectionRecovery,scopeFormatRetry,scopeHash}'
+    AND v.receipt#>>'{scopeReview,reply,decision}'=v.result->>'modelDecision'
+    AND v.receipt#>'{scopeReview,reply,blockingGapIndexes}'='[]'::jsonb
+    AND v.receipt#>'{scopeReview,reply,acceptedConclusionIndexes,0}' IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM pd_section_agent_attempts a WHERE a.job_id=h.job_id AND a.id<>v.id)
  ), pristine AS (
    SELECT t.task_id,t.dependencies,t.position FROM pd_section_agent_tasks t
    WHERE t.job_id=$2 AND t.state='blocked' AND t.block_reason='dependency'
@@ -124,7 +160,7 @@ export async function readyUntouchedDependencies(db,projectId,jobId,authorizedSu
      AND c.result->>'candidateHash' ~ '^[a-f0-9]{64}$'
  )
  SELECT q.task_id AS "taskId", root.job_id AS "originJobId", 
-   h.resume_from AS "parentJobId",h.payload#>'{sectionRecovery,outputLimitReview}' AS "outputGrant"
+   h.resume_from AS "parentJobId",h.payload#>'{sectionRecovery,outputLimitReview}' AS "outputGrant",h.payload#>'{sectionRecovery,scopeFormatRetry}' AS "scopeGrant"
  FROM pristine q CROSS JOIN (SELECT job_id FROM lineage WHERE resume_from IS NULL) root
  CROSS JOIN (SELECT resume_from,payload FROM lineage WHERE depth=0) h
  WHERE EXISTS(SELECT 1 FROM anchor WHERE task_id=ANY(q.dependencies))
@@ -138,6 +174,13 @@ export async function readyUntouchedDependencies(db,projectId,jobId,authorizedSu
  const origin=rows[0].originJobId
  if(!origin||rows.some(row=>row.originJobId!==origin)||
    !await checkArchivedResearchLineage(db,projectId,jobId,origin))return []
+ const scopeGrant=rows[0].scopeGrant
+ if(scopeGrant){
+  const parent=rows[0].parentJobId
+  if(rows[0].outputGrant||!parent||rows.some(r=>r.parentJobId!==parent||r.scopeGrant?.failedScopeId!==scopeGrant.failedScopeId))return []
+  const prior=await readScopeFormatRetry(db,projectId,parent,scopeGrant.taskId,3,jobId)
+  if(!sameScopeFormatGrant(scopeGrant,prior))return []
+ }
  const grant=rows[0].outputGrant
  if(grant){
   const parent=rows[0].parentJobId

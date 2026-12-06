@@ -1,3 +1,7 @@
+## 2026-12-07: Resume untouched tasks after an authenticated scope rereview
+
+A scope-format retry that actually saved a passing review may now unlock only never-attempted dependencies in the same validated lineage. It requires the original candidate and independent scope receipt, matching attempt, scope and candidate hashes, unchanged frozen policy and plan, and verified approval of every prerequisite. A scoped limited pass is carried as such; no findings or restrictions are upgraded. A read-only real-state check found three first-ready tasks and rejected three mismatched requests. Existing regressions: 30 passed, 5 skipped. Current platform acceptance stopped at the unchanged plan-identity guard because a historical test was created under a different research skill hash; no repeat run was queued or declared passing.
+
 ## 2026-12-07: Cross-page choice scope in the report-writing skill
 
 The writer now distinguishes a strategic direction from an access choice or a node-level comparison. Prefer stable object names, matched comparison dimensions, explicit preparation versus activation, and consistent conditions across pages. A directional or sightline fact cannot become a verified path or approval. These instructions apply only when that kind of choice exists. The loaded skill hash and 33 local writer/editorial/layout checks were verified. Existing drafts and previews are unchanged until a platform task consumes the new skill.
