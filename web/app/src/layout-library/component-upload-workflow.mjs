@@ -3,7 +3,7 @@ import {deriveProjectSourceFooter} from './project-source-footer.mjs'
 import {proposeVisualPresentation} from './reference-component-semantics.mjs'
 import {deriveContentFitPolicy} from './content-fit-policy.mjs'
 import {deriveTitleReuse} from './title-reuse.mjs'
-import {referenceProfileSchema} from './reference-profile.mjs'
+import {referenceProfileSchemaFor} from './reference-profile.mjs'
 import {z} from 'zod'
 import {validateComponentObservation} from './reference-components.mjs'
 import {adaptObservedComponents} from './component-layout-adapter.mjs'
@@ -101,10 +101,14 @@ export const componentAdaptationSchema=version=>z.toJSONSchema(adaptationSchema(
 
 // V3 has an independent per-component geometry inventory. The legacy optional
 // coarse-region list is intentionally absent; never trim component 25 to fit it.
-export const componentProfileSchema=referenceProfileSchema.extend({archetypes:z.array(referenceProfileSchema.shape.archetypes.element.omit({regions:true})).min(1).max(24)})
-export const componentProfileJsonSchema=()=>z.toJSONSchema(componentProfileSchema)
-export function validateComponentProfileFormat(raw){
- const parsed=componentProfileSchema.safeParse(raw)
+const componentProfileSchemaFor=version=>{
+ const profile=referenceProfileSchemaFor(version)
+ return profile.extend({archetypes:z.array(profile.shape.archetypes.element.omit({regions:true})).min(1).max(24)})
+}
+export const componentProfileSchema=componentProfileSchemaFor()
+export const componentProfileJsonSchema=version=>z.toJSONSchema(componentProfileSchemaFor(version))
+export function validateComponentProfileFormat(raw,version){
+ const parsed=componentProfileSchemaFor(version).safeParse(raw)
  if(!parsed.success)throw Object.assign(Error('逐组件Profile格式不合法：不得重复输出regions；完整组件几何保存在独立观察清单中。'),{code:'REFERENCE_COMPONENT_PROFILE_FORMAT_INVALID',statusCode:409})
  return parsed.data
 }

@@ -19,8 +19,25 @@ export function isCalculationOnly(table){
   &&values.filter(isNumber).length/values.length>=.8
 }
 
-export function isDensePresentationChart(chart){
- return !!(chart?.categories?.length>=4&&chart.series?.length>=4)
+// A comparison or trend can carry a page with one series. Density is not a
+// proxy for meaning: require renderable labels and finite, aligned values.
+export function isSubstantivePresentationChart(chart){
+ const labels=chart?.categories,series=chart?.series
+ return !!(['bar','line'].includes(chart?.type)&&Array.isArray(labels)&&labels.length>=2&&labels.length<=12
+  &&labels.every(label=>typeof label==='string'&&label.trim())&&Array.isArray(series)&&series.length>=1&&series.length<=4
+  &&series.every(row=>typeof row?.name==='string'&&row.name.trim()&&Array.isArray(row.values)
+   &&row.values.length===labels.length&&row.values.every(value=>Number.isFinite(value)&&Math.abs(value)<=1e12)))
+}
+// Retain the exported name for callers of the earlier policy.
+export const isDensePresentationChart=isSubstantivePresentationChart
+
+// An explicit page purpose can call for continuous prose. Never use this path
+// to excuse empty pages, transitions, or an unfulfilled declared graphic.
+export function isTextLedPresentationPage(item){
+ if(item?.pageIntent?.visualPriority!=='text'||item.pageRole==='transition')return false
+ if(item.figure||item.illustration||item.chart||item.diagram||item.timeline||item.table||item.figures?.length||item.illustrations?.length)return false
+ return [...(item.paragraphs??[]),...(item.points??[]),...(item.textBlocks??[]).map(block=>block.text)]
+  .some(text=>typeof text==='string'&&text.trim())
 }
 
 // Only enforce this editorial rule on incoming designs. Archived assets still open.
@@ -88,7 +105,7 @@ export function bindExistingVisualAnchors(value){
   ...images.flatMap(image=>[image.caption,image.prompt]),
   ...(item.diagram?[item.diagram.title,...item.diagram.nodes.map(node=>node.label),...item.diagram.edges.map(edge=>edge.label)]:[]),
   ...(item.timeline?[item.timeline.title,...item.timeline.events.flatMap(event=>[event.label,event.description])]:[]),
-  ...(isDensePresentationChart(item.chart)?[item.chart.title,...item.chart.categories,...item.chart.series.map(series=>series.name)]:[]),
+  ...(isSubstantivePresentationChart(item.chart)?[item.chart.title,...item.chart.categories,...item.chart.series.map(series=>series.name)]:[]),
  ]
  const anchor=sharedPhrase([item.title,...prose],topics,48)
  if(anchor)item.presentation={...item.presentation,visualAnchor:anchor}
@@ -134,6 +151,7 @@ export function pageVisualIssue(item){
  if(p?.visualException==='calculation'){
   return isCalculationOnly(item.table)?null:'只有包含成组数字、公式或计算结果的计算表可以例外免配图。'
  }
+ if(isTextLedPresentationPage(item))return null
  const pictures=item.figures??(item.figure?[item.figure]:[])
  const images=workflowIllustrations(item)
  const diagramTopics=item.diagram?[item.diagram.title,...item.diagram.nodes.map(node=>node.label),...item.diagram.edges.map(edge=>edge.label)]:[]
@@ -142,7 +160,7 @@ export function pageVisualIssue(item){
   ...images.flatMap(image=>image.id?[image.caption,image.prompt]:[image.prompt]),
   ...diagramTopics,
   ...(item.timeline?[item.timeline.title,...item.timeline.events.flatMap(event=>[event.label,event.description])]:[]),
-  ...(isDensePresentationChart(item.chart)?[item.chart.title,...item.chart.categories,...item.chart.series.map(series=>series.name)]:[]),
+  ...(isSubstantivePresentationChart(item.chart)?[item.chart.title,...item.chart.categories,...item.chart.series.map(series=>series.name)]:[]),
  ].filter(Boolean)
  if(!visualTopics.length)return '本页缺配图。使用与本页内容相关的原图、插画、关系图、时间轴或有效图表，装饰图标不计为配图。'
  const anchor=clean(p?.visualAnchor)

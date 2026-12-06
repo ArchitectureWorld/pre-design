@@ -252,6 +252,7 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
   const normalized=parseWorkflowResult(response,outline,blockId,{requireStructured:true,itemId,sectionPages,sourceOnlyEditorial:!!job.payload.approvedSourceJobId,requirePageVisuals:!!job.payload.generatePresentation,requireReport:!!job.payload.reportSkillHash,allowAssumptions:!!job.payload.allowAssumptions,existingSectionText:previous?.blocks.find(b=>b.id===blockId)?.sectionText,noteTargets,previousBlocks:previous?.blocks,
    researchPlan:job.payload.researchPlan,sectionHandoff:job.sectionHandoff,requireSectionHandoff:job.payload.sectionAgents,
    existingResearchFindings:job.payload.inheritedResearch?.findings,existingResearchReviewed:job.payload.inheritedResearch?.reviewStatus==='approved',
+   scopedResearch:job.payload.scopedResearch??job.payload.inheritedResearch?.reportReferenceScopes,
    policyResearch:job.payload.policyResearch,publicResearch:job.payload.publicResearch,automaticPublicResearch:job.payload.automaticPublicResearch,deepReport:job.payload.deepReport,requireDecisionLedger:job.payload.reportSkillHash===reportSkillHash&&!!job.payload.generatePresentation,policySections:job.payload.policySections,policyRequested:job.payload.policyRequested,publicEvidence:job.payload.publicEvidence,webReads})
   if(job.payload.approvedSourceJobId)assertProjectSourceMedia(normalized.blocks.flatMap(workflowBlockItems).map(item=>({item})),job.sourceOnlyPhotoIds)
   return normalized
@@ -380,6 +381,7 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
      findings:researchFindings,jobId:approved?.runJobId??job.id,reviewStatus:approved?'approved':'unreviewed',
      ...(approved?.calculations?.length?{calculations:approved.calculations}:{}),
      ...(approved?.scopeReviews?.length?{scopeReviews:approved.scopeReviews}:{}),
+     ...(approved?{reportReferenceScopes:Object.fromEntries(Object.entries(job.payload.scopedResearch??{}).map(([taskId,scope])=>[taskId,{groundingEvidence:!!scope.groundingEvidence}]))}:{}),
     }
    }else if(isRevision&&previous?.document.research){
     research={...previous.document.research,writingOnlyRevision:true}

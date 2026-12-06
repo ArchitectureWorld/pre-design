@@ -51,10 +51,14 @@ export function createLayoutConversations(db,library,uploads){
   const retryTurn=input.retrySourceJobId?history.find(row=>row.id===input.retrySourceJobId):null
   if(input.retrySourceJobId&&!retryTurn)throw fail('重试来源不属于当前会话。',409)
   const retained=(retryTurn??history.at(-1))?.payload??{},contractOptions={}
-  for(const key of ['referenceAuthorityVersion','referenceWorkflowVersion','referencePageLayoutVersion','referencePageLayoutPages','prototypeContractVersions','referenceComponentVersion','referencePrototypeMappingPolicy','referenceComponentSelection','referenceTitleReuseVersion','referenceContentFitPolicyVersion','referenceImagePlacementVersion','referenceVisualSemanticsVersion','referenceEmphasisCandidateVersion','referenceProjectSourceVersion','referenceDerivedSpecVersion','referenceDecorationVersion'])if(retained[key]!==undefined)contractOptions[key]=structuredClone(retained[key])
+  for(const key of ['referenceAuthorityVersion','referenceWorkflowVersion','referencePageLayoutVersion','referencePageLayoutPages','prototypeContractVersions','referenceBodyPresentationVersion','referenceExpressionVersion','referenceComponentVersion','referencePrototypeMappingPolicy','referenceComponentSelection','referenceTitleReuseVersion','referenceContentFitPolicyVersion','referenceImagePlacementVersion','referenceVisualSemanticsVersion','referenceEmphasisCandidateVersion','referenceProjectSourceVersion','referenceDerivedSpecVersion','referenceDecorationVersion'])if(retained[key]!==undefined)contractOptions[key]=structuredClone(retained[key])
   if(!retryTurn&&referencePipeline==='native-v3'&&referenceAnalysisRequired)contractOptions.referenceAuthorityVersion=1
   if(history.length&&referenceAnalysisRequired&&!retryTurn)contractOptions.referencePrototypeMappingPolicy='matching-archetypes'
-  if(!history.length&&referencePipeline==='native-v3'&&files.some(isDocument))contractOptions.referenceComponentVersion=2
+  if(!history.length&&referencePipeline==='native-v3'&&files.some(isDocument)){
+   contractOptions.referenceComponentVersion=2
+   contractOptions.referenceBodyPresentationVersion=1
+   contractOptions.referenceExpressionVersion=1
+  }
   if(input.referenceExtraction==='pages'){
    if(history.length||referencePipeline!=='native-v3')throw fail('逐页复刻请从新会话开始。',409,'REFERENCE_PAGE_LAYOUT_INVALID')
    contractOptions.referencePageLayoutVersion=1

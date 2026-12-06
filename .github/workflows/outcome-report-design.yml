@@ -1,0 +1,156 @@
+name: Outcome report design checks
+
+on:
+  push:
+    branches: [codex/outcome-report-design-20261207]
+    paths:
+      - '.github/workflows/outcome-report-design.yml'
+      - 'scripts/outcome-report-design-check.sh'
+      - 'scripts/scenario-publication.mjs'
+      - 'scripts/layout-library/ci-install.sh'
+      - 'scripts/prepare-presentation-contract*.mjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'tsconfig*.json'
+      - 'tsdown.config.*'
+      - 'vendor/presentation-contracts/**'
+      - 'src/report/**'
+      - 'web/app/package*.json'
+      - 'web/app/build-prototype.mjs'
+      - 'web/app/prototype/**'
+      - 'web/app/src/layout-library/**'
+      - 'web/app/src/dossier/**'
+      - 'web/app/src/research-matrix.mjs'
+      - 'web/app/src/section-agents.mjs'
+      - 'web/app/src/workflow-*.mjs'
+      - 'web/app/src/report-*.mjs'
+      - 'web/app/src/presentation-page-policy.mjs'
+      - 'web/app/src/skills/professional-research/**'
+      - 'web/app/src/skills/report-script/**'
+      - 'web/app/tests/**'
+      - 'web/worker/package*.json'
+      - 'web/worker/section-*.mjs'
+      - 'web/worker/*research*.mjs'
+      - 'web/worker/layout-reference*.mjs'
+      - 'web/worker/model-runtime.mjs'
+      - 'web/worker/runtime.mjs'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/outcome-report-design.yml'
+      - 'scripts/outcome-report-design-check.sh'
+      - 'scripts/scenario-publication.mjs'
+      - 'scripts/layout-library/ci-install.sh'
+      - 'scripts/prepare-presentation-contract*.mjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'tsconfig*.json'
+      - 'tsdown.config.*'
+      - 'vendor/presentation-contracts/**'
+      - 'src/report/**'
+      - 'web/app/package*.json'
+      - 'web/app/build-prototype.mjs'
+      - 'web/app/prototype/**'
+      - 'web/app/src/layout-library/**'
+      - 'web/app/src/dossier/**'
+      - 'web/app/src/research-matrix.mjs'
+      - 'web/app/src/section-agents.mjs'
+      - 'web/app/src/workflow-*.mjs'
+      - 'web/app/src/report-*.mjs'
+      - 'web/app/src/presentation-page-policy.mjs'
+      - 'web/app/src/skills/professional-research/**'
+      - 'web/app/src/skills/report-script/**'
+      - 'web/app/tests/**'
+      - 'web/worker/package*.json'
+      - 'web/worker/section-*.mjs'
+      - 'web/worker/*research*.mjs'
+      - 'web/worker/layout-reference*.mjs'
+      - 'web/worker/model-runtime.mjs'
+      - 'web/worker/runtime.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  targeted-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: pre_design_ci
+          POSTGRES_PASSWORD: pre_design_test_only
+          POSTGRES_DB: pre_design_outcome
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U pre_design_ci -d pre_design_outcome"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      CI: 'true'
+      PRE_DOSSIER_TEST_DATABASE: >-
+        {"host":"127.0.0.1","port":5432,"database":"pre_design_outcome","user":"pre_design_ci","password":"pre_design_test_only"}
+      PRE_LAYOUT_BROWSER_TESTS: '1'
+      # This opt-out is scoped to the disposable GitHub runner, never local use.
+      PRE_LAYOUT_TEST_NO_SANDBOX: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.15.1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.11.0'
+      - name: Install locked dependencies and build existing application assets
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/outcome-report-design"
+          bash scripts/layout-library/ci-install.sh 2>&1 | tee "$RUNNER_TEMP/outcome-report-design/install.log"
+      - name: Install CJK fonts, Poppler and the app-locked Chromium
+        timeout-minutes: 13
+        working-directory: web/app
+        run: |
+          set -euo pipefail
+          APT_OPTIONS=(-o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 -o Acquire::Retries=2 -o DPkg::Lock::Timeout=30)
+          {
+            timeout --kill-after=15s 180s sudo apt-get "${APT_OPTIONS[@]}" -o APT::Update::Error-Mode=any update
+            timeout --kill-after=15s 480s sudo apt-get "${APT_OPTIONS[@]}" install -y --no-install-recommends fonts-noto-cjk poppler-utils
+            fc-cache -f
+            npx --no-install playwright install --with-deps chromium
+          } 2>&1 | tee "$RUNNER_TEMP/outcome-report-design/browser-install.log"
+      - name: Verify report contracts, real PostgreSQL and real Chromium
+        id: checks
+        run: bash scripts/outcome-report-design-check.sh
+      - name: Record verification scope and observed step outcome
+        if: always()
+        env:
+          CHECKS_OUTCOME: ${{ steps.checks.outcome }}
+        run: |
+          set -euo pipefail
+          {
+            printf '### Outcome report design checks\n\n'
+            printf 'Targeted verification step: **%s**.\n\n' "$CHECKS_OUTCOME"
+            printf 'Model responses are controlled test fixtures. PostgreSQL and Chromium run in this disposable runner. These checks do not measure production model quality or deploy any service.\n\n'
+            printf 'The artifact contains available test logs and any screenshots/receipt actually produced by the browser test. A missing receipt is not a successful browser result.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: outcome-report-design-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/outcome-report-design/
+            work/native-editorial-browser/
+          if-no-files-found: warn
+          retention-days: 7

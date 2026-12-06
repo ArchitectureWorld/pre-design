@@ -90,7 +90,7 @@ pgTest('正式写作沿用逐节审核、全局证据和原图收执，在事务
   const result = await store.save(p,outline,job,response,[])
   assert.equal(result.jobId,job.id)
   assert.deepEqual(result.research,{plan:{...job.payload.researchPlan,mode:'section-agents',acceptance:'independently-reviewed'},
-    findings:job.sectionHandoff.findings,jobId:job.sectionHandoff.runJobId,reviewStatus:'approved'})
+    findings:job.sectionHandoff.findings,jobId:job.sectionHandoff.runJobId,reviewStatus:'approved',reportReferenceScopes:{}})
   assert.equal(job.payload.researchPlan.mode,'combined-research-and-writing')
   assert.deepEqual(result.evidence.map(e=>e.kind),['content','official_policy','official_public','content'])
   assert.deepEqual(result.clientReport.policyResearch,{requested:true,status:'ready',evidenceIndexes:[1],gaps:[]})

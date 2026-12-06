@@ -150,6 +150,7 @@ export const COMPOSITION_CSS=`
 .ln-table table.ln-table-compact{line-height:1.1}.ln-table table.ln-table-compact th,.ln-table table.ln-table-compact td{padding:.12em .15em}.ln-table table.ln-table-grid th,.ln-table table.ln-table-grid td{border:1px solid var(--ln-ink)}
 
 .ln-composition .ln-text-list{list-style:disc inside;margin:0;padding:0}.ln-composition .ln-text-list li{white-space:pre-wrap}
+.ln-composition .ln-body p[data-presentation-origin="derived-editorial"]+p{margin-top:.45em}
 .ln-composition .ln-text p{white-space:pre-wrap}.ln-composition .ln-slot{display:flex;flex-direction:column}.ln-composition .ln-slot-content{flex:0 0 auto;min-width:0}.ln-composition .ln-title h2{color:inherit;line-height:inherit}.ln-composition .ln-claim p+p{margin-top:.35em}.ln-composition .ln-body li:last-child{padding-bottom:0}.ln-composition .ln-source .ln-slot-content{display:flex;justify-content:space-between;gap:1em}.ln-composition .ln-source{border:0;padding-top:0}.ln-composition .ln-image .ln-slot-content{height:100%}.ln-image>.ln-figure-grid{flex:1 1 auto}
 .ln-figure-grid{--ln-image-align:left;display:grid;grid-auto-rows:minmax(0,1fr) auto;column-gap:.9em;row-gap:.32em;height:100%;min-height:0}
 .ln-figure-grid[data-image-align=center]{--ln-image-align:center}

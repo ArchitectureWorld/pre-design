@@ -4,7 +4,7 @@ import {prototypePdfImageCandidates} from './pdf-image-inventory.mjs'
 import {summarizeDesignFacts,compactSynthesis,groupedSynthesisInput} from './reference-design-summary.mjs'
 import {z} from 'zod'
 import {packageDigest,fail,validatePackage} from './contract.mjs'
-import {designSpecSchema,validateDesignSpec} from './design-spec.mjs'
+import {designSpecSchemaFor,validateDesignSpec} from './design-spec.mjs'
 import {nativeLayoutSchema} from './native-design-v3.mjs'
 import {compileNativeDesignPackageV3} from './native-design-compiler.mjs'
 import {sanitizePrototypeSvg} from './svg-prototype.mjs'
@@ -17,27 +17,35 @@ export const nativeStageContracts={
  'design-spec':'输出严格 pre-design.design-spec.v1 JSON，schemaVersion、scope(brand|style|layout|deck)、fidelity(standard|fidelity)、profile(必须原样复制已验证Profile)、masterLayoutGraph、components。masterLayoutGraph节点{id:master-N|layout-N|slide-N,kind:master|layout|slide,parentId:null或上级ID,archetypeId?:Profile原型ID,evidenceIds:[真实证据ID]}；master无父，layout父master且必须有archetypeId，slide父layout。覆盖全部Profile原型。components为{id:component-N,kind:decoration|content-slot,role?:title|claim|body|image|table|chart|timeline|diagram|source,style?:受限组合槽位style,evidenceIds}。仅content-slot有role。输入含源原生继承图时据其提炼，照片/PDF没有原生图时明确作为基于Profile证据的设计结构推导，不冒称源文件提取。不得原文、路径、文件名、图片、自由文案、业务数据、任意字段。',
  prototype:'仅输出 {"prototypes":[...]}。每项{id:小写ID,label:简短设计标签,archetypeId:已验证原型ID,slots:完整受限composition槽位,prototypeSvg:完整装饰SVG,contentFitRules:{overflow:"reject",maxTitleCharacters:整数,maxClaimCharacters:整数,maxBodyPoints:整数,maxBodyCharacters:整数,maxImages:整数,maxTableRows:整数,maxTableColumns:整数}}。不输出kind，不输出资源包或检查收执。仅返回本阶段targetArchetypeId的原型实现，全部角色和容量必须实现。以真实参考页图、Design Spec、源SVG的设计几何为依据，不套五种默认布局。SVG只含装饰性几何，可用svg/g/defs/path/rect/circle/ellipse/line/polygon/polyline/linearGradient/radialGradient/stop/clipPath，白名单几何属性；画布与Design Spec一致。禁止text/title/desc/image/use/style/script/foreignObject/事件/外链/实体/HTML及原件文字和图片。原件文字、图表、照片必须改为可编辑内容槽，不能绘成路径伪装成装饰。 图片只声明 image 槽，平台会使用参考色系的纯色色块显示占位。SVG 内不再绘制对应的假图片、带叉的占位框或占位装饰。所有slots role只来自Profile，rect为归一化坐标，id唯一。图表等以项目真实结构数据渲染。style受限为字号、色彩、对齐、内边距等既有属性，不含CSS字符串。超量时明确拒绝，不裁剪；contentFitRules不可高于Profile容量。必须按实际HTML排版计算槽位容量，不能把PDF中文字墨迹的紧边界当成可编辑文本框。title行高1.2，其他文本使用designSystem.typography.lineHeight；实际宽高为rect.w*canvas.width与rect.h*canvas.height，内边距和边框均扣两侧。正文项目符号占1.3em宽，条目之间有0.45em间距，中文每字保守按1em，长文本必须预留换行高度及字体行盒余量。对每个槽位验证声明的字符数/条数在该宽高内可读容纳。保持参考布局关系与设计节奏，但style意图允许扩大文字框、适当减小至可读字号；structure意图不可偷偷改区域，无法容纳时明确失败。',
 }
-const prototypeVersions=['legacy-image-v1','role-bound-v2','component-bound-v3']
+const prototypeVersions=['legacy-image-v1','role-bound-v2','component-bound-v3','editorial-bound-v4']
 const invalidContract=()=>fail('原型槽位契约版本或原型映射无效。',409,'PROTOTYPE_CONTRACT_INVALID')
 export function prototypeSlotContract(archetype,version='role-bound-v2'){
  if(!prototypeVersions.includes(version))throw invalidContract()
+ const editorial=version==='editorial-bound-v4',componentBound=version==='component-bound-v3'||editorial
  const schema=z.toJSONSchema(nativeLayoutSchema.shape.slots.element)
- // Freeze existing model contracts: editorial presentation is internal opt-in only.
+ // Archived jobs retain byte-identical model contracts. New admissions may use
+ // the versioned prose option without changing existing resource bindings.
  delete schema.properties.style.properties.contrastBackdrop
- delete schema.properties.style.properties.bodyPresentationVersion
- delete schema.properties.style.properties.bodyPresentation
+ if(!editorial){delete schema.properties.style.properties.bodyPresentationVersion;delete schema.properties.style.properties.bodyPresentation}
  if(version==='legacy-image-v1')return archetype.roles.includes('image')?{contentSlotJsonSchema:schema}:{}
  const oneOf=archetype.roles.map(role=>{
   if(!schema.properties.role.enum.includes(role))throw invalidContract()
   const branch=structuredClone(schema);delete branch.$schema
   branch.properties.role={type:'string',const:role}
-  if(version==='component-bound-v3'){
+  if(componentBound){
    if(role==='text')branch.required=[...new Set([...branch.required,'binding'])]
    else{delete branch.properties.binding;delete branch.properties.purpose}
   }
   if(!['claim','body','image'].includes(role)){delete branch.properties.index;delete branch.properties.range}
   else branch.not={required:['index','range']}
   const style=branch.properties.style.properties
+  if(editorial){
+   if(role!=='body'){delete style.bodyPresentationVersion;delete style.bodyPresentation}
+   else{
+    branch.properties.style.dependentRequired={bodyPresentationVersion:['bodyPresentation'],bodyPresentation:['bodyPresentationVersion']}
+    branch.properties.style.allOf=[{if:{required:['bodyPresentation']},then:{not:{required:['columns']}}}]
+   }
+  }
   if(role!=='image')delete style.fit
   if(!['body','image'].includes(role))delete style.columns
   style.fontSize.minimum=role==='title'?32:['source','image'].includes(role)?16:22
@@ -45,14 +53,14 @@ export function prototypeSlotContract(archetype,version='role-bound-v2'){
   return branch
  })
  return {contentSlotJsonSchema:{$schema:schema.$schema,oneOf},contentBindingRules:{
-  ...(version==='component-bound-v3'?{
+  ...(componentBound?{
    text:'text 绑定 item.textBlocks 中与 binding 完全相同的唯一 key；purpose 区分局部标题、正文、结论。不可复制参考业务原文，不可借 title/source 冒充局部文字，不可丢弃未映射内容。实际项目原文通过显式内容映射选择，不推测引用。富文本 spans 使用精确 Unicode 字符区间与 quote。',
    typography:'仅使用受限 fontFamily、fontSize、letterSpacing、lineHeight、emphasisColor；无原字体时声明替代，不宣称原字体还原。表格 tableDensity/tableGrid/tableColumnWidths 仅描述派生版式，不证明源合并关系已恢复。',
    provenance:'本契约不提供原生对象目录；图片哈希、对象号、证据类型不得猜造，未知保持未知。禁止生成装饰 PNG 或复制参考图片；共享权限仍由服务端校验。'
   }:{ }),
   title:'title 固定绑定 item.title，不能用作任意卡片标题。',
   claim:'claim 固定绑定 item.paragraphs；index 从 0 起选择一段，range 为 start 包含、end 不包含且 end > start；省略选择器表示全部。',
-  body:'body 固定绑定 item.points，以项目符号列表渲染；index/range 只选择真实 points，不能自造独立业务文案。',
+  body:editorial?'body 绑定 item.points，保留完整原文和 index/range。并列事项可保留默认列表；连续解释或带短标签的完整段落可显式声明 style.bodyPresentationVersion:1 与 bodyPresentation:"labeled-paragraph"，按段落渲染且不能叠加 columns。不得为使用列表而把完整判断切成碎片。item.paragraphs 由 claim 承载，独立正文由 text 绑定，不能重复或丢弃。容量按实际段落行高和段间距验证，不沿用项目符号的宽度估计。':'body 固定绑定 item.points，以项目符号列表渲染；index/range 只选择真实 points，不能自造独立业务文案。',
   image:'image 固定绑定真实项目 figures，每张图片自带 caption；index/range 合法，fit 仅放 style.fit，不能另用 source 当图片说明。',
   source:'source 固定绑定页脚章节标题、资料引用与页码，不是卡片说明或图片 caption；禁止 index/range。',
   structured:'table/chart/timeline/diagram 各绑定同名完整结构内容；不得用 index/range 拆分。',
@@ -81,12 +89,13 @@ async function prototypeSources(bundle,wanted,loadArtifact,signal,maxCharacters=
  return {sources,omitted}
 }
 export async function runNativeReferenceStages({analysis,payload,stage,localStage,loadArtifact,signal,images=[]}){
+ if(payload.referenceBodyPresentationVersion!==undefined&&payload.referenceBodyPresentationVersion!==1)throw invalidContract()
  const versions=payload.prototypeContractVersions===undefined?{}:payload.prototypeContractVersions
  if(!versions||typeof versions!=='object'||Array.isArray(versions)||Object.entries(versions).some(([id,version])=>(payload.referencePrototypeMappingPolicy!=='matching-archetypes'&&!analysis.profile.archetypes.some(a=>a.id===id))||!prototypeVersions.includes(version)))throw invalidContract()
  if(payload.referencePrototypeMappingPolicy==='matching-archetypes')analysis.retiredPrototypeContractIds=Object.keys(versions).filter(id=>!analysis.profile.archetypes.some(a=>a.id===id))
- analysis.prototypeContractVersions=Object.fromEntries(analysis.profile.archetypes.map(a=>[a.id,versions[a.id]??([1,2,3].includes(payload.referenceComponentVersion)?'component-bound-v3':'role-bound-v2')]))
+ analysis.prototypeContractVersions=Object.fromEntries(analysis.profile.archetypes.map(a=>[a.id,versions[a.id]??(payload.referenceBodyPresentationVersion===1?'editorial-bound-v4':[1,2,3].includes(payload.referenceComponentVersion)?'component-bound-v3':'role-bound-v2')]))
  const context={inventory:analysis.inventory,observations:analysis.observations}
- const specInput=bounded({...(payload.referenceComponentVersion===3?{designSpecJsonSchema:z.toJSONSchema(designSpecSchema)}:{}),profile:analysis.profile,scope:payload.referenceScope??'deck',fidelity:payload.referenceFidelity??'standard',nativeSources:analysis.referenceBundle.sources.map(s=>({sha256:s.sha256,coverage:s.coverage,masterLayoutGraph:s.native?.masterLayoutGraph??null})),request:payload.text})
+ const specInput=bounded({...(payload.referenceComponentVersion===3?{designSpecJsonSchema:z.toJSONSchema(designSpecSchemaFor(payload.referenceExpressionVersion))}:{}),profile:analysis.profile,scope:payload.referenceScope??'deck',fidelity:payload.referenceFidelity??'standard',nativeSources:analysis.referenceBundle.sources.map(s=>({sha256:s.sha256,coverage:s.coverage,masterLayoutGraph:s.native?.masterLayoutGraph??null})),request:payload.text})
  const derive=payload.referenceDerivedSpecVersion===1&&canDeriveComponentDesignSpec(analysis.referenceBundle)
  if(payload.referenceDerivedSpecVersion===1)analysis.designSpecDerivation=derive?{version:1,status:'applied',provenance:'derived-platform-organization',sourceNativeHierarchy:false}:{version:1,status:'not-applied',reason:'native-or-unsupported-source'}
  const acceptSpec=raw=>{
@@ -159,7 +168,7 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
   const prototypeInput={...base(),sourceSvg,...contract,...([1,2,3].includes(payload.referenceComponentVersion)?{nativeImageCandidates:prototypePdfImageCandidates(payload.referenceFiles??[],selectedPages)}:{})}
   const prototypes=await stage('prototype-'+(index+1),bounded(prototypeInput),pageImages,raw=>{
    const {prototypes}=z.object({prototypes:z.array(nativeLayoutSchema.omit({kind:true,projectSourceFooter:true})).min(1).max(24)}).strict().parse(payload.referenceAuthorityVersion===1?normalizePrototypeMarkers(raw):raw)
-   if(prototypes.some(p=>p.slots.some(s=>s.style?.contrastBackdrop!==undefined||s.style?.bodyPresentation!==undefined||s.style?.bodyPresentationVersion!==undefined)))throw fail('当前模型契约不允许编辑式正文呈现策略。',409,'NATIVE_DESIGN_INVALID')
+   if(prototypes.some(p=>p.slots.some(s=>s.style?.contrastBackdrop!==undefined||analysis.prototypeContractVersions[archetype.id]!=='editorial-bound-v4'&&(s.style?.bodyPresentation!==undefined||s.style?.bodyPresentationVersion!==undefined))))throw fail('当前模型契约不允许编辑式正文呈现策略。',409,'NATIVE_DESIGN_INVALID')
    if(prototypes.some(p=>p.archetypeId!==archetype.id))throw fail('原型阶段返回了本轮未指定的页面原型。',409,'NATIVE_DESIGN_INVALID')
    if(prototypes.some(p=>p.slots.some(slot=>!archetype.roles.includes(slot.role))))throw fail('原型槽位包含目标原型未授权的角色。',409,'NATIVE_DESIGN_INVALID')
    return prototypes.map(p=>{

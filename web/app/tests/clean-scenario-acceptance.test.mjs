@@ -9,6 +9,8 @@ import {calculateWorksheet,registerCalculationRead} from '../src/section-calcula
 import {digest} from '../src/dossier/contract.mjs'
 import {compileResearchPlan} from '../src/research-matrix.mjs'
 import {workflowFingerprint} from '../src/workflow-contract.mjs'
+import {resolvePage} from '../src/layout-library/contract.mjs'
+import {renderNativeDocument} from '../src/layout-library/render.mjs'
 import {sectionScopeBasis,applySectionScopeReview} from '../src/section-agents.mjs'
 import {createHash} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
@@ -356,6 +358,24 @@ test('核对导出逐页实际媒体、正式封面顺序及真实 PDF 页数',a
   page.nativeAssets.generated.illustration.sha256='bad'
   assert.throws(()=>acceptance.inspectMarkup(html(),f.deck,['report-cover',page.id]),/哈希/)
   assert.equal(await acceptance.pdfPageCount(new URL('./fixtures/pdf-permissions/readable.pdf',import.meta.url).pathname),2)
+})
+
+test('正式渲染的文字主导页通过场景验收，空正文、转场和未兑现图件仍报缺图',()=>{
+  const item={title:'首期开放范围',paragraphs:['首期开放范围限于已确权地块。'],points:[],evidenceIndexes:[0],
+    pageIntent:{relationship:'explanation',visualPriority:'text'},presentation:{layout:'focus',note:'连续说明适用范围。'}}
+  const cases=[['text',{}],['empty',{paragraphs:[]}],
+    ['transition',{pageRole:'transition',title:'首期开放应如何组织？',paragraphs:[]}],
+    ['declared-figure',{figure:{materialId:'11111111-1111-4111-8111-111111111111',caption:'首期开放范围示意'}}],['legacy',{pageIntent:undefined}]]
+  const pages=cases.map(([id,changes],index)=>{
+    const page={id,itemId:id,blockId:'block-1',number:index+1,chapterTitle:'实施条件',item:{...structuredClone(item),...changes}}
+    page.nativeLayout=resolvePage({page})
+    return page
+  })
+  const html=Buffer.from(renderNativeDocument(pages,{visualOutput:true}))
+  assert(html.includes(Buffer.from(item.paragraphs[0])))
+  const result=acceptance.inspectMarkup(html,{pages},pages.map(page=>page.id))
+  assert.equal(result.pageEvidence[0].visualVerified,true)
+  assert.deepEqual(result.missingVisuals,['empty','transition','declared-figure','legacy'])
 })
 
 test('正式回执重新从本轮项目下载原件，与本地保全副本逐字节及 SHA256 对应',async t=>{

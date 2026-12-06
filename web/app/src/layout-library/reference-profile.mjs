@@ -1,5 +1,6 @@
 import {z} from 'zod'
 import {mediaTreatments,mediaRelations} from './media-style.mjs'
+import {referenceExpressionSchema} from './page-intent.mjs'
 
 export const REFERENCE_PROFILE_SCHEMA='pre-design.reference-profile.v2'
 export const referencePageTypes=['cover','section','text','figure','map','data','comparison','timeline','relationship','mixed']
@@ -22,6 +23,7 @@ export const referenceDesignFactSchema=z.discriminatedUnion('property',[
  fact('text-columns',z.number().int().min(1).max(6)),
  ...['body-points','image-count','table-rows','table-columns','chart-count','shape-count'].map(p=>fact(p,z.number().int().min(0).max(10000))),
  fact('region',region),
+ fact('expression',referenceExpressionSchema),
  fact('media-palette',z.object({dominant:color,supporting:color.optional(),accent:color.optional()}).strict()),
  fact('media-treatment',z.object({
   medium:z.enum(Object.keys(mediaTreatments.medium)).optional(),saturation:z.enum(Object.keys(mediaTreatments.saturation)).optional(),
@@ -46,10 +48,21 @@ export const referenceProfileSchema=z.object({
   spacing:z.object({margin:z.number().min(0).max(.3),gutter:z.number().min(0).max(.3)}).strict(),evidenceIds}).strict(),
  archetypes:z.array(z.object({id:z.string().regex(/^[a-z][a-z0-9-]{0,47}$/),pageType:z.enum(referencePageTypes),structure:z.enum(referenceStructures),density:z.enum(['low','medium','high']),
   roles:z.array(z.enum(referenceRoles)).min(1).max(10),capacity:z.object({textBlocks:z.number().int().min(0).max(32).optional(),images:z.number().int().min(0).max(6),bodyPoints:z.number().int().min(0).max(30),tableRows:z.number().int().min(0).max(40)}).strict(),
-  regions:z.array(region).min(1).max(24).optional(),evidenceIds}).strict()).min(1).max(24),
+  regions:z.array(region).min(1).max(24).optional(),expression:referenceExpressionSchema.optional(),evidenceIds}).strict()).min(1).max(24),
+ deckPattern:z.object({archetypeOrder:z.array(z.string().regex(/^[a-z][a-z0-9-]{0,47}$/)).min(1).max(24)}).strict().optional(),
  rules:z.array(rule).max(80),evidence:z.array(evidence).min(1).max(256),
  limitations:z.array(z.object({code:z.enum(['partial-coverage','text-only','unrendered-pages','approximate-measurement','unsupported-editable-mirror','font-substitution','unsupported-decoration','readability-adjusted','conflicting-sources','content-capacity-limited']),evidenceIds:z.array(id).max(128)}).strict()).max(20),
 }).strict()
+// Stored resources accept additive metadata; existing jobs keep the exact
+// pre-expression model schema unless explicitly admitted to the new contract.
+const legacyProfileSchema=referenceProfileSchema.omit({deckPattern:true}).extend({
+ archetypes:z.array(referenceProfileSchema.shape.archetypes.element.omit({expression:true})).min(1).max(24),
+})
+export function referenceProfileSchemaFor(version){
+ if(version===undefined)return legacyProfileSchema
+ if(version!==1)throw Object.assign(new Error('未知参考表达契约版本。'),{code:'REFERENCE_EXPRESSION_VERSION_INVALID',statusCode:409})
+ return referenceProfileSchema
+}
 const invalid=message=>Object.assign(new Error(message),{statusCode:409,code:'REFERENCE_PROFILE_INVALID'})
 const unique=(items,message)=>{if(new Set(items).size!==items.length)throw invalid(message)}
 
@@ -63,6 +76,10 @@ export function validateReferenceProfile(value,{inventory,observations}={}){
  function refs(ids){unique(ids,'同一证据被重复引用。');for(const key of ids)if(!byId.has(key))throw invalid('参考设计引用了不存在的证据。')}
  refs(p.designSystem.evidenceIds)
  for(const a of p.archetypes){refs(a.evidenceIds);unique(a.roles,'页面原型内容角色重复。');if(a.regions?.some(r=>!a.roles.includes(r.role)))throw invalid('原型区域角色不在支持内容中。')}
+ if(p.deckPattern){
+  unique(p.deckPattern.archetypeOrder,'整册表达顺序不能重复同一原型。')
+  if(p.deckPattern.archetypeOrder.some(id=>!p.archetypes.some(a=>a.id===id)))throw invalid('整册表达顺序引用了未知原型。')
+ }
  for(const r of p.rules)refs(r.evidenceIds)
  for(const l of p.limitations)refs(l.evidenceIds)
  const visiting=new Set(),visited=new Set()
@@ -98,6 +115,9 @@ export function validateReferenceProfile(value,{inventory,observations}={}){
  if(observations)for(const a of p.archetypes){
   const proof=a.evidenceIds.map(key=>byId.get(key))
   if(proof.every(e=>e.provenance==='observed')&&!proof.some(e=>{const page=observationFor(e);return page?.pageType===a.pageType&&page?.structure===a.structure}))throw invalid('页面原型与直接引用的实际页面观察不一致。')
+  if(a.expression&&!proof.some(e=>['inferred','user'].includes(e.provenance)||
+   factFor(e)?.property==='expression'&&JSON.stringify(referenceExpressionSchema.parse(factFor(e).value))===JSON.stringify(a.expression)))
+   throw invalid('页面表达关系须引用对应观察，综合推断须显式保留推断依据。')
  }
  return p
 }
