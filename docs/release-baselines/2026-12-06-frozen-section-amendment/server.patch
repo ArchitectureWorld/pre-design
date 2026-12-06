@@ -1,0 +1,11 @@
+--- a/web/app/src/server.mjs
++++ b/web/app/src/server.mjs
+@@ -62,2 +62,3 @@
+ import {sectionContractHash,previousGapOnlyReviewContractHash,buildSectionTasks,sectionInputHash,sectionHandoff} from './section-agents.mjs'
++import {allowsMixedFrozenSectionAmendment} from './section-source-amendment.mjs'
+ import {runSectionAgents} from './agent-activity-sections.mjs'
+@@ -1452,3 +1453,3 @@
+             throw Object.assign(fail(409,'正文编号返修须绑定已留档的原审核和同一资料。'),{code:'SECTION_RECOVERY_MISMATCH'})
+-          if(sourceOnlyGapRepair&&!exactInlineRepair&&(!prior?.projectSourceOnly||prior.publicResearch||prior.automaticPublicResearch||prior.policyResearch!==false||
++          if(sourceOnlyGapRepair&&!exactInlineRepair&&!allowsMixedFrozenSectionAmendment(prior,source?.authorizedReviewRevision,sectionContractHash)&&(!prior?.projectSourceOnly||prior.publicResearch||prior.automaticPublicResearch||prior.policyResearch!==false||
+             prior.publicEvidence?.length||!source?.authorizedReviewRevision?.gapTargets?.length||source.authorizedReviewRevision.targets.length||
