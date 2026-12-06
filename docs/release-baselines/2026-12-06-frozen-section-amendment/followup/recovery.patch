@@ -1,0 +1,43 @@
+--- a/web/app/src/section-recovery-source.mjs
++++ b/web/app/src/section-recovery-source.mjs
+@@ -1 +1,2 @@
++import {allowsMixedFrozenSectionAmendment} from './section-source-amendment.mjs'
+ import {readInheritedNativeRevise} from './inherited-native-revise.mjs'
+@@ -369,3 +370,3 @@
+   ) SELECT j.id,j.payload,j.policy_snapshot->>'revision' AS revision,t.task_id AS "taskId",t.revision AS "sourceRevision",t.candidate_id AS "sourceCandidateId",
+-   t.review_id AS "reviewAttemptId",a.result AS candidate,v.result AS review,t.research_count AS "sourceResearchCount",cap.eligible AS "citationAmendment"
++   t.review_id AS "reviewAttemptId",a.result AS candidate,v.result AS review,t.research_count AS "sourceResearchCount",cap.eligible AS "citationAmendment",cap.followup AS "boundMixedFollowup"
+   FROM jobs j JOIN pd_section_agent_runs r ON r.job_id=j.id AND r.project_id=j.project_id JOIN pd_section_agent_tasks t ON t.job_id=r.job_id
+@@ -401,5 +402,21 @@
+     AND (SELECT count(*) FROM pd_section_agent_attempts x WHERE x.job_id=j.id AND x.task_id=t.task_id)=2
+-  AS eligible) cap
++  AS eligible,
++   (NOT $4::boolean AND t.research_count=4 AND t.review_count=3 AND t.block_reason='retry_limit'
++    AND t.authorized_review_revision=j.payload#>'{sectionRecovery,authorizedReviewRevision}'
++    AND t.authorized_review_revision->>'authorizedBy' IS NOT NULL
++    AND j.payload#>>'{sectionRecovery,jobId}'=r.resume_from::text
++    AND j.payload#>>'{sectionRecovery,contractHash}'=j.payload->>'sectionContractHash'
++    AND a.job_id=j.id AND v.job_id=j.id AND n.id=v.id AND a.finished_at<=v.started_at
++    AND a.receipt->>'scope'='section-agent' AND a.receipt->>'role'='research' AND a.receipt->>'outcome'='completed'
++    AND a.receipt->>'attemptId'=a.id::text AND a.receipt->>'sessionId'='section-research-'||a.id::text
++    AND a.receipt->>'requestedPolicyRevision'=r.policy_revision::text
++    AND a.receipt#>>'{authorizedReviewRevision,sourceCandidateHash}'=t.authorized_review_revision->>'sourceCandidateHash'
++    AND a.receipt#>>'{authorizedReviewRevision,reviewAttemptId}'=t.authorized_review_revision->>'reviewAttemptId'
++    AND a.receipt#>'{authorizedReviewRevision,targets}'=t.authorized_review_revision->'targets'
++    AND a.receipt#>'{authorizedReviewRevision,gapTargets}'=t.authorized_review_revision->'gapTargets'
++    AND v.receipt->>'scope'='section-agent'
++    AND (SELECT count(*) FROM pd_section_agent_attempts x WHERE x.job_id=j.id AND x.task_id=t.task_id)=2)
++  AS followup) cap
+   WHERE j.project_id=$1 AND j.id=$2 AND j.kind='workflow' AND j.status IN ('failed','partial') AND r.status IN ('blocked','partial') AND r.continuation_id IS NULL
+-   AND t.task_id=$3 AND t.state='blocked' AND (cap.eligible OR t.block_reason='retry_limit' AND ((t.research_count=3 AND t.review_count BETWEEN 1 AND 2 AND v.receipt->>'scope'='section-agent')
++   AND t.task_id=$3 AND t.state='blocked' AND (cap.eligible OR cap.followup OR t.block_reason='retry_limit' AND ((t.research_count=3 AND t.review_count BETWEEN 1 AND 2 AND v.receipt->>'scope'='section-agent')
+      OR ($4::boolean AND t.research_count>=3 AND v.receipt->>'scope'='section-agent')
+@@ -435,2 +452,8 @@
+  }
++ if(row.boundMixedFollowup){
++  const binding={taskId:row.taskId,reviewAttemptId:row.reviewAttemptId,sourceCandidateId:row.sourceCandidateId,
++   sourceCandidateHash:candidateHash,sourceRevision:row.sourceRevision,sourceResearchCount:row.sourceResearchCount,...scope}
++  if(!allowsMixedFrozenSectionAmendment(row.payload,binding,row.payload.sectionContractHash))return null
++  return {id:row.id,payload:row.payload,revision:row.revision,authorizedReviewRevision:binding}
++ }
+  if(!consistency&&row.sourceResearchCount===4&&!scope.sourceMaterialIds?.length)return null
