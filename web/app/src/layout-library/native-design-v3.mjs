@@ -13,8 +13,12 @@ export const RENDERER_V3='pre-design-native-html-v3.0'
 export const COMPILER_V3='pre-design-native-compiler-v3.0'
 export const UPSTREAM_REVISION='3af3e8ef774c4d67ee57e1306d9256d08c9ee1bf'
 const count=max=>z.number().int().min(0).max(max)
+const unit=z.number().min(0).max(1)
+const colorPanel=z.object({rect:z.object({x:unit,y:unit,w:unit.min(.003),h:unit.min(.003)}).strict().refine(r=>r.x+r.w<=1.000001&&r.y+r.h<=1.000001),
+ color:z.string().regex(/^#[0-9a-f]{6}$/i),layer:z.number().int().min(1).max(20)}).strict()
+
 export const contentFitRulesSchema=z.object({overflow:z.literal('reject'),maxTextBlocks:count(32).optional(),maxTextCharacters:count(50000).optional(),maxTitleCharacters:count(2000),maxClaimCharacters:count(10000),maxBodyPoints:count(64),maxBodyCharacters:count(50000),maxImages:count(6),maxTableRows:count(40),maxTableColumns:count(8)}).strict()
-export const nativeLayoutSchema=compositionLayoutSchema.extend({projectSourceFooter:projectSourceFooterSchema.optional(),contentAdaptationPolicy:contentFitPolicySchema.optional(),decorations:z.array(decorationSchema).max(16).optional(),prototypeSvg:z.string().min(1).max(512000),contentFitRules:contentFitRulesSchema}).strict()
+export const nativeLayoutSchema=compositionLayoutSchema.extend({colorPanels:z.array(colorPanel).max(8).optional(),projectSourceFooter:projectSourceFooterSchema.optional(),contentAdaptationPolicy:contentFitPolicySchema.optional(),decorations:z.array(decorationSchema).max(16).optional(),prototypeSvg:z.string().min(1).max(512000),contentFitRules:contentFitRulesSchema}).strict()
 const themeDerivation=z.object({key:z.enum(['ink','muted','accent']),source:z.string().regex(/^#[0-9a-fA-F]{6}$/),derived:z.string().regex(/^#[0-9a-fA-F]{6}$/),background:z.string().regex(/^#[0-9a-fA-F]{6}$/),minimum:z.union([z.literal(3),z.literal(4.5)]),method:z.literal('rgb-endpoint-minimum-v1'),reason:z.literal('text-contrast')}).strict()
 export const nativePackageFields={decorativeAssets:z.array(decorativeAssetSchema).min(1).max(32).optional(),fidelityFeatures:z.array(z.unknown()).min(1).max(256).optional(),themeDerivations:z.array(themeDerivation).min(1).max(3).optional(),schemaVersion:z.literal(SCHEMA_V3),layouts:z.array(nativeLayoutSchema).min(1).max(24),designSpec:designSpecSchema,compilerVersion:z.literal(COMPILER_V3),upstreamRevision:z.literal(UPSTREAM_REVISION),rendererCompatibility:z.tuple([z.literal(RENDERER_V3)]),validationReceipts:z.array(z.object({kind:z.enum(['native-schema','svg-safety']),version:z.literal(COMPILER_V3),status:z.literal('passed')}).strict()).length(2)}
 const invalid=message=>Object.assign(new Error(message),{statusCode:409,code:'NATIVE_DESIGN_INVALID'})

@@ -1,4 +1,6 @@
-# Pre-design Web Skill 矩阵评审稿
+# Pre-design Web Skill 矩阵历史评审稿
+
+> 此页保留 2026 年 11 月 4 日的 88 项研发评审口径。现行 98 项能力及职责关系见[平台登记](../../web/app/src/dossier/capability-registry.json)，当前运行状态见项目总档的「开发进度」。
 
 版本：1.0。日期：2026-11-04。适用范围：当前 `pre-design-web-v210` 工作区和新11章体系。
 

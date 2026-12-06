@@ -1,0 +1,5 @@
+# Evidence-backed formal focus page · 2026-12-07
+
+Deep-report focus pages can present an evidence-backed judgment in one or two paragraphs, without mandatory duplicate bullet cards. Ordinary layouts and transition pages retain their previous rules. Source indices, semantics, media validation, publication and draft permissions are not waived.
+
+The additive migration is pinned to the previous verified formal-report source, intended for staged application to the live overlay, not a blind patch to a differently configured branch. The new workflow-contract SHA-256 is `3c1c1c02f786f0e94ce8bc692881be5fa795cf068982c4ce88c5603549bf82a3`. Staged 43 stock checks passed, as did 8 narrow shape checks. The identical archived writer response without duplicated points passed after migration in read-only verification, while an out-of-range evidence index still failed. Installed idle and verified by HTTP 200. Archived output has not automatically been saved or published; do not claim a completed new report.

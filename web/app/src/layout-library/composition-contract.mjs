@@ -16,7 +16,7 @@ export const compositionStyleSchema=z.object({
  tableDensity:z.enum(['normal','compact']).optional(),tableGrid:z.boolean().optional(),tableColumnWidths:z.array(z.number().finite().positive().max(1000)).min(2).max(8).optional(),
  fontFamily:z.enum(['sans','serif','calligraphic-fallback']).optional(),letterSpacing:z.number().min(-4).max(48).optional(),lineHeight:z.number().min(1).max(2).optional(),fontSize:z.number().min(16).max(320).optional(),fontWeight:z.union([z.literal(400),z.literal(500),z.literal(600),z.literal(700)]).optional(),
  align:z.enum(['left','center','right']).optional(),verticalAlign:z.enum(['top','middle','bottom']).optional(),
- emphasisColor:color.optional(),color:color.optional(),background:color.optional(),borderColor:color.optional(),borderWidth:z.number().min(0).max(6).optional(),padding:z.number().min(0).max(40).optional(),
+ emphasisColor:color.optional(),color:color.optional(),background:color.optional(),contrastBackdrop:color.optional(),borderColor:color.optional(),borderWidth:z.number().min(0).max(6).optional(),padding:z.number().min(0).max(40).optional(),
  fit:z.enum(['contain','cover']).optional(),columns:z.number().int().min(1).max(3).optional(),
 }).strict()
 const compositionSlotSchema=z.object({
@@ -45,10 +45,12 @@ export const nativeChartSchema=z.object({
  series:z.array(z.object({name:text(80),values:z.array(z.number().finite().min(-1e12).max(1e12)).min(2).max(12)}).strict()).min(1).max(4),
 }).strict().refine(c=>c.series.every(s=>s.values.length===c.categories.length),'每条图表系列的数值数量须与分类一致。')
 export const nativeTimelineSchema=z.object({title:text(160).optional(),events:z.array(z.object({label:text(80),description:text(240).optional()}).strict()).min(2).max(12)}).strict()
+const diagramId=z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/u)
 export const nativeDiagramSchema=z.object({
- title:text(160).optional(),direction:z.enum(['horizontal','vertical']).default('horizontal'),
- nodes:z.array(z.object({id,label:text(100)}).strict()).min(2).max(12),
- edges:z.array(z.object({from:id,to:id,label:text(80).optional()}).strict()).max(24),
+ title:text(160).optional(),direction:z.enum(['horizontal','vertical']).default('horizontal'),visualApproach:z.enum(['logic','illustrated']).default('logic'),
+ purpose:z.enum(['branching','dependencies','network','sequence']).optional(),
+ nodes:z.array(z.object({id:diagramId,label:text(100)}).strict()).min(2).max(12),
+ edges:z.array(z.object({from:diagramId,to:diagramId,label:text(80).optional()}).strict()).max(24),
 }).strict().superRefine((diagram,ctx)=>{
  const ids=new Set(diagram.nodes.map(n=>n.id))
  if(ids.size!==diagram.nodes.length)ctx.addIssue({code:'custom',message:'关系图节点 ID 重复。'})
@@ -61,7 +63,7 @@ export function validateCompositionLayout(layout,theme,contrast){
  for(const slot of layout.slots){
   const {rect:r,style={}}=slot
   if(r.x+r.w>1.000001||r.y+r.h>1.000001)throw invalid('组合槽位超出画布。')
-  const background=style.background??theme.background
+  const background=style.background??style.contrastBackdrop??theme.background
   if(style.emphasisColor&&contrast(style.emphasisColor,background)<4.5)throw invalid('局部强调与背景的对比度不足。')
   const foreground=style.color??(slot.role==='title'?theme.accent:slot.role==='source'?theme.muted:theme.ink)
   if(contrast(foreground,background)<(slot.role==='title'?3:4.5))throw invalid('组合槽位文字与背景的对比度不足。')

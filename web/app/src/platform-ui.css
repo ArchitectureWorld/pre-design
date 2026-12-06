@@ -3,3 +3,7 @@
 .platform-field{display:grid;gap:8px;font-size:12px;line-height:1.6;margin:15px 0}.platform-field textarea{box-sizing:border-box;width:100%;resize:vertical;padding:11px;border:1px solid #d5dfeb;border-radius:9px;font:inherit;line-height:1.8;background:#fff;color:inherit}.platform-chapter-materials{padding:5px 14px;border:1px solid #e1e8f2;border-radius:10px;background:#fff}.theme-dark .platform-field textarea,.theme-dark .platform-chapter-materials{background:#253348;color:#d8e3f4;border-color:#3b4b61}
 
 .platform-artifact-preview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:450px;overflow:auto;background:#eef3f9;padding:15px;border-radius:9px;font-size:12px;line-height:1.8}.theme-dark .platform-artifact-preview{background:#172333}
+
+.platform-page-preview{width:min(94vw,1420px);max-height:94vh}.platform-page-preview iframe{display:block;width:100%;height:min(76vh,850px);border:0;background:#fff}
+
+.platform-agent-job{display:grid;grid-template-columns:auto minmax(0,1fr);gap:.5rem 1rem}.platform-agent-job dt{opacity:.75}.platform-agent-job dd{margin:0;overflow-wrap:anywhere}

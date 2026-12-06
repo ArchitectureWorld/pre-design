@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 import { defaultPolicy } from '../src/model-policy.mjs'
+import { SECTION_AGENT_ROLES } from '../src/section-agent-roles.mjs'
 import { mountAdminControls } from '../src/admin-ui.js'
 
 const modelKey = (provider, model) => JSON.stringify([provider, model])
@@ -34,6 +35,13 @@ function fixture(t, { role = 'admin', policy = readyPolicy(), putError, jobs = [
     calls.push({ path, options: structuredClone(options) })
     if (path === '/admin/jobs') return structuredClone(jobs)
     if (path === '/admin/users') return structuredClone(users)
+    if (path === '/admin/permissions') {
+      if (options.method==='PUT') {
+        if(putError)throw Object.assign(new Error('权限配置冲突'),{status:putError})
+        current={...current,limits:structuredClone(options.body.limits),revision:current.revision+1}
+      }
+      return {revision:current.revision,limits:structuredClone(current.limits),sectionAgentRoles:SECTION_AGENT_ROLES}
+    }
     assert.equal(path, '/admin/models')
     if (options.method === 'PUT') {
       if (putError) throw Object.assign(new Error('远端请求失败'), { status: putError })
@@ -47,28 +55,64 @@ function fixture(t, { role = 'admin', policy = readyPolicy(), putError, jobs = [
     button(document, '模型管理').click()
     await settle(() => byLabel(document, '文本生成主模型'))
   }
-  return { document, window: dom.window, calls, notices, controls, open, setRemote: value => { current = structuredClone(value) } }
+  const openPermissions=async()=>{
+    const entry=button(document,'权限管理')
+    assert.ok(entry,'管理员有独立的权限管理入口')
+    entry.click()
+    await settle(()=>byLabel(document,'每个普通账号并发项目数'))
+  }
+  return { document, window: dom.window, calls, notices, controls, open, openPermissions,setRemote: value => { current = structuredClone(value) } }
 }
 
 test('普通用户不创建模型管理入口、不创建弹窗，也不请求管理接口', t => {
   const { document, calls, controls } = fixture(t, { role: 'user' })
   assert.equal(button(document, '模型管理'), undefined)
+  assert.equal(button(document, '权限管理'), undefined)
   assert.equal(document.querySelector('[role="dialog"]'), null)
   assert.equal(document.querySelectorAll('button').length, 1)
   assert.deepEqual(calls, [])
   assert.doesNotThrow(() => controls.dispose())
 })
 test('每日任务不限可切换并保存为明确的空上限，回读后数值框禁用',async t=>{
- const {document,window,calls,open}=fixture(t);await open()
+ const {document,window,calls,openPermissions}=fixture(t);await openPermissions()
  change(window,byLabel(document,'每日任务次数不限'),true)
  assert.equal(byLabel(document,'每用户每日任务上限').disabled,true)
- button(document,'保存策略').click();await settle(()=>calls.some(c=>c.options.method==='PUT'))
- assert.equal(calls.find(c=>c.options.method==='PUT').options.body.policy.limits.maxDailyJobsPerUser,null)
+ button(document,'保存权限').click();await settle(()=>calls.some(c=>c.options.method==='PUT'))
+ assert.equal(calls.find(c=>c.options.method==='PUT').options.body.limits.maxDailyJobsPerUser,null)
  await settle(()=>byLabel(document,'每日任务次数不限')?.checked===true)
  change(window,byLabel(document,'每日任务次数不限'),false)
  change(window,byLabel(document,'每用户每日任务上限'),30)
- button(document,'保存策略').click();await settle(()=>calls.filter(c=>c.options.method==='PUT').length===2)
- assert.equal(calls.filter(c=>c.options.method==='PUT').at(-1).options.body.policy.limits.maxDailyJobsPerUser,30)
+ button(document,'保存权限').click();await settle(()=>calls.filter(c=>c.options.method==='PUT').length===2)
+ assert.equal(calls.filter(c=>c.options.method==='PUT').at(-1).options.body.limits.maxDailyJobsPerUser,30)
+})
+
+test('管理员在独立权限窗口调整普通项目并发，重开读回已保存的值',async t=>{
+ const {document,window,calls,openPermissions}=fixture(t)
+ await openPermissions()
+ assert.match(document.body.textContent,/管理员并发不限/)
+ assert.equal(byLabel(document,'每个普通账号并发项目数').value,'2')
+ assert.equal(byLabel(document,'跨项目并发不限'),undefined)
+ assert.ok(byLabel(document,'无项目任务总并发上限'))
+ assert.equal(byLabel(document,'研究 Agent').value,'4')
+ for(const [index,{label}] of SECTION_AGENT_ROLES.entries()){
+  assert.equal(byLabel(document,label).value,'4')
+  change(window,byLabel(document,label),String(index+1))
+ }
+ change(window,byLabel(document,'研究 Agent'),'3')
+ change(window,byLabel(document,'独立质量审核 Agent'),'2')
+ const projectLimit=byLabel(document,'每个普通账号并发项目数')
+ assert.ok(projectLimit.compareDocumentPosition(byLabel(document,'研究 Agent')) & window.Node.DOCUMENT_POSITION_FOLLOWING)
+ change(window,byLabel(document,'每个普通账号并发项目数'),'4')
+ button(document,'保存权限').click()
+ await settle(()=>calls.some(c=>c.path==='/admin/permissions'&&c.options.method==='PUT'))
+ const saved=calls.find(c=>c.options.method==='PUT').options.body
+ assert.equal(saved.expectedRevision,4)
+ assert.equal(saved.limits.maxConcurrentProjectsPerUser,4)
+ assert.deepEqual(saved.limits.sectionAgentInstanceLimits,{project:1,research:3,design:3,report:4,image:5,layout:6,review:2})
+ assert.equal(saved.policy,undefined)
+ button(document,'关闭').click();await openPermissions()
+ assert.equal(byLabel(document,'每个普通账号并发项目数').value,'4')
+ assert.equal(byLabel(document,'研究 Agent').value,'3')
 })
 
 test('管理员填写独立搜索和 ComfyUI 地址，仅提交凭据引用并保留工作流版本',async t=>{
@@ -113,7 +157,6 @@ test('管理员通过真实表单修改主备顺序与预算，并以原版本�
   byLabel(document, '文本生成添加备用').click()
   byLabel(document, '文本生成添加备用').click()
   byLabel(document, '文本生成备用模型 2 上移').click()
-  change(window, byLabel(document, '全局并发上限'), '3')
   button(document, '保存策略').click()
   await settle(() => document.querySelector('[data-admin-revision]')?.textContent.includes('5'))
   const sent = calls.find(call => call.options.method === 'PUT')
@@ -128,7 +171,7 @@ test('管理员通过真实表单修改主备顺序与预算，并以原版本�
   assert.equal(model.maxOutputTokens, 12345)
   assert.equal(model.runtimeProvider, 'sensenova-linux')
   assert.equal(model.credentialRef, 'credential:sensenova-linux')
-  assert.equal(sent.options.body.policy.limits.globalConcurrency, 3)
+  assert.equal(sent.options.body.policy.limits.globalConcurrency, 2)
   assert.equal(sent.options.body.policy.models.find(item => item.model === 'kimi-k3').compat.maxTokensField, 'max_completion_tokens')
   assert.equal(sent.options.body.policy.models.find(item => item.model === 'Klein').imageConfig.referenceImageWorkflow, 'workflows/klein-edit.json')
   byLabel(document, '文本生成备用模型 1 移除').click()
@@ -225,7 +268,7 @@ test('任务详情区分候选路由与实际调用，缺失预算用量备用�
       error: '研究步骤尚未取得有效结果',
       execution_metadata: {
         parent: { status: 'recorded', requests: [{ sessionId: 'session-main', seq: 3, time: 1793664000000, turn: 1, step: 2,
-          provider: 'sensenova-linux', model: 'kimi-k3', evidence: 'request/header', usage: null, apiKey: 'DO_NOT_RENDER_TRACE_SECRET' }] },
+          provider: 'sensenova-linux', model: 'kimi-k3', evidence: 'request/header', usage: null, apiKey: 'LOCAL_FIXTURE_NOT_A_CREDENTIAL' }] },
         executions: [
           { executionId: 'exec-text', classId: 'text', childId: 'child-1', status: 'failed', startedAt: '2026-11-03T00:00:00.000Z', updatedAt: '2026-11-03T00:00:01.000Z',
             actual: { provider: 'deepseek-linux', model: 'deepseek-v4-pro' }, evidence: 'native-request-header', usage: null },
@@ -260,5 +303,46 @@ test('任务详情区分候选路由与实际调用，缺失预算用量备用�
   assert.match(missing.querySelector('.pd-admin-execution').textContent, /实际调用、预算、用量与备用切换：未记录/)
   assert.match(missing.textContent, /配置版本：未记录/)
   assert.ok(!missing.querySelector('.pd-admin-execution').textContent.includes('sensenova-6.8-flash-lite'))
-  assert.ok(!document.body.textContent.includes('DO_NOT_RENDER_TRACE_SECRET'))
+  assert.ok(!document.body.textContent.includes('LOCAL_FIXTURE_NOT_A_CREDENTIAL'))
+})
+
+test('管理员按节核查研究和独立审核的真实模型、请求次数及失败尝试',async t=>{
+ const jobs=[{id:'section-job',kind:'workflow',status:'completed',routes:{
+  text:{primary:{provider:'候选服务',model:'候选模型'},fallbacks:[]}},
+  execution_metadata:{sectionAgents:{sourceJobId:'partial-source-job',attempts:[
+   {taskId:'outline-02-1',attemptId:'research-1',role:'research',status:'saved',actualRoute:{provider:'研究服务',model:'研究模型'},callCount:3,requestRoutes:[{provider:'先用服务',model:'首模',count:1},{provider:'研究服务',model:'研究模型',count:2}]},
+   {taskId:'outline-02-1',attemptId:'review-1',role:'review',status:'completed',actualRoute:{provider:'审核服务',model:'审核模型'},callCount:1},
+   {taskId:'outline-02-2',attemptId:'review-2',role:'review',status:'failed',actualRoute:null,callCount:0,requestedRoute:{model:'候选模型'}},
+   {taskId:'outline-02-2',attemptId:'research-2',role:'research',status:'interrupted',actualRoute:null,callCount:null}
+  ]}}
+ }]
+ const {document,open}=fixture(t,{jobs});await open();button(document,'运行记录').click()
+ await settle(()=>document.querySelector('.pd-admin-execution'))
+ const actual=document.querySelector('.pd-admin-execution')
+ const toggled=new Promise(resolve=>actual.addEventListener('toggle',resolve,{once:true}))
+ actual.querySelector('summary').click()
+ await toggled
+ assert.equal(actual.querySelectorAll('.pd-admin-call').length,4)
+ const [research,review,failed,unknown]=[...actual.querySelectorAll('.pd-admin-call')].map(card=>card.textContent)
+ assert.match(actual.textContent,/接续.*partial-source-job/)
+ assert.match(research,/第2章第1节.*研究.*研究服务.*研究模型/s)
+ assert.match(research,/3 次/);assert.match(research,/research-1/);assert.match(research,/实际请求顺序.*首模.*研究模型/s)
+ assert.match(review,/第2章第1节.*独立审核.*审核服务.*审核模型/s)
+ assert.match(review,/1 次/);assert.match(review,/review-1/)
+ assert.match(failed,/第2章第2节.*独立审核/)
+ assert.match(failed,/实际模型：未记录/);assert.match(failed,/失败/);assert.match(failed,/0 次/)
+ assert.match(unknown,/请求次数[^\d]*未记录/);assert.doesNotMatch(unknown,/0 次/)
+ assert.doesNotMatch(actual.textContent,/候选模型/)
+ assert.match(document.querySelector('.pd-admin-job-routes').textContent,/候选模型/)
+})
+
+test('整套沿用研究时显示来源作业，复用本身不产生模型调用记录',async t=>{
+ const {document,open}=fixture(t,{jobs:[{id:'presentation-job',kind:'workflow',status:'completed',
+  execution_metadata:{sectionAgents:{sourceJobId:'approved-source-job',attempts:[]}}}]})
+ await open();button(document,'运行记录').click()
+ await settle(()=>document.querySelector('.pd-admin-execution'))
+ const actual=document.querySelector('.pd-admin-execution')
+ actual.querySelector('summary').click()
+ assert.match(actual.textContent,/复用.*approved-source-job/)
+ assert.equal(actual.querySelectorAll('.pd-admin-call').length,0)
 })

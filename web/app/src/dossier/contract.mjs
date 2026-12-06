@@ -1,5 +1,6 @@
 /** Project dossier domain. Pure functions; the model proposes text, the server owns identity and adoption. */
 import {createHash} from 'node:crypto';
+import {decodeLayoutResponse} from '../layout-library/response.mjs';
 export const DOSSIER_VERSION='pre-design.dossier.web.v1';
 export const CHAPTERS=Array.from({length:11},(_,i)=>String(i+1).padStart(2,'0'));
 export const INFO_CLASSES=['document_statement','user_statement','user_requirement','user_preference','user_decision'];
@@ -47,7 +48,7 @@ function exactLineLocator(receipts,quote){
  }
  return found;
 }
-function sourceEvidence(raw,sources,reads){
+export function sourceEvidence(raw,sources,reads){
  exactKeys(raw,['sourceId','quote','startLine','endLine','pages'],['sourceId','quote']);
  const source=sources.find(s=>s.sourceId===raw.sourceId);
  requireThat(source&&!source.withdrawn,'SOURCE','引用了不属于本次输入的来源');
@@ -76,9 +77,28 @@ function sourceEvidence(raw,sources,reads){
  }
  return {...clone(raw),quote:norm(raw.quote),sourceHash:source.sha256,sourceKind:source.kind};
 }
-export function validateCandidate(response,{projectId,sources,reads=[]}){
+// Project creation stores these scalar strings as one JSON field per line. Recover
+// a line number only when both the declared field and its unique literal are exact.
+const creationFields=new Set(['name','type','brief','location','regionDetail']);
+function exactMetadataLocator(record,projectId,sources){
+ const raw=record.evidence,key=record.field.slice(5);
+ if(record.entityKey!=='project'||(record.scope??'project')!=='project'||!record.field.startsWith('task.')||!creationFields.has(key)
+   ||raw?.sourceId!=='metadata:'+projectId||typeof raw.quote!=='string'||!raw.quote.trim()||raw.pages!==undefined)return null;
+ const source=sources.find(s=>s.kind==='metadata'&&s.sourceId===raw.sourceId&&!s.withdrawn);
+ if(!source||typeof source.text!=='string'||digest(source.text)!==source.sha256)return null;
+ const lines=source.text.split('\n');
+ if(!Number.isSafeInteger(raw.startLine)||raw.startLine!==raw.endLine||raw.startLine<1||raw.startLine>lines.length)return null;
+ let object;try{object=JSON.parse(source.text)}catch{return null}
+ if(!object||!Object.hasOwn(object,key)||object[key]!==record.valueText||typeof object[key]!=='string')return null;
+ const pair=JSON.stringify(key)+': '+JSON.stringify(object[key]),quote=raw.quote.trim();
+ if(quote!==pair&&quote!==pair+','&&(!record.valueText||raw.quote!==record.valueText))return null;
+ const matching=lines.flatMap((line,index)=>line.includes(raw.quote)?[index]:[]);
+ if(matching.length!==1||![pair,pair+','].includes(lines[matching[0]].trim()))return null;
+ return {...raw,startLine:matching[0]+1,endLine:matching[0]+1};
+}
+export function validateCandidate(response,{projectId,sources,reads=[],keepVerifiedQuotes=false,ignoreMalformedRecordIds=false}){
  requireThat(typeof response==='string'&&Buffer.byteLength(response)<=1024*1024,'RESPONSE','模型输出为空或超出大小限制');
- let candidate;try{candidate=JSON.parse(response.trim().replace(/^```(?:json)?\s*/,'').replace(/\s*```$/,''));}catch{throw problem('JSON','模型未返回有效JSON；当前总档保持不变');}
+ let candidate;try{candidate=decodeLayoutResponse(response);}catch{throw problem('JSON','模型未返回有效JSON；当前总档保持不变');}
  exactKeys(candidate,['records','limitations'],['records']);
  requireThat(Array.isArray(candidate.records)&&candidate.records.length<=160,'RECORDS','候选记录数不合法');
  const rawLimits=candidate.limitations===undefined?[]:candidate.limitations;
@@ -90,13 +110,36 @@ export function validateCandidate(response,{projectId,sources,reads=[]}){
   boundedString(limit.reason,'限制说明',2000);
   return limit.sourceId+' · '+limit.reason;
  });
- const records=candidate.records.map(r=>{
+ let firstRejectedQuote, firstRejectedId, rejectedQuotes=0, rejectedIds=0, emptyMetadata=0;
+ const records=candidate.records.flatMap(r=>{
   exactKeys(r,['entityKey','entityLabel','field','label','scope','valueText','informationClass','chapters','evidence'],['entityKey','entityLabel','field','label','valueText','informationClass','chapters','evidence']);
-  id(r.entityKey);id(r.field);id(r.scope??'project');boundedString(r.entityLabel,'对象名称',300);boundedString(r.label,'字段名称',300);boundedString(r.valueText,'原值',4000);
+  // Only quarantine malformed model-generated record keys in a controlled extraction.
+  // Evidence source identity, material receipts, and quoted value validation stay strict.
+  try{id(r.entityKey);id(r.field);id(r.scope??'project');}
+  catch(error){
+   if(!ignoreMalformedRecordIds||error.code!=='DOSSIER_ID')throw error;
+   firstRejectedId??=error;rejectedIds++;return [];
+  }
+  boundedString(r.entityLabel,'对象名称',300);boundedString(r.label,'字段名称',300);
   requireThat(INFO_CLASSES.includes(r.informationClass),'CLASS','不允许将资料摘录直接标为已核实事实或模型决定');
   requireThat(Array.isArray(r.chapters)&&r.chapters.length<=11&&r.chapters.every(c=>CHAPTERS.includes(c)),'CHAPTER','章节引用不合法');
-  const evidence=sourceEvidence(r.evidence,sources,reads),source=sources.find(s=>s.sourceId===evidence.sourceId);
-  requireThat(evidence.quote.includes(r.valueText.replace(/\r\n/g,'\n')),'VALUE','字段原值必须由引文逐字支持；归纳不可冒充原值');
+  const locator=exactMetadataLocator(r,projectId,sources);
+  if(r.valueText===''){
+   requireThat(locator&&r.field!=='task.name'&&['user_statement','user_requirement','user_preference'].includes(r.informationClass),'TEXT','只有可核验的空白项目元数据可省略。');
+   sourceEvidence(locator,sources,reads);emptyMetadata++;return [];
+  }
+  boundedString(r.valueText,'原值',4000);
+  let evidence;
+  try{
+   evidence=sourceEvidence(locator??r.evidence,sources,reads);
+   requireThat(evidence.quote.includes(r.valueText.replace(/\r\n/g,'\n')),'VALUE','字段原值必须由引文逐字支持；归纳不可冒充原值');
+  }catch(error){
+   if(!keepVerifiedQuotes||!['DOSSIER_QUOTE','DOSSIER_VALUE'].includes(error.code))throw error;
+   firstRejectedQuote??=error;
+   rejectedQuotes++;
+   return [];
+  }
+  const source=sources.find(s=>s.sourceId===evidence.sourceId);
   if(source.kind==='material')requireThat(r.informationClass==='document_statement','CLASS','文件内容只能登记为材料记载，不能冒充用户授权');
   else{
    requireThat(r.informationClass!=='document_statement','CLASS','用户原话不能伪装成独立材料证据');
@@ -104,8 +147,16 @@ export function validateCandidate(response,{projectId,sources,reads=[]}){
   }
   const base={entityKey:r.entityKey,entityLabel:r.entityLabel,field:r.field,label:r.label,scope:r.scope??'project',valueText:r.valueText.replace(/\r\n/g,'\n'),informationClass:r.informationClass,chapters:[...new Set(r.chapters)].sort(),evidence,independentlyVerified:false};
   const identity={projectId,entityKey:base.entityKey,field:base.field,scope:base.scope,informationClass:base.informationClass,valueText:base.valueText,sourceHash:evidence.sourceHash,quote:evidence.quote};
-  return {...base,recordId:'rec-'+digest(identity).slice(0,32),recordHash:digest(base),status:'active'};
+  return [{...base,recordId:'rec-'+digest(identity).slice(0,32),recordHash:digest(base),status:'active'}];
  });
+ if(firstRejectedId&&!records.length)throw firstRejectedId;
+ if(firstRejectedQuote&&(!records.length||emptyMetadata))throw firstRejectedQuote;
+ if(emptyMetadata){
+  requireThat(records.length,'EMPTY_METADATA','全部候选均为空白元数据，未产生可入档记录。');
+  limitations.push(emptyMetadata+' 条已核实为空的可选项目字段未入档（空白元数据）。');
+ }
+ if(rejectedIds)limitations.push(rejectedIds+' 条候选的对象、字段或范围标识不合格，已剔除，未生成替代标识。');
+ if(rejectedQuotes)limitations.push(rejectedQuotes+' 条候选摘录未通过原文逐字校验，已剔除。');
  const unique=new Map();for(const r of records){const old=unique.get(r.recordId);
   if(old){const semantic=x=>({entityKey:x.entityKey,entityLabel:x.entityLabel,field:x.field,label:x.label,scope:x.scope,valueText:x.valueText,informationClass:x.informationClass,chapters:x.chapters,sourceHash:x.evidence.sourceHash,quote:x.evidence.quote});
    requireThat(digest(semantic(old))===digest(semantic(r)),'DUPLICATE','同一记录身份出现不一致字段');

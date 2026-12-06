@@ -1,0 +1,44 @@
+--- web/app/src/section-agent-store.mjs
++++ web/app/src/section-agent-store.mjs
+@@ -22,7 +22,7 @@
+ import {readFrozenReviewFrame} from './frozen-checkpoint-review.mjs'
+ import {sectionCheckpointStatesSql,listSectionAncestorRecoveries,listSectionRecoveryTargets,maxSectionRoleAttempts} from './section-research-lineage.mjs'
+ import {listFinalGroundingArchives,matchesGroundingArchiveProof,groundingRoleLimit,unusedGroundingPairs} from './section-final-grounding-source.mjs'
+-import {authorizedSectionReviewRevisionSource,authorizedReviewReplaySources,unstartedReviewRevisions,stoppedResearchSource,incompleteReviewSource} from './section-recovery-source.mjs'
++import {authorizedSectionReviewRevisionSource,authorizedReviewReplaySources,unstartedReviewRevisions,stoppedResearchSource,stoppedReviewSource,incompleteReviewSource} from './section-recovery-source.mjs'
+ import { randomUUID } from 'node:crypto'
+ import {agentHasCapacity,countProjectAgents,lockProjectAgents,projectAgentSlotSchema} from './project-agent-capacity.mjs'
+ import {agentActivitySchema,assignAgentInstance,finishAgentActivity,updateAgentStage} from './agent-activity.mjs'
+@@ -957,6 +957,16 @@
+           if(!frame||authorizedBy!==ownerId||!validGroundingHash(transcriptHash)||!isDeepStrictEqual(binding,frame.binding))
+             throw error('RESUME_MISMATCH','受保护的独立审核候选、回执或任务范围已变化。')
+         }
++        const stoppedReview=parent.payload?.sectionRecovery?.stoppedReview
++        if(stoppedReview){
++          const frozen=await stoppedReviewSource(c,projectId,resumeFromJobId,parent.payload.retryAbortedReviewAttempt)
++          if(!frozen||parent.payload.acknowledgePriorUsageUncertain!==true||stoppedReview.projectId!==projectId||
++            stoppedReview.attemptId!==frozen.attemptId||stoppedReview.taskId!==frozen.taskId||stoppedReview.candidateId!==frozen.candidateId||
++            stoppedReview.candidateHash!==frozen.candidateHash||stoppedReview.reviewCount!==MAX_ROLE_ATTEMPTS-1||
++            stoppedReview.outcome!=='aborted_without_verdict'||stoppedReview.accounting!=='uncertain'||!validGroundingHash(stoppedReview.archiveHash)||
++            !validGroundingHash(stoppedReview.promptHash)||!stoppedReview.authorizedBy)
++              throw error('RESUME_MISMATCH','已中止审核的原候选、最后机会或回执已改变。')
++        }
+         const stopped=parent.payload?.sectionRecovery?.stopped
+         if(stopped){
+          const verified=await stoppedResearchSource(c,projectId,resumeFromJobId,stopped.attemptId)
+@@ -1052,6 +1062,15 @@
+       }else if(technicalReview)await copyArchivedReviewCheckpoint(c,resumeFromJobId,jobId,{...technicalReview,originalAttemptId:null})
+       else if(archivedReview)await copyArchivedReviewCheckpoint(c,resumeFromJobId,jobId,archivedReview)
+       else if(grant)await copyAuthorizedReviewCheckpoint(c,resumeFromJobId,jobId,grant)
++      else if(parent.payload?.sectionRecovery?.stoppedReview){
++        const f=parent.payload.sectionRecovery.stoppedReview
++        await c.query(`INSERT INTO pd_section_agent_tasks(job_id,task_id,position,spec,dependencies,state,research_count,review_count,
++          revision,candidate_id,review_id,feedback,feedback_hashes,block_reason)
++          SELECT $2,task_id,position,spec,dependencies,
++            CASE WHEN task_id=$3 THEN 'awaiting_review' ELSE state END, research_count,review_count,
++            revision,candidate_id,review_id,feedback,feedback_hashes,CASE WHEN task_id=$3 THEN NULL ELSE block_reason END
++          FROM pd_section_agent_tasks WHERE job_id=$1`,[resumeFromJobId,jobId,f.taskId])
++      }
+       else if(parent.payload?.sectionRecovery?.frozenReview){
+         const f=parent.payload.sectionRecovery.frozenReview
+         // Only the named reviewer is immediately claimable. Dependency rows are

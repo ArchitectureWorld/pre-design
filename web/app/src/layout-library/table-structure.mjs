@@ -43,3 +43,26 @@ export function expandedTableRows(table){
  for(const m of table.merges??[])for(let r=m.row;r<m.row+m.rowSpan;r++)for(let c=m.column;c<m.column+m.colSpan;c++)rows[r][c]=table.rows[m.row][m.column]
  return rows
 }
+
+const escapeReading=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char])
+
+export function renderReadingGroups(rows,columns,{numeric=false,continuationCards=false}={}){
+ const compact=rows.length>8
+ const count=rows.length===3||rows.length>=6?3:rows.length>1?2:1
+ return `<div class="ln-reading-groups" data-content-presentation="reading-groups"  ${continuationCards?'data-continuation-cards':''} data-density="${compact?'compact':'open'}" data-numeric="${numeric}" style="--reading-columns:${count}">${rows.map(row=>{
+  const fields=row.slice(1).flatMap((value,index)=>String(value??'').trim()?
+   [`<div><dt>${escapeReading(columns[index+1])}</dt><dd><span>${escapeReading(value)}</span></dd></div>`]:[])
+  return `<div class="ln-reading-group"><strong>${escapeReading(row[0])}</strong><dl>${fields.join('')}</dl></div>`
+ }).join('')}</div>`
+}
+
+export function renderPresentationTable(table,options){
+ const labels=expandedTableColumns(table)
+ const sourceLabel=/^(?:资料来源|附件出处|原件位置|引用来源|原件定位|原文定位|引文出处|证据索引|资料引用)$/u
+ const indices=labels.map((label,i)=>i>0&&sourceLabel.test(label.trim())?-1:i).filter(i=>i>=0)
+ const columns=indices.map(i=>labels[i])
+ const rows=expandedTableRows(table).map(row=>indices.map(i=>row[i]))
+ const dense=rows.length>=4&&rows.every(row=>row.slice(1).filter(value=>value.trim()&&!/^[-—–]+$/.test(value.trim())).length>3)
+ if(!dense)return renderReadingGroups(rows,columns,{continuationCards:options?.continuationCards===true})
+ return columns.length===labels.length?renderStructuredTable(table,options):renderStructuredTable({columns,rows})
+}

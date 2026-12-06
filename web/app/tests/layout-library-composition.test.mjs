@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createPackage,validatePackage,resolvePage,exportReusable,assertInstanceContent} from '../src/layout-library/contract.mjs'
+import {createPackage,validatePackage,resolvePage,exportReusable,assertInstanceContent,nativeIllustrationsSchema} from '../src/layout-library/contract.mjs'
 import {renderNativePage,renderNativeDocument} from '../src/layout-library/render.mjs'
 import {JSDOM} from 'jsdom'
 import {compositionPackage,compositionPage,firstFigure,secondFigure} from './fixtures/composition.mjs'
@@ -125,4 +125,81 @@ test('页面内容在选版后增加时，渲染器仍拒绝旧版式遗漏新�
  const legacy=resolvePage({page:legacyPage,globalPackage:createPackage()})
  legacyPage.item.figures=[firstFigure,secondFigure]
  assert.throws(()=>renderNativePage(legacyPage,legacy),/覆盖|图片|组合/)
+})
+
+test('默认组合页依据正文长度分配空间，保留足够的图像高度',()=>{
+ const page=compositionPage()
+ page.item.paragraphs=['保留一条现场结论。']
+ page.item.points=['街角的便民服务入口面对居住街巷。','午间联系路径穿过原有开放空间。','到达、等候及使用需求分配给不同场地。']
+ const spec=resolvePage({page})
+ const slots=Object.fromEntries(spec.layout.slots.map(slot=>[slot.role,slot.rect]))
+ assert(slots.body.h>slots.claim.h*2)
+ assert(slots.image.h>.25)
+})
+
+test('未绑定资源的汇报按场景、关系和计算分配空间，已选版式保留原几何',()=>{
+ const photo=compositionPage()
+ photo.item={title:'日常活动面向沿街入口',paragraphs:['沿街空间允许居民就近到达。'],points:['社区活动可从街边进入','室内空间面向院落'],evidenceIndexes:[0],figure:firstFigure}
+ const scene=resolvePage({page:photo})
+ assert.equal(scene.platformReportLayout,'scene')
+ const [sceneImage]=scene.layout.slots.filter(slot=>slot.role==='image')
+ assert(sceneImage.rect.w>.55&&sceneImage.rect.h>.60)
+ const mixed=structuredClone(photo)
+ mixed.item.diagram={direction:'horizontal',visualApproach:'logic',nodes:[{id:'street',label:'街边活动'},{id:'entry',label:'开放入口'}],edges:[{from:'street',to:'entry'}]}
+ const paired=resolvePage({page:mixed})
+ assert.equal(paired.platformReportLayout,'scene-route')
+ const image=paired.layout.slots.find(slot=>slot.role==='image').rect,diagram=paired.layout.slots.find(slot=>slot.role==='diagram').rect
+ assert(diagram.w>.85&&diagram.y>=image.y+image.h)
+ const data={...photo,item:{title:'现金流覆盖固定费用',paragraphs:['按四档出租率测算。'],points:['年租金480元每平方米','固定费用240万元'],evidenceIndexes:[0],table:{
+  columns:['指标','60%','70%','80%','90%'],rows:[['年收入','230.4','268.8','307.2','345.6'],['净额','−9.6','28.8','67.2','105.6'],['固定费用','240','240','240','240'],['可租面积','4800','5600','6400','7200']],
+ }}}
+ const measure=resolvePage({page:data})
+ assert.equal(measure.platformReportLayout,'data')
+ assert(measure.layout.slots.find(slot=>slot.role==='table').rect.y<.4)
+ assert.equal(resolvePage({page:photo,globalPackage:createPackage()}).platformReportLayout,undefined)
+})
+
+test('原比例单图选通高半幅或通栏，连续多图各有独立等高槽',()=>{
+ const build=(figures,number=2)=>({id:'scene',number,item:{title:'公共空间与入口',paragraphs:['沿街空间面向居民开放。'],points:['共享活动区衔接入口'],evidenceIndexes:[0],figures:figures.map(({materialId,caption})=>({materialId,caption}))},nativeAssets:{images:figures}})
+ const a={...firstFigure,format:'raster',width:800,height:900,dataUrl:'data:image/webp;base64,YQ=='}
+ const b={...secondFigure,format:'raster',width:1600,height:900,dataUrl:'data:image/webp;base64,Yg=='}
+ const slots=spec=>spec.layout.slots.filter(slot=>slot.role==='image')
+ const portrait=resolvePage({page:build([a])})
+ assert.equal(portrait.platformReportLayout,'scene-half')
+ const [panel]=slots(portrait)
+ assert.equal(panel.rect.y,0)
+ assert.equal(panel.rect.h,1)
+ assert.equal(panel.rect.w,.5)
+ assert.equal(panel.style.fit,'contain')
+ const wide=resolvePage({page:build([{...a,width:1600,height:480}])})
+ assert.equal(wide.platformReportLayout,'scene-strip')
+ assert.equal(slots(wide)[0].rect.w,1)
+ const array=resolvePage({page:build([{...a,width:1600,height:900},b])})
+ assert.equal(array.platformReportLayout,'scene-row')
+ assert.equal(slots(array).length,2)
+ assert.equal(slots(array)[0].rect.h,slots(array)[1].rect.h)
+ assert.equal(slots(array)[1].index,1)
+ assert.equal(slots(array).reduce((sum,slot)=>sum+slot.rect.w,0),1)
+ const map=resolvePage({page:build([{...a,caption:'规划红线及图例'}])})
+ assert.equal(map.platformReportLayout,'scene')
+ assert.equal(slots(map)[0].style.fit,'contain')
+})
+
+test('正式汇报移除页脚，以前的来源信息保留在试排',()=>{
+ const page={...compositionPage(),number:924,chapterTitle:'现场分析'}
+ for(const spec of [resolvePage({page}),resolvePage({page:{...page,item:{title:'结论',paragraphs:[],points:['步行通道'],evidenceIndexes:[]}},globalPackage:createPackage()})]){
+  const renderPage=spec.layout.kind==='composition'?page:{...page,item:{title:'结论',paragraphs:[],points:['步行通道'],evidenceIndexes:[]}}
+  const doc=new JSDOM(renderNativePage({...renderPage,finalVisual:true},spec)).window.document
+  assert.equal(doc.querySelector('.ln-source'),null)
+  assert.doesNotMatch(doc.body.textContent,/924|现场分析/)
+  assert.match(renderNativePage(renderPage,spec),/现场分析/)
+ }
+})
+
+test('平台插图 ID 支持模型实际使用的大写字母与下划线，保留原标识供逐图修订',()=>{
+ const first={id:'hall_axis',kind:'effect',caption:'共享大厅',textAnchor:'共享大厅',prompt:'一张连续的大厅场景'}
+ const second={...first,id:'courtyardView',caption:'林下庭院',textAnchor:'林下庭院',prompt:'一张独立的庭院场景'}
+ assert.deepEqual(nativeIllustrationsSchema.parse([first,second]).map(image=>image.id),['hall_axis','courtyardView'])
+ assert.equal(nativeIllustrationsSchema.safeParse([first,{...second,id:first.id}]).success,false)
+ assert.equal(nativeIllustrationsSchema.safeParse([{...first,id:'hall/axis'}]).success,false)
 })

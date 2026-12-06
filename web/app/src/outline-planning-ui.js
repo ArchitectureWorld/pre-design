@@ -46,3 +46,46 @@ export function bindChapterPlan(dialog,chapterId,{onTaskChoice,onChapterFeedback
     if(value)onChapterFeedback(chapterId,value)
   }
 }
+
+const loops=[['customer','客群与需求',['03','07']],['space','产品与空间',['07','08']],['operation','运营',['09']],['economics','经济',['10']],['implementation','实施',['10']]];
+const validModes=new Set(['opportunity-screen','full-planning']);
+export function assessReadOnlyScope(outline,choice){
+ if(outline?.status!=='draft'||outline.flowReviewed!==true||!outline.draft||!Array.isArray(outline.flow)||!validModes.has(choice))return null;
+ const flow=[...outline.flow],byId=new Map((outline.draft.chapters??[]).map(c=>[c.id,c]));
+ return {flow,rows:loops.map(([id,label,related])=>{
+  if(choice==='opportunity-screen')return {id,label,state:'本轮仅研判',detail:'先整理已提供的信息，不要求展开专项。'};
+  const included=flow.filter(ch=>related.includes(ch));
+  if(!included.length)return {id,label,state:'本轮未选',detail:'当前已提交章节未覆盖此项；本面板不会新增章节。'};
+  const referenced=included.some(ch=>(byId.get(ch)?.assessment?.evidenceIndexes??[]).some(i=>{
+   const e=outline.draft.evidence?.[i];
+   return Number.isSafeInteger(i)&&e?.kind==='content'&&typeof e.quote==='string'&&e.quote.trim();
+  }));
+  if(referenced)return {id,label,state:'已选 · 有章节原文',detail:'只说明对应章节有已读原文，仍不能据此认定本专项问题已核清。'};
+  return {id,label,state:'已选 · 资料待核',detail:'尚无可核对的章节原文；可保留假设和后续核查建议。'};
+ })};
+}
+const element=(doc,tag,text)=>{const el=doc.createElement(tag);if(typeof text==='string')el.textContent=text;return el;};
+export function mountReadOnlyScope(host,outline){
+ if(outline?.status!=='draft'||outline.flowReviewed!==true||!outline.draft||!Array.isArray(outline.flow))return null;
+ const doc=host.ownerDocument,snapshot=structuredClone(outline),box=element(doc,'details');
+ box.className='outline-scope-readonly';box.style.cssText='margin:1rem 0;padding:.75rem 1rem;border:1px solid #b7cdca;border-radius:.8rem';
+ const heading=element(doc,'summary','范围预检 · 只读');box.append(heading);
+ const hint=element(doc,'p','仅在此页临时比较，不保存，不改变已选章节或确认流程。');
+ const controls=element(doc,'div');controls.setAttribute('role','group');controls.setAttribute('aria-label','临时比较策划深度');
+ const display=element(doc,'div');display.setAttribute('aria-live','polite');box.append(hint,controls,display);
+ const buttons=[];
+ for(const [mode,label] of [['opportunity-screen','仅做机会研判'],['full-planning','查看完整策划缺口']]){
+  const b=element(doc,'button',label);b.type='button';b.setAttribute('aria-pressed','false');controls.append(b);buttons.push(b);
+  b.addEventListener('click',event=>{
+   if(!event.isTrusted)return;
+   const data=assessReadOnlyScope(snapshot,mode);
+   buttons.forEach(x=>x.setAttribute('aria-pressed',String(x===b)));
+   const info=element(doc,'p','已提交章节：'+data.flow.join(' / '));
+   const list=element(doc,'ul');
+   for(const r of data.rows)list.append(element(doc,'li',r.label+'｜'+r.state+'。'+r.detail));
+   display.replaceChildren(info,list);
+  });
+ }
+ host.append(box);return box;
+}
+

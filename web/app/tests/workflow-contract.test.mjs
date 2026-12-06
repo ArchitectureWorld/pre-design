@@ -81,9 +81,9 @@ test('新稿拒绝旧正文格式、空正文、超限字段、跨节ID及越界
  const state=outline(),blockId='outline-01-1',options={requireStructured:true}
  assert.throws(()=>module.parseWorkflowResponse(reply({id:blockId,body:'旧正文',evidenceIndexes:[]}),state,blockId,options),/结构/)
  assert.throws(()=>module.parseWorkflowResponse(reply(section(blockId,[item('仅段落',{paragraphs:['项目名称为示例，类型为片区策划，位于某区。'],points:[]})])),state,blockId,options),/要点式正文/)
- for(const items of [[],Array.from({length:9},()=>item('多余')),[
+ for(const items of [[],Array.from({length:25},()=>item('多余')),[
    item('空正文',{paragraphs:[],points:[]})
- ],[item('字'.repeat(101))],[item('超长要点',{points:['字'.repeat(501)]})],[item('过多段落',{paragraphs:['1','2','3','4']})]]){
+ ],[item('字'.repeat(101))],[item('超长要点',{points:['字'.repeat(501)]})],[item('过多段落',{paragraphs:Array(29).fill('一段')})]]){
   assert.throws(()=>module.parseWorkflowResponse(reply(section(blockId,items)),state,blockId,options),/结构/)
  }
  assert.throws(()=>module.parseWorkflowResponse(reply(section(blockId,[item('跨节',{id:'outline-03-1-item-1'})])),state,blockId,options),/条目/)

@@ -64,11 +64,11 @@ test('编译生成工作流注入当前提示词，保留 4MP 画布和扩写默
   assert.notEqual(first.workflow['9'].inputs.filename_prefix, second.workflow['9'].inputs.filename_prefix)
 })
 
-test('编辑工作流使用本次上传图并保留参考图比例、4MP 与关闭扩写默认', async () => {
+test('编辑工作流使用本次上传图并保留参考图比例、4MP 并默认开启扩写', async () => {
   const compile = requireCompiler()
   const result = await compile({ mode: 'edit', prompt: '把画面变成蓝色', referenceImage: 'pre-design/new-reference.png', requestId, seed: 7 })
   assert.equal(result.workflow['133'].inputs.image, 'pre-design/new-reference.png')
-  assert.equal(result.workflow['127:116'].inputs.switch, false)
+  assert.equal(result.workflow['127:116'].inputs.switch, true)
   assert.equal(result.workflow['145:138'].inputs.megapixels, 4)
   assert.equal(result.workflow['145:143'].inputs.switch, true)
   assert.deepEqual(result.workflow['128:139'].inputs.width, ['145:143', 0])
@@ -419,4 +419,16 @@ test('不可达服务的只读探测明确未就绪，不调用生成端点', as
   assert.equal(result.ready, false)
   assert.equal(result.error.code, 'NETWORK_ERROR')
   assert.deepEqual(server.requests.map(row => `${row.method} ${row.path}`), ['GET /object_info'])
+})
+
+test('人视图的同源设计图和实景辅助图均输入 Klein，夜景仍能固定母图机位',async()=>{
+ const compile=requireCompiler()
+ const eye=await compile({mode:'edit',prompt:'站在入口看同一构造',width:1024,height:768,referenceImage:'input/day.webp',auxiliaryReferenceImage:'input/ground.webp'})
+ assert.equal(eye.workflow['133'].inputs.image,'input/day.webp')
+ assert.equal(eye.workflow['152'].inputs.image,'input/ground.webp')
+ assert.deepEqual(eye.workflow['127:146'].inputs['images.image1'],['152',0])
+ assert.deepEqual(eye.workflow['128:136'].inputs['images.image1'],['152',0])
+ const night=await compile({mode:'edit',prompt:'保持相同机位，只改变时段和灯光',width:1024,height:768,referenceImage:'input/day.webp',preserveStructure:true})
+ assert.deepEqual(night.workflow['151'].inputs.pixels,['133',0])
+ assert.equal(night.workflow['128:107'].inputs.denoise,.28)
 })

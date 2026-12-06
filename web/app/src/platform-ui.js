@@ -9,26 +9,27 @@ export function mountPlatform({ request, mutate, getProject, getIdentity, notify
   controls.className = 'platform-controls'
   controls.innerHTML = '<button type="button" data-open="outline">章节流程</button><button type="button" data-open="research">研究范围</button><button type="button" data-open="tasks">任务与成果</button><button type="button" data-open="chapters">章节生产</button>'
   container?.prepend(controls)
-  let dialog, panelProject, panelKind, ticket = 0, currentIdentity, admin, cache, busy = false, returnFocus
+  let dialog, panelProject, panelKind, ticket = 0, currentIdentity, admin, cache, busy = false, returnFocus, artifactPreview
   const selected = new Set(), flags = Object.fromEntries(Object.keys(conditions).map(key => [key, 'unknown']))
   const chapterDrafts = new Map()
   let chapterSelected = 'opportunity', chapterStatus = {}, chapterStage = 'production-plan'
   function close() {
     ticket++; panelProject = null; panelKind = null
+    artifactPreview?.close(); artifactPreview?.remove(); artifactPreview = undefined
     dialog?.close?.(); dialog?.remove(); dialog = undefined; returnFocus?.focus?.()
   }
   const active = id => getProject()?.id === id && panelProject === id && dialog?.isConnected
-  function begin(kind, title) {
+  function begin(kind, title, projectRequired = true) {
     const project = getProject()
-    if (!project?.id) { notify('请先创建或打开项目。'); return }
-    close(); returnFocus = document.activeElement; panelProject = project.id; panelKind = kind
+    if (!project?.id && projectRequired) { notify('请先创建或打开项目。'); return }
+    close(); returnFocus = document.activeElement; panelProject = projectRequired ? project.id : null; panelKind = kind
     dialog = document.createElement('dialog'); dialog.className = 'platform-dialog'; dialog.dataset.platformDialog = ''; dialog.setAttribute('aria-label', title)
-    dialog.innerHTML = `<div class="platform-heading"><div><span class="platform-eyebrow">${escape(project.name ?? '当前项目')}</span><h2>${escape(title)}</h2></div><button type="button" data-action="close" aria-label="关闭">×</button></div><p class="platform-message" role="status"></p><div class="platform-body">正在读取…</div>`
+    dialog.innerHTML = `<div class="platform-heading"><div><span class="platform-eyebrow">${escape(projectRequired ? project.name : '项目总览')}</span><h2>${escape(title)}</h2></div><button type="button" data-action="close" aria-label="关闭">×</button></div><p class="platform-message" role="status"></p><div class="platform-body">正在读取…</div>`
     document.body.append(dialog)
     if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '')
     dialog.querySelector('[data-action="close"]').onclick = close
     dialog.addEventListener('cancel', event => { event.preventDefault(); close() })
-    return project.id
+    return panelProject
   }
   const message = text => { if (dialog) dialog.querySelector('.platform-message').textContent = text }
   async function perform(fn) {
@@ -110,14 +111,29 @@ export function mountPlatform({ request, mutate, getProject, getIdentity, notify
     message([missing.length ? `所选范围涉及上游依赖：${missing.join('、')}；请确认是否需要加入，已有有效成果可由后端复用。` : '所选范围已检查。', unresolved.length ? `条件或依赖待补充：${unresolved.join('、')}。` : ''].join(' '))
     return result
   }
+  function openJobRecord(jobId) {
+    const job=getProject()?.jobs?.find(row=>row.id===jobId)
+    if(!job){notify('当前项目中尚未读到这项作业。');return}
+    if(!begin('agent-job','作业记录'))return
+    dialog.dataset.jobId=jobId
+    renderJobRecord(job)
+  }
+  function renderJobRecord(job) {
+    const body=dialog.querySelector('.platform-body')
+    const time=value=>value?new Date(value).toLocaleString('zh-CN',{hour12:false}):''
+    const facts=[['状态',labels[job.status]??'待查询'],['阶段',job.progress?.label],['开始',time(job.started_at)],['结束',time(job.finished_at)],['作业编号',job.id]]
+    body.innerHTML='<dl class="platform-agent-job">'+facts.filter(([,v])=>v).map(([k,v])=>`<dt>${escape(k)}</dt><dd>${escape(v)}</dd>`).join('')+'</dl>'
+  }
   async function openTasks() {
+    if (!getProject()?.id) return openArchivedArtifacts()
     const id = begin('tasks', '任务与成果'); if (!id) return
     renderTasks()
     try { const artifacts = await request(`/projects/${id}/artifacts`); if (active(id)) renderArtifacts(artifacts) } catch (error) { if (active(id)) message(error.message) }
   }
   function renderTasks() {
     const rows = [...(getProject()?.jobs ?? [])].reverse()
-    dialog.querySelector('.platform-body').innerHTML = `<div class="platform-task-list">${rows.map(job => `<article class="platform-task"><div><strong>${escape({ workflow:'阶段初稿', outline:'章节核对', research: '模块研究', report: '成果报告', chat: '项目问询', intake: '资料解读', confirm: '确认提案', annotations: '批注修订' }[job.kind] ?? '项目任务')}</strong><span>${escape(labels[job.status] ?? job.status)}</span>${['queued', 'running', 'cancelling'].includes(job.status) ? `<button type="button" data-cancel-job="${escape(job.id)}" ${job.status === 'cancelling' ? 'disabled' : ''}>取消任务</button>` : ''}</div><small>${escape(job.created_at ? new Date(job.created_at).toLocaleString('zh-CN') : '')}</small>${job.progress?.label&&['queued','running','cancelling'].includes(job.status)?`<p>${escape(job.progress.label)}</p>`:''}${job.error ? `<p>${escape(job.error)}</p>` : ''}${job.result?.limitations?.length ? `<p class="platform-limitation">${escape(job.result.limitations.join('；'))}</p>` : ''}${job.result ? job.kind==='workflow'?`<p>${escape(job.result.response||'阶段初稿已保存，请逐条审阅。')}</p>`:`<details><summary>查看执行结果</summary><pre>${escape(JSON.stringify(job.result, null, 2))}</pre></details>` : ''}</article>`).join('') || '<p>尚未提交任务，可先生成本轮初稿。</p>'}</div><h3>可下载成果</h3><p class="platform-description">初稿可随时下载，保留审阅状态、来源和缺口。</p><div data-artifacts>正在读取…</div><button type="button" data-action="assemble">汇编所选研究成果</button>`
+    dialog.querySelector('.platform-body').innerHTML = `<button type="button" data-open-archived-artifacts>已归档项目成果</button><h3>成果</h3><div data-artifacts>正在读取…</div><h3>任务记录</h3><div class="platform-task-list">${rows.map(job => `<article class="platform-task"><div><strong>${escape({ workflow:'阶段初稿', 'page-image-design':'整页生图与分层', outline:'章节核对', research: '模块研究', report: '成果报告', chat: '项目问询', intake: '资料解读', confirm: '确认提案', annotations: '批注修订' }[job.kind] ?? '项目任务')}</strong><span>${escape(labels[job.status] ?? job.status)}</span>${['queued', 'running', 'cancelling'].includes(job.status) ? `<button type="button" data-cancel-job="${escape(job.id)}" ${job.status === 'cancelling' ? 'disabled' : ''}>取消任务</button>` : ''}</div><small>${escape(job.created_at ? new Date(job.created_at).toLocaleString('zh-CN') : '')}</small>${job.progress?.label&&['queued','running','cancelling'].includes(job.status)?`<p>${escape(job.progress.label)}</p>`:''}${job.error ? `<p>${escape(job.error)}</p>` : ''}${job.result?.limitations?.length ? `<p class="platform-limitation">${escape(job.result.limitations.join('；'))}</p>` : ''}${job.result ? job.kind==='workflow'?`<p>${escape(job.result.response||'阶段初稿已保存，请逐条审阅。')}</p>`:`<details><summary>查看执行结果</summary><pre>${escape(JSON.stringify(job.result, null, 2))}</pre></details>` : ''}</article>`).join('') || '<p>尚未提交任务，可先生成本轮初稿。</p>'}</div><button type="button" data-action="assemble">汇编所选研究成果</button>`
+    dialog.querySelector('[data-open-archived-artifacts]').onclick = () => void openArchivedArtifacts()
     for (const button of dialog.querySelectorAll('[data-cancel-job]')) button.onclick = () => void perform(async () => {
       const id = panelProject; button.disabled = true
       await request(`/projects/${id}/jobs/${button.dataset.cancelJob}/cancel`, { method: 'POST', body: {} })
@@ -129,9 +145,55 @@ export function mountPlatform({ request, mutate, getProject, getIdentity, notify
       await mutate('reports', { mode: 'research-summary', moduleIds: saved.moduleIds }); message('已提交成果汇编，只使用已保存结果，不重新运行研究。')
     })
   }
+  async function openArchivedArtifacts() {
+    begin('archived-artifacts','已归档项目成果',false)
+    const generation = ticket
+    dialog.querySelector('.platform-body').innerHTML = '<div data-artifacts>正在读取…</div>'
+    try {
+      const artifacts = await request('/page-image-design/archived-artifacts')
+      if (ticket===generation) renderArtifacts(artifacts)
+    } catch (error) { if (ticket===generation) message(error.message) }
+  }
+  const artifactPath = id => panelKind === 'archived-artifacts' ? `/page-image-design/archived-artifacts/${id}` : `/projects/${panelProject}/artifacts/${id}`
   function renderArtifacts(artifacts) {
     const target = dialog?.querySelector('[data-artifacts]'); if (!target) return
-    target.innerHTML = (artifacts ?? []).map(a => {const visual=String(a.id).startsWith('workflow-visual-'),workflow=String(a.id).startsWith('workflow-'),status=a.kind==='client-report'?'对外汇报稿':visual?(a.stale||a.status==='stale'?'旧版 HTML 汇报页集':'HTML 汇报页集'):workflow?(a.stale||a.status==='stale'?'旧版初稿':a.status==='approved'?'阶段初稿 · 整稿已确认':a.status==='reviewed'?'阶段初稿 · 已审阅':'阶段初稿 · 待审阅'):(labels[a.status]??a.status??a.kind),format=a.kind==='client-report'?' PDF':workflow?/\.html$/iu.test(a.filename)?' HTML':/\.md$/iu.test(a.filename)?' Markdown':'':'';return `<div class="platform-artifact"><div><strong>${escape(a.filename)}</strong><small>${a.kind === 'generated-concept' ? 'AI 概念图 · ' : ''}${escape(status)}${a.bytes==null?'':' · '+Math.ceil(a.bytes/1024)+' KB'}</small></div><div>${/\.(md|txt|json)$/iu.test(a.filename) ? `<button type="button" data-preview-artifact="${escape(a.id)}">预览文字</button> ` : ''}<button type="button" data-artifact="${escape(a.id)}">下载${format}</button></div></div>`}).join('') || '<p>暂无成果。生成本轮初稿后，可下载 HTML 或 Markdown。</p>'
+    target.innerHTML = (artifacts ?? []).map(a => {
+      const pageDesign = a.kind === 'page-image-design'
+      const visual = String(a.id).startsWith('workflow-visual-')
+      const workflow = String(a.id).startsWith('workflow-')
+      const stale = a.stale || a.status === 'stale'
+      const status = pageDesign ? '整页生图 · 单页 HTML · 待审阅'
+        : a.kind === 'client-report' ? '对外汇报稿'
+        : visual ? (stale ? '旧版 HTML 汇报页集' : 'HTML 汇报页集')
+        : workflow ? (stale ? '旧版初稿' : a.status === 'approved' ? '阶段初稿 · 整稿已确认' : a.status === 'reviewed' ? '阶段初稿 · 已审阅' : '阶段初稿 · 待审阅')
+        : (labels[a.status] ?? a.status ?? a.kind)
+      const format = pageDesign ? ' HTML' : a.kind === 'client-report' ? ' PDF'
+        : workflow ? (/\.html$/iu.test(a.filename) ? ' HTML' : /\.md$/iu.test(a.filename) ? ' Markdown' : '') : ''
+      const preview = pageDesign ? `<button type="button" data-preview-page-design="${escape(a.id)}">预览成果</button> `
+        : /\.(md|txt|json)$/iu.test(a.filename) ? `<button type="button" data-preview-artifact="${escape(a.id)}">预览文字</button> ` : ''
+      return `<div class="platform-artifact"><div><strong>${escape(pageDesign ? a.title : a.filename)}</strong><small>${a.kind === 'generated-concept' ? 'AI 概念图 · ' : ''}${escape(status)}${a.projectName?' · '+escape(a.projectName):''}${a.bytes==null?'':' · '+Math.ceil(a.bytes/1024)+' KB'}</small></div><div>${preview}<button type="button" data-artifact="${escape(a.id)}">下载${format}</button></div></div>`
+    }).join('') || '<p>暂无成果。</p>'
+    for (const button of target.querySelectorAll('[data-preview-page-design]')) button.onclick = () => void perform(async () => {
+      const generation = ticket
+      const file = await request(artifactPath(button.dataset.previewPageDesign), { download: true })
+      const html = await file.blob.text()
+      if (ticket!==generation) return
+      artifactPreview?.close()
+      const preview = document.createElement('dialog')
+      preview.className = 'platform-dialog platform-page-preview'
+      preview.setAttribute('aria-label','成果预览')
+      preview.innerHTML = '<div class="platform-heading"><h2>成果预览</h2><button type="button" aria-label="关闭预览">×</button></div><iframe sandbox="" title="整页设计成果"></iframe>'
+      preview.querySelector('iframe').srcdoc = html
+      preview.querySelector('button').onclick = () => preview.close()
+      preview.addEventListener('close', () => {
+        preview.remove()
+        if (artifactPreview===preview) artifactPreview=undefined
+        if (button.isConnected) button.focus()
+      }, {once:true})
+      artifactPreview = preview
+      document.body.append(preview)
+      preview.showModal()
+    })
     for (const button of target.querySelectorAll('[data-preview-artifact]')) button.onclick = () => void perform(async () => {
       const id = panelProject, file = await request(`/projects/${id}/artifacts/${button.dataset.previewArtifact}`, { download: true })
       const content = await file.blob.text()
@@ -140,13 +202,20 @@ export function mountPlatform({ request, mutate, getProject, getIdentity, notify
       if (!preview?.hasAttribute('data-preview-content')) { preview = document.createElement('pre'); preview.dataset.previewContent = ''; preview.className = 'platform-artifact-preview'; button.closest('.platform-artifact').after(preview) }
       preview.textContent = content.length > 200000 ? content.slice(0, 200000) + '\n\n预览已截断，请下载完整文件。' : content
     })
-    for (const button of target.querySelectorAll('[data-artifact]')) button.onclick = () => void perform(()=>downloadArtifact(panelProject,button.dataset.artifact))
+    for (const button of target.querySelectorAll('[data-artifact]')) button.onclick = () => void perform(async () => {
+      const generation = ticket
+      const file = await request(artifactPath(button.dataset.artifact), { download:true })
+      if (ticket===generation) saveArtifact(file)
+    })
+  }
+  function saveArtifact(file) {
+    const url = URL.createObjectURL(file.blob), anchor = document.createElement('a')
+    anchor.href = url; anchor.download = file.filename; anchor.click()
+    setTimeout(() => URL.revokeObjectURL(url),1000)
   }
   async function downloadArtifact(projectId,artifactId){
     const file=await request(`/projects/${projectId}/artifacts/${artifactId}`,{download:true})
-    if(getProject()?.id!==projectId)return
-    const url=URL.createObjectURL(file.blob),anchor=document.createElement('a')
-    anchor.href=url;anchor.download=file.filename;anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
+    if(getProject()?.id===projectId)saveArtifact(file)
   }
   async function openChapters() {
     if(getProject()?.outline?.status!=='confirmed'){notify('请先确认章节流程，再准备章节成果。');openOutline();return}
@@ -214,13 +283,13 @@ export function mountPlatform({ request, mutate, getProject, getIdentity, notify
   controls.querySelector('[data-open="tasks"]').onclick = () => void openTasks()
   controls.querySelector('[data-open="chapters"]').onclick = () => void openChapters()
   return {
-    openResearch, openTasks, downloadArtifact,
+    openResearch, openTasks, openJobRecord, downloadArtifact,
     async authenticated() {
       try { const identity = await getIdentity(); if (currentIdentity?.id === identity.id && currentIdentity?.role === identity.role) return
         currentIdentity = identity; admin?.dispose(); admin = mountAdmin({ request, notify, container, identity })
       } catch { admin?.dispose(); currentIdentity = null }
     },
-    onState(project) { if (panelProject && project?.id !== panelProject) close(); else if (panelKind === 'tasks') { renderTasks(); const id = panelProject; void request(`/projects/${id}/artifacts`).then(a => { if (active(id)) renderArtifacts(a) }).catch(error => message(error.message)) } },
+    onState(project) { if (panelProject && project?.id !== panelProject) close(); else if (panelKind === 'agent-job') { const row=project.jobs?.find(j=>j.id===dialog.dataset.jobId);if(row)renderJobRecord(row) } else if (panelKind === 'tasks') { renderTasks(); const id = panelProject; void request(`/projects/${id}/artifacts`).then(a => { if (active(id)) renderArtifacts(a) }).catch(error => message(error.message)) } },
     reset: close,
     dispose() { close(); controls.remove(); admin?.dispose() },
   }

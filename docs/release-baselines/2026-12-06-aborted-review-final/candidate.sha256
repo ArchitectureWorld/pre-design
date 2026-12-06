@@ -1,0 +1,7 @@
+e3903a9ccaa29eaaac6061873e1afec5b36be834f5f7dd42c963bba296cbff63  candidate/web/app/src/server.mjs
+3ddb53e6cef38d3e76567381d631d136cb28ca42f89b6ec0dae3bca3108b83de  candidate/web/app/src/section-agent-store.mjs
+863f57e817fc1cca5167b09516cff4d1dfff79f234dff0bf65b1b4103211b932  candidate/web/app/src/section-recovery-source.mjs
+cd817599387b5f14bbbc1a25759ed76ea3e78c21a0f796fc0a88eb42201933d7  candidate/web/app/src/section-agents.mjs
+76e06cfa2f773b09f2a5b18b83344db1403871382cabf2a8b7ca1c316ea0f2b0  candidate/web/worker/runtime.mjs
+d8cff94a32368d8a9c0d429dd4e666b20c9358a7c03ad644a8e3def47dcef906  candidate/web/worker/section-attempt-replay.mjs
+d18610abe4dbcfd9b9c2d94f5e2ae7467bf945a08a30144359169c0f9d850f0a  candidate/web/worker/aborted-review-proof.mjs

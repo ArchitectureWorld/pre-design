@@ -1,6 +1,6 @@
 import {fail,packageDigest} from './contract.mjs'
 import {renderNativeDocument} from './render.mjs'
-export async function prepareLayoutPreview({actor,p,state,b,library,resolveLayoutAssets,requireReviewed=false,connection}){
+export async function prepareLayoutPreview({actor,p,state,b,library,resolveLayoutAssets,requireReviewed=false,connection,generated}){
   const draft=state.current
   if(!draft||draft.stale||draft.id!==b.draftId)throw fail('稿件已更新，请重新选择页脚本。',409)
   const pages=draft.flow.flatMap(chapterId=>draft.blocks.filter(block=>block.chapterId===chapterId).flatMap(block=>(block.items??[]).map(item=>({
@@ -23,5 +23,6 @@ export async function prepareLayoutPreview({actor,p,state,b,library,resolveLayou
   }
   if(b.expectedRevision!==undefined&&config.revision!==b.expectedRevision)throw fail('版式配置已变化，请重新核对。',409)
   const rendered=await resolveLayoutAssets(library.compilePages([page],config),p,connection)
+  if(generated&&Object.keys(generated).length)for(const row of rendered)row.nativeAssets={...row.nativeAssets,generated}
   return {html:renderNativeDocument(rendered,{title:page.item.title}),draftId:draft.id,pageId:page.id,bindingRevision:config.revision,identity:{actorId:actor.id,projectId:p.id,draftHash:packageDigest(draft),configHash:packageDigest(config),renderedHash:packageDigest(rendered)}}
 }

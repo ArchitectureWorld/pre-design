@@ -1,0 +1,21 @@
+--- store.mjs
++++ store.mjs
+@@ -42,8 +42,17 @@
+  const p=job?.payload,s=sourceJob?.payload,r=p?.sectionRecovery,stopped=r?.stopped
+  const resumedStop=sourceJob?.status==='cancelled'&&stopped?.reason==='aborted'&&!!stopped.authorizedBy&&
+   stopped.attemptId===p.resumeStoppedAttempt&&sha256.test(stopped.transcriptHash)&&stopped.sessionId==='section-research-'+p.resumeStoppedAttempt
++ const review=r?.stoppedReview,reviewAttempt=p?.retryAbortedReviewAttempt
++ const resumedReview=sourceJob?.status==='cancelled'&&p?.acknowledgePriorUsageUncertain===true&&
++  p?.projectSourceOnly===true&&s?.projectSourceOnly===true&&p?.sectionResearchOnly===true&&s?.sectionResearchOnly===true&&
++  !p.generatePresentation&&!s.generatePresentation&&!p.publicResearch&&!s.publicResearch&&!p.policyResearch&&!s.policyResearch&&
++  typeof reviewAttempt==='string'&&/^[0-9a-f-]{36}$/.test(reviewAttempt)&&review?.attemptId===reviewAttempt&&
++  review.sessionId==='section-review-'+reviewAttempt&&review.outcome==='aborted_without_verdict'&&
++  review.accounting==='uncertain'&&review.authorization==='none'&&typeof review.authorizedBy==='string'&&!!review.authorizedBy&&
++  review.reviewCount===2&&!!review.candidateId&&sha256.test(review.candidateHash)&&sha256.test(review.archiveHash)&&sha256.test(review.promptHash)&&
++  Number.isInteger(review.dispatchCount)&&review.dispatchCount>=1&&review.dispatchCount<=3&&p.recoverSectionRunJobId===sourceJob.id
+  if(job?.kind!=='workflow'||sourceJob?.kind!=='workflow'||!s||!r||job.id===sourceJob.id||r.jobId!==sourceJob.id
+-   ||(!resumedStop&&!['failed','partial'].includes(sourceJob.status))||p.sectionAgents!==true||s.sectionAgents!==true
++   ||(!resumedStop&&!resumedReview&&!['failed','partial'].includes(sourceJob.status))||p.sectionAgents!==true||s.sectionAgents!==true
+    ||!sha256.test(p.sectionContractHash)||!sha256.test(s.sectionContractHash)||r.contractHash!==s.sectionContractHash||!sha256.test(s.inputFingerprint)
+    ||s.inputFingerprint!==p.inputFingerprint||!sha256.test(s.outlineInputHash)||s.outlineInputHash!==p.outlineInputHash
+    ||!Number.isSafeInteger(s.outlineVersion)||p.outlineVersion!==s.outlineVersion||p.baseRevision!==s.baseRevision

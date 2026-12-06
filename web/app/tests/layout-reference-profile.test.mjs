@@ -39,3 +39,12 @@ test('观察依据不能更名为直接提取结论，封面观察不能充作�
  p.rules=[];p.archetypes[0].pageType='cover'
  assert.throws(()=>validateReferenceProfile(p,{inventory,observations}),e=>e.code==='REFERENCE_PROFILE_INVALID')
 })
+test('结构化素材风格从数据库读回后仍匹配同一事实，实质变化仍拒绝',()=>{
+ const facts=structuredClone(observations)
+ Object.assign(facts[0].pages[0].facts[0],{property:'media-palette',value:{accent:'#232323',dominant:'#252525'}})
+ const profile=profileFixture()
+ profile.rules=[{id:'media-rule',property:'media-palette',value:{dominant:'#252525',accent:'#232323'},provenance:'observed',evidenceIds:['evidence-1']}]
+ assert.equal(validateReferenceProfile(profile,{inventory,observations:facts}).rules.length,1)
+ profile.rules[0].value.accent='#ffffff'
+ assert.throws(()=>validateReferenceProfile(profile,{inventory,observations:facts}),{code:'REFERENCE_PROFILE_INVALID'})
+})

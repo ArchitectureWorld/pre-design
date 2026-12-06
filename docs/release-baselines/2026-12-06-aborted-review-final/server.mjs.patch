@@ -1,0 +1,65 @@
+--- web/app/src/server.mjs
++++ web/app/src/server.mjs
+@@ -67,6 +67,7 @@
+ import {makeCopyPlan,applyCopyPlan} from './source-only-copy.mjs'
+ import {scopedEditorialPlan,applyScopedEditorial} from './source-only-editorial.mjs'
+ import {createWorkflowVisualMedia} from './workflow-visual-media.mjs'
++import {stoppedReviewSource} from './section-recovery-source.mjs'
+ import {readFrozenReviewFrame,proveFrozenReviewArchive} from './frozen-checkpoint-review.mjs'
+ import {workflowStructureReceipt,workflowFingerprint,workflowTargets} from './workflow-contract.mjs'
+ import {verifyAnnotationTarget} from './annotation-target.mjs'
+@@ -1431,6 +1432,12 @@
+               !!body.policyResearch||(body.publicEvidence??[]).length))
+             throw fail(409,'续跑仅可使用已冻结的项目原件。')
+           if(body.retryScopeFormatTask&&body.generatePresentation!==true)throw fail(409,'范围复核补审只能承接同一图文流程。')
++          const abortedReview=body.retryAbortedReviewAttempt?await stoppedReviewSource(db,p.id,body.recoverSectionRunJobId,body.retryAbortedReviewAttempt):null
++          if(body.retryAbortedReviewAttempt&&(!abortedReview||body.acknowledgePriorUsageUncertain!==true||
++             abortedReview.policySnapshot?.revision!==(await platform.getPolicy()).revision))
++            throw fail(409,'原审核未明确中止、候选或模型策略已变更，或尚未确认前次用量未知。')
++          const abortedReviewProof=abortedReview?await workers.stoppedReviewProof(p,abortedReview,abortedReview.policySnapshot):null
++          if(abortedReview&&!abortedReviewProof)throw fail(409,'未核实原次中止，不能重复提交。')
+           const scopeFormat=body.retryScopeFormatTask?await readScopeFormatRetry(db,p.id,body.recoverSectionRunJobId,body.retryScopeFormatTask,maxSectionRoleAttempts):null
+           if(body.retryScopeFormatTask&&!scopeFormat)throw Object.assign(fail(409,'原范围复核格式错误、证据或剩余审核次数已变化。'),{code:'SECTION_RECOVERY_MISMATCH'})
+           if(scopeFormat)scopeFormatOriginal=scopeFormat.payload
+@@ -1444,7 +1451,7 @@
+             await proveRequestedArchivedResearch(db,workers,p,body.recoverSectionRunJobId,body.recoverArchivedResearchTask):body.retryTechnicalReviewTask?
+             await sectionAgents.proveTechnicalReviewRequest(workers,p,body.recoverSectionRunJobId,body.retryTechnicalReviewTask):body.recoverArchivedReviewTask?
+             await sectionAgents.proveArchivedReviewRequest(workers,p,body.recoverSectionRunJobId,body.recoverArchivedReviewTask):body.resumeStoppedAttempt?await stoppedResearchSource(db,p.id,body.recoverSectionRunJobId,body.resumeStoppedAttempt):body.recheckScope?await scopeRecheckSource(db,p.id,body.recoverSectionRunJobId,body.recheckScope.taskId):body.authorizeReviewRevision?await authorizedSectionReviewRevisionSource(db,p.id,body.recoverSectionRunJobId,body.authorizeReviewRevision,!!body.consistencyRevision):
+-            await sectionRecoverySource(db,p.id,body.recoverSectionRunJobId)
++            abortedReview??await sectionRecoverySource(db,p.id,body.recoverSectionRunJobId)
+           const prior=source?.payload
+           if(body.retryOutputLimitedReviewTask&&(!!source?.binding?.sourceOnly!==sourceOnlyOutputRetry))
+             throw fail(409,'输出限额补审与原任务来源范围不同。')
+@@ -1477,6 +1484,10 @@
+           const newReview=source.incompleteReview?await verifiedIncompleteReview(workers,p,source.incompleteReview):null
+           body.sectionRecovery={...(scopeFormat?{scopeFormatRetry:{...scopeFormat.binding,authorizedBy:req.user.id}}:{}),...(source.archiveIdentityReplay?{archiveIdentityReplay:{...source.archiveIdentityReplay,authorizedBy:req.user.id}}:{}),...(source.binding?{outputLimitReview:{...source.binding,authorizedBy:req.user.id}}:{}),...(source.publicEvidenceRetry?{publicEvidenceRetry:{...source.publicEvidenceRetry,authorizedBy:req.user.id}}:{}),...(source.restoredIndependentReview?{restoredIndependentReview:{...source.restoredIndependentReview,authorizedBy:req.user.id}}:{}),...(source.savedTechnicalReview?{savedTechnicalReview:{...source.savedTechnicalReview,authorizedBy:req.user.id}}:{}),...(source.archivedResearchEnvelope?{archivedResearchEnvelope:{...source.archivedResearchEnvelope,authorizedBy:req.user.id}}:{}),...(source.technicalReviewRetry?{technicalReviewRetry:{...source.technicalReviewRetry,authorizedBy:req.user.id}}:{}),...(source.archivedReviewEnvelope?{archivedReviewEnvelope:{...source.archivedReviewEnvelope,authorizedBy:req.user.id}}:{}),...(source.reportArchiveJobId?{reportArchiveJobId:source.reportArchiveJobId,reportEditingSources:source.reportEditingSources}:{}),...(newReview?{newReview}:{}),...(body.sectionConfirmation?{confirmedTask:body.sectionConfirmation.taskId,confirmedBy:req.user.id,previousScopes:prior.scopedResearch??null}:{}),...(source.scopedAnswer?{scopedAnswer:source.scopedAnswer}:{}),...(body.resumeStoppedAttempt?{stopped:{...await workers.stoppedSectionProof(p,body.resumeStoppedAttempt),taskId:source.taskId,authorizedBy:req.user.id}}:{}),...(body.recheckScope?{recheckTask:body.recheckScope.taskId,previousScopes:prior.scopedResearch??null}:{}),jobId:source.id,contractHash:prior.sectionContractHash,...(body.authorizeReviewRevision?
+             {authorizedReviewRevision:{...source.authorizedReviewRevision,authorizedBy:req.user.id}}:{})}
++          if(abortedReview){
++            body.sectionRecovery.stoppedReview={...abortedReviewProof,candidateId:abortedReview.candidateId,reviewCount:abortedReview.reviewCount,authorizedBy:req.user.id}
++            sourcePolicy=abortedReview.policySnapshot
++          }
+           sectionSourceRevision=Number(source.revision)
+           if(sourceOnlyGapRepair)sourcePolicy=(await query('SELECT policy_snapshot FROM jobs WHERE id=$1 AND project_id=$2',[source.id,p.id]))[0]?.policy_snapshot
+           else if(scopeFormat||source.binding||source.technicalReviewRetry||body.continueUntouchedDependencies||source.publicEvidenceRetry||source.archiveIdentityReplay||source.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION)sourcePolicy=source.policySnapshot
+@@ -1536,7 +1547,7 @@
+       const paid = kind !== 'confirm' && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
+       const required = kind==='workflow'&&body.sectionAgents ? (body.sectionResearchOnly?['text','vision']:['parent','text','vision']) : kind === 'page-image-design'||kind==='workflow'&&body.sitePlan?.some(point=>point.references?.length&&!point.observation) ? ['parent','vision'] : kind === 'research' ? ['parent', 'text', 'web'] : kind === 'report' ? reportModelRoles(reportSelection) : ['parent']
+       const policy = paid ? await platform.snapshotPolicy(required) : sourcePolicy??null
+-      if((sourceOnlyGapRepair||body.sectionRecovery?.scopeFormatRetry||body.sectionRecovery?.archiveIdentityReplay||body.sectionRecovery?.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION||body.sectionRecovery?.frozenReview||body.sectionRecovery?.outputLimitReview||body.sectionRecovery?.technicalReviewRetry||body.continueUntouchedDependencies||body.sectionRecovery?.publicEvidenceRetry)&&!isDeepStrictEqual(policy,sourcePolicy))
++      if((sourceOnlyGapRepair||body.sectionRecovery?.scopeFormatRetry||body.sectionRecovery?.archiveIdentityReplay||body.sectionRecovery?.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION||body.sectionRecovery?.frozenReview||body.sectionRecovery?.stoppedReview||body.sectionRecovery?.outputLimitReview||body.sectionRecovery?.technicalReviewRetry||body.continueUntouchedDependencies||body.sectionRecovery?.publicEvidenceRetry)&&!isDeepStrictEqual(policy,sourcePolicy))
+         throw Object.assign(fail(409,'模型策略快照已变化，不可执行原候选的技术补审。'),{code:'SECTION_RECOVERY_POLICY'})
+       if(body.sectionRecovery&&policy?.revision!==sectionSourceRevision)throw Object.assign(fail(409,'模型策略已变更，请从新策略启动逐节研究。'),{code:'SECTION_RECOVERY_POLICY'})
+       if(kind==='workflow'&&!body.resumeLayoutJobId){
+@@ -1715,6 +1726,12 @@
+       !b.recoverArchivedReviewTask&&!b.recoverArchivedResearchTask&&!b.retryTechnicalReviewTask,'限定缺项返修只能承接同一项目资料与独立审核').refine(b=>!b.reviewRestoredResearchTask||!!b.recoverSectionRunJobId&&!b.recoverSavedTechnicalReviewTask&&!b.recoverArchivedReviewTask&&!b.recoverArchivedResearchTask&&!b.retryTechnicalReviewTask&&!b.publishedReview&&!b.resumeSectionRunJobId,'只可单独审核一个已恢复且待审的研究候选').refine(b=>!b.recoverSavedTechnicalReviewTask||!!b.recoverSectionRunJobId&&!b.recoverArchivedReviewTask&&!b.retryTechnicalReviewTask&&
+       !b.recoverArchivedResearchTask&&!b.publishedReview&&!b.resumeSectionRunJobId,'只可回放明确指定的一节原审查').refine(b=>!b.recoverArchivedResearchTask||!!b.recoverSectionRunJobId&&!b.recoverArchivedReviewTask&&!b.retryTechnicalReviewTask&&!b.publishedReview&&!b.resumeSectionRunJobId,'只可选择同一已冻结流程的一个原签名研究').refine(b=>!(b.recoverArchivedReviewTask&&b.retryTechnicalReviewTask),'请选择一种原审核恢复方式').refine(b=>!(b.recoverArchivedReviewTask||b.retryTechnicalReviewTask)||!!b.recoverSectionRunJobId&&!b.publishedReview&&!b.resumeSectionRunJobId,'只可选择同一已冻结流程的一个原签名审核').refine(b=>!b.publishedReview||!b.resumeSectionRunJobId&&!b.recoverSectionRunJobId,'新一轮选节核查不能同时恢复旧作业').refine(b=>!b.resumeSectionRunJobId||!b.recoverSectionRunJobId,'请选择一种恢复来源').parse(req.body),
+     sectionResearchOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true}))
++  app.post('/api/projects/:id/workflow/review-after-abort',req=>{
++    requireAdmin(req)
++    const body=base.extend({outlineVersion:z.number().int().positive(),recoverSectionRunJobId:idSchema,
++      retryAbortedReviewAttempt:idSchema,acknowledgePriorUsageUncertain:z.literal(true)}).strict().parse(req.body)
++    return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionResearchOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
++  })
+   app.post('/api/projects/:id/workflow/site-design',req=>enqueue(req,'workflow',
+     base.extend({baseDraftId:idSchema,outlineVersion:z.number().int().positive(),sitePoints:siteDesignPoints,reuseSiteScript:z.literal(true).optional(),resumeSiteJobId:idSchema.optional()}).parse(req.body)))
+   app.post('/api/projects/:id/workflow/checkpoint-review',req=>{

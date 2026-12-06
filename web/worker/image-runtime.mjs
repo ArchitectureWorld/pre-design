@@ -1,7 +1,7 @@
 import { FLUX3_IMAGE_CONFIG } from '../app/src/service-defaults.mjs'
 import { researchError } from '../app/src/research-contract.mjs'
 
-export function materializeImageRuntime(policy, credentials = {}, { required = false } = {}) {
+export function materializeImageRuntime(policy, credentials = {}, { required = false, requiresCompanion = true } = {}) {
   const fail = (code, reason) => {
     if (required) throw researchError(code, reason, 503)
     return { imageAvailability: { status: 'not_ready', code, reason }, imageBackend: null, env: {} }
@@ -13,10 +13,10 @@ export function materializeImageRuntime(policy, credentials = {}, { required = f
   }
   const companionRef = policy.routes.imageLlm?.primary
   const companion = policy.models.find(row => row.provider === companionRef?.provider && row.model === companionRef?.model)
-  if (!companion || companion.status !== 'verified' || !companion.capabilities.text || !companion.capabilities.tools) {
+  if (requiresCompanion && (!companion || companion.status !== 'verified' || !companion.capabilities.text || !companion.capabilities.tools)) {
     return fail('IMAGE_COMPANION_NOT_READY', '生图配套 LLM 尚未配置或未通过工具能力验证。')
   }
-  if (policy.routes.imageLlm.fallbacks.length) return fail('IMAGE_COMPANION_FALLBACK_UNSUPPORTED', '本版生图只使用已选配套 LLM；请清空其备用链，避免出图结果未知后换模型重复提交。')
+  if (requiresCompanion && policy.routes.imageLlm.fallbacks.length) return fail('IMAGE_COMPANION_FALLBACK_UNSUPPORTED', '本版生图只使用已选配套 LLM；请清空其备用链，避免出图结果未知后换模型重复提交。')
   const model = policy.models.find(row => row.provider === 'Comfyui-PIC' && row.model === 'Klein'), config = model?.imageConfig
   if (model?.status !== 'verified') return fail('IMAGE_POLICY_NOT_READY', 'Flux3 图像服务尚未验证。')
   if (!config || ['modelFile', 'textToImageWorkflow', 'referenceImageWorkflow'].some(key => config[key] !== FLUX3_IMAGE_CONFIG[key])) {

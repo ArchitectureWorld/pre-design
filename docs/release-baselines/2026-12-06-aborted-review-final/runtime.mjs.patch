@@ -1,0 +1,19 @@
+--- web/worker/runtime.mjs
++++ web/worker/runtime.mjs
+@@ -1,7 +1,7 @@
+ import {readDossierReplay} from '../app/src/dossier/replay-transcript.mjs'
+ import {runLayoutReference} from './layout-reference-runner.mjs'
+ import {runSectionAgent} from './section-agent-runner.mjs'
+-import {replaySectionAttempt,stoppedSectionProof} from './section-attempt-replay.mjs'
++import {replaySectionAttempt,stoppedSectionProof,stoppedReviewProof} from './section-attempt-replay.mjs'
+ import { DeepSeekHarness } from '@deepseek-ai/dsh-sdk-client'
+ import { MAX_PROJECT_EVIDENCE_CHILDREN } from './project-dsh-child-limit.mjs'
+ import { parse } from 'yaml'
+@@ -448,6 +448,7 @@
+   }
+   runLayoutReference(input){return runLayoutReference(this,input)}
+   replaySectionAttempt(project,options) { return replaySectionAttempt(this.config.privateRoot,project,options,workflowTerminalResponse) }
++  stoppedReviewProof(project,expected,policy){return stoppedReviewProof(this.config.privateRoot,project,expected,policy)}
+   stoppedSectionProof(project,attemptId){return stoppedSectionProof(this.config.privateRoot,project,attemptId)}
+   runSectionAgent(project, options) { return runSectionAgent(this, project, options, workflowTerminalResponse) }
+   async closeAll() {

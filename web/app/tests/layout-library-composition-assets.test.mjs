@@ -13,7 +13,7 @@ test('多图原件逐一按项目核验并保持顺序；任一越权图片使�
  const files=[]
  for(const [index,background]of ['#334466','#886644'].entries()){
   const id=randomUUID(),path=join(workspace,'原始资料',`image-${index}.png`),bytes=await sharp({create:{width:80+index*20,height:60,channels:3,background}}).png().toBuffer()
-  await writeFile(path,bytes);files.push({id,path,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),image:{width:80+index*20,height:60}})
+  await writeFile(path,bytes);files.push({id,path,filename:`image-${index}.png`,bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),image:{width:80+index*20,height:60}})
  }
  const resolver=createLayoutAssetResolver({query:async(_query,[project,id])=>({rows:project==='owner'?files.filter(f=>f.id===id):[]})})
  const page={id:'mix',item:{figures:files.map((f,i)=>({materialId:f.id,caption:`合成图${i+1}`})),table:{columns:['对象','数量'],rows:[['设施','2']]}}}

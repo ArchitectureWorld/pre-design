@@ -51,9 +51,25 @@ export function createLayoutConversations(db,library,uploads){
   const retryTurn=input.retrySourceJobId?history.find(row=>row.id===input.retrySourceJobId):null
   if(input.retrySourceJobId&&!retryTurn)throw fail('重试来源不属于当前会话。',409)
   const retained=(retryTurn??history.at(-1))?.payload??{},contractOptions={}
-  for(const key of ['referenceWorkflowVersion','prototypeContractVersions','referenceComponentVersion','referencePrototypeMappingPolicy','referenceComponentSelection','referenceTitleReuseVersion','referenceContentFitPolicyVersion','referenceImagePlacementVersion','referenceVisualSemanticsVersion','referenceEmphasisCandidateVersion','referenceProjectSourceVersion','referenceDerivedSpecVersion','referenceDecorationVersion'])if(retained[key]!==undefined)contractOptions[key]=structuredClone(retained[key])
+  for(const key of ['referenceAuthorityVersion','referenceWorkflowVersion','referencePageLayoutVersion','referencePageLayoutPages','prototypeContractVersions','referenceComponentVersion','referencePrototypeMappingPolicy','referenceComponentSelection','referenceTitleReuseVersion','referenceContentFitPolicyVersion','referenceImagePlacementVersion','referenceVisualSemanticsVersion','referenceEmphasisCandidateVersion','referenceProjectSourceVersion','referenceDerivedSpecVersion','referenceDecorationVersion'])if(retained[key]!==undefined)contractOptions[key]=structuredClone(retained[key])
+  if(!retryTurn&&referencePipeline==='native-v3'&&referenceAnalysisRequired)contractOptions.referenceAuthorityVersion=1
   if(history.length&&referenceAnalysisRequired&&!retryTurn)contractOptions.referencePrototypeMappingPolicy='matching-archetypes'
   if(!history.length&&referencePipeline==='native-v3'&&files.some(isDocument))contractOptions.referenceComponentVersion=2
+  if(input.referenceExtraction==='pages'){
+   if(history.length||referencePipeline!=='native-v3')throw fail('逐页复刻请从新会话开始。',409,'REFERENCE_PAGE_LAYOUT_INVALID')
+   contractOptions.referencePageLayoutVersion=1
+   if(input.pageLayoutPages)contractOptions.referencePageLayoutPages=[...input.pageLayoutPages].sort((a,b)=>a-b)
+  }
+  if(input.pageLayoutPages&&input.referenceExtraction!=='pages')throw fail('仅逐页复刻可指定页码。',409,'REFERENCE_PAGE_LAYOUT_INVALID')
+  if(contractOptions.referencePageLayoutVersion===1){
+   const [document]=referenceFiles
+   const count=document?.pageCount??document?.imageCount
+   if(referenceFiles.length!==1||!document?.hasImages||!Number.isSafeInteger(count)||count<1||count>24||
+     input.referenceExtraction==='components'||input.componentPages!==undefined)throw fail('逐页复刻需要一份有页面图像、最多24页的参考文档。',409,'REFERENCE_PAGE_LAYOUT_INVALID')
+   const selected=contractOptions.referencePageLayoutPages
+   if(selected&&(new Set(selected).size!==selected.length||selected.some(n=>n>count)))throw fail('逐页复刻的页码重复或超出来源。',409,'REFERENCE_PAGE_LAYOUT_INVALID')
+   delete contractOptions.referenceComponentVersion
+  }
   if(input.referenceVisualSemantics===true&&input.referenceExtraction!=='components')throw fail('视觉语义试用仅用于新会话逐组件提取。',409,'REFERENCE_VISUAL_SEMANTICS_SELECTION_INVALID')
   if(input.referenceExtraction==='components'){
    if(history.length||referencePipeline!=='native-v3')throw fail('逐组件提取请新建会话，现有任务不会自动改版本。',409,'REFERENCE_COMPONENT_SELECTION_INVALID')
@@ -69,7 +85,7 @@ export function createLayoutConversations(db,library,uploads){
   }else if(input.componentPages!==undefined)throw fail('页码选择仅用于显式逐组件提取。',409,'REFERENCE_COMPONENT_SELECTION_INVALID')
   const analysisTurn=history.findLast(row=>row.result?.analysis&&row.result.id===resource?.id&&row.result.version===resource?.version)
   return {...contractOptions,mode:'conversation',conversationId:input.conversationId??jobId,name,text:input.text||'请根据上传参考生成版式。',files,
-   referenceFiles,referenceIntent,referencePipeline,referenceScope,referenceFidelity,referenceAnalysisRequired,modelRole:referenceAnalysisRequired&&referenceFiles.some(f=>f.hasImages)?'vision':'parent',basePackage,providedPackage:!!input.package||history.at(-1)?.payload.providedPackage===true,
+   referenceFiles,referenceIntent:contractOptions.referencePageLayoutVersion===1?'structure':referenceIntent,referencePipeline,referenceScope,referenceFidelity,referenceAnalysisRequired,modelRole:referenceAnalysisRequired&&referenceFiles.some(f=>f.hasImages)?'vision':'parent',basePackage,providedPackage:!!input.package||history.at(-1)?.payload.providedPackage===true,
    baseAnalysis:analysisTurn?.result.analysis??null,
    baseResource:resource?{id:resource.id,version:resource.version,hash:resource.hash,ownerId:resource.ownerId}:null,
    selection:input.selection??null,

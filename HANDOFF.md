@@ -1,3 +1,12 @@
+## 2026-12-07: Canonical source on `main`
+
+The deployed 4320 Web source and the verified release history are consolidated here. The deployment host's local database, media, credentials, transcripts, temporary worktrees and private scenario ledger are deliberately not part of Git. The original release pointers remain recoverable in commit history. Keep verified development on `main`; record target site configuration locally and sync the code, not a live project export.
+
+- The official platform executes configured local DSH; use the established 4320 entry for real acceptance. Do not run GitHub Actions for production-project tests or substitute direct model calls.
+- This source includes the established section evidence/reviewer workflow, scoped draft continuation, audience-facing writing checks, formal prose focus layout and verified zero-model page-archive recovery. Recovery creates review drafts rather than granting approval. Existing project and deck versions stay private and are not modified by this source merge.
+- Preserve the local runtime's known working configuration. Use a reversible staging diff, local regression and service health verification for upgrades. Do not overwrite an independent source change with an older release snapshot. Private host/port details are deployment configuration, not a public repo default beyond the product's standard port.
+- See `docs/release-baselines/` for narrowly scoped release receipts and patch guards. Preserve explicit editorial scope, original citations and audience/working-note separation.
+
 > **R5.1 项目总档已集成（目标机待验收）：** 本地部署先读 [交接说明](docs/dossier-r5.1/DEPLOYMENT_HANDOFF.md)。不要重复运行旧压缩包安装器；本分支源码已接入总档。
 
 ## Current development: v2.1.0 milestone 3

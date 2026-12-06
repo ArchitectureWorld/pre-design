@@ -1,12 +1,17 @@
+import {readDossierReplay} from '../app/src/dossier/replay-transcript.mjs'
 import {runLayoutReference} from './layout-reference-runner.mjs'
+import {runSectionAgent} from './section-agent-runner.mjs'
+import {replaySectionAttempt,stoppedSectionProof,stoppedReviewProof} from './section-attempt-replay.mjs'
 import { DeepSeekHarness } from '@deepseek-ai/dsh-sdk-client'
+import { MAX_PROJECT_EVIDENCE_CHILDREN } from './project-dsh-child-limit.mjs'
 import { parse } from 'yaml'
-import { mkdir, readFile, writeFile, mkdtemp, rm, realpath } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, mkdtemp, rm, realpath, readdir, stat } from 'node:fs/promises'
 import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { request } from 'node:http'
 import { randomBytes, createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
+import { zstdDecompressSync } from 'node:zlib'
 import { setTimeout as delay } from 'node:timers/promises'
 import { validateSnapshot } from '../app/src/model-policy.mjs'
 import { validateResearchSelection, validateReportSelection, validateReportSnapshot, reportModelRoles, publicBusinessData, researchError } from '../app/src/research-contract.mjs'
@@ -23,14 +28,79 @@ const workerRoot = dirname(fileURLToPath(import.meta.url))
 const signature = value => createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex')
 const terminal = new Set(['completed','partial','cancelled','failed','unreviewed'])
 
-// Planning jobs already freeze the dossier, chapter choices, source discussion and user feedback.
-// Keep their DSH transcripts alongside the project, without replaying unrelated PDF tool results.
-function outlineSession(project) {
-  if (!project.outline_task_session) return null
+// This endpoint rejects full-capacity GLM reservations on bounded intake work.
+// Flash Lite needs its verified reasoning allowance to return complete structured output.
+function intakeOutputBudget(policy){
+  const route=policy.routes.parent
+  const cap=policy.models.find(m=>m.provider===route.primary?.provider&&m.model===route.primary?.model)?.maxOutputTokens
+  if(!cap||!route.fallbacks.length)return policy
+  const fallbacks=new Set(route.fallbacks.map(r=>r.provider+'\0'+r.model))
+  return {...policy,models:policy.models.map(m=>m.provider==='SenseNova'&&m.model==='glm-5.3'&&fallbacks.has(m.provider+'\0'+m.model)?
+    {...m,maxOutputTokens:Math.min(cap,m.maxOutputTokens??cap)}:m)}
+}
+
+// Frozen inputs let a read-only task start without carrying unrelated conversation turns.
+function readOnlyTaskSession(project) {
+  const kind=project.outline_task_session?'outline':project.workflow_task_session?'workflow':null
+  if(!kind)return null
   if (!project.read_only || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(project.task_id)) {
     throw researchError('OUTLINE_TASK_READ_ONLY', 'OUTLINE_TASK_READ_ONLY: 核对必须绑定有效的只读作业。', 409)
   }
-  return `${project.session_id}-outline-${project.task_id}`
+  return `${project.session_id}-${kind}-${project.task_id}`
+}
+
+// Recover only an explicit final text boundary. No arbitrary JSON extraction from prose.
+export function workflowTerminalResponse(result) {
+  const original = result.finalResponse
+  if (typeof original !== 'string' || Buffer.byteLength(original) > 240000) return original
+  const end = result.events?.findLast(event => event.type === 'turn/end')
+  if (end?.data?.reason?.kind !== 'completed') return original
+  const blocks = result.events.findLast(event => event.type === 'assistant/message')?.data?.message?.content
+  if (!Array.isArray(blocks) || blocks.some(block => block?.type !== 'reasoning' &&
+    (block?.type !== 'text' || typeof block.text !== 'string'))) return original
+  const textBlocks = blocks.filter(block => block.type === 'text')
+  if (blocks.at(-1)?.type !== 'text' || textBlocks.map(block => block.text).join('') !== original) return original
+
+  // Some models append a Markdown source recap to a single explicitly fenced object.
+  // Only ignore surrounding prose when it contains no other structured candidate.
+  const fenceCount = original.match(/\x60{3}/gu)?.length ?? 0
+  if(fenceCount===2){
+    const fenced=/(?:^|\r?\n)[ \t]*\x60{3}json[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\x60{3}[ \t]*(?=\r?\n|$)/iu.exec(original)
+    if(fenced){
+      const surrounding=[original.slice(0,fenced.index),original.slice(fenced.index+fenced[0].length)]
+      const plain=value=>value.replace(/\[[^\[\]\r\n]{1,240}\]\(https?:\/\/[^\s()<>]+\)/giu,'')
+        .replace(/\x60[A-Za-z][A-Za-z0-9._-]{0,60}\x60/gu,'')
+      const recap=surrounding[1].trim()
+      if((!recap||/^(?:---\s*)?#{1,4}[ \t]+(?:校验说明|来源核对|引用说明)[ \t]*$/mu.test(recap))
+        &&Buffer.byteLength(surrounding[0])<=2048&&Buffer.byteLength(surrounding[1])<=8192
+        &&surrounding.every(value=>!/[\x60{}\[\]<>]/u.test(plain(value)))){
+        try{
+          const candidate=JSON.parse(fenced[1])
+          if(candidate&&typeof candidate==='object'&&!Array.isArray(candidate))return fenced[1]
+        }catch{/* Preserve the original malformed reply for ordinary rejection. */}
+      }
+    }
+  }
+
+  let prefix, terminal
+  if (textBlocks.length === 2) {
+    [{text:prefix},{text:terminal}] = textBlocks
+  } else if (textBlocks.length === 1) {
+    const explicit = /^([^\x60{}\[\]]{1,512}?)\r?\n[ \t]*(\x60{3}json[ \t]*\r?\n[\s\S]+\r?\n\x60{3}|\{[\s\S]*\})$/u.exec(original.trim())
+    if (!explicit) return original
+    ;[,prefix,terminal] = explicit
+  } else return original
+
+  const message = prefix.trim()
+  if (!message || Buffer.byteLength(prefix) > 512 || !/\p{L}/u.test(message) ||
+      /^(?:null|true|false)$/u.test(message) || /[\x60{}\[\]<>]/u.test(message) ||
+      !/^[\p{L}\p{M}\p{N}\p{P}\p{Zs}\r\n\t+＝=&％%×]+$/u.test(message)) return original
+  const trimmed = terminal.trim()
+  const fenced = /^\x60{3}json[ \t]*\r?\n([\s\S]+)\r?\n\x60{3}$/u.exec(trimmed)
+  const candidate = (fenced?.[1] ?? trimmed).trim()
+  if (!candidate.startsWith('{') || !candidate.endsWith('}')) return original
+  try { JSON.parse(candidate) } catch { return original }
+  return fenced ? candidate : terminal // All schema, evidence and publication checks still run.
 }
 
 export class ProjectWorkers {
@@ -40,6 +110,7 @@ export class ProjectWorkers {
     this.snapshots = new Map()
     this.closing = new Map()
     this.active = new Set()
+    this.sectionRuns = new Map()
   }
   async configuration(snapshot, requiredRoles = ['parent'], options = {}) {
     const { settings, credentials } = this.config
@@ -58,6 +129,13 @@ export class ProjectWorkers {
     return { model, search }
   }
   async validateTaskConfiguration(snapshot, requiredRoles, options) { await this.configuration(snapshot, requiredRoles, options) }
+  async workflowImageClient(policy) {
+    // Report-page prompts come from the frozen script. They do not require a second LLM.
+    const credentials = this.config.credentials ? parse(await readFile(this.config.credentials, 'utf8')) : {}
+    const { imageBackend, env } = materializeImageRuntime(policy, credentials, {required:true, requiresCompanion:false})
+    const headers=imageBackend.credentialEnv?{Authorization:'Bearer '+env[imageBackend.credentialEnv]}:{}
+    return new ComfyUIClient({...imageBackend,headers})
+  }
   async availability(policy) {
     let credentials = {}
     if (this.config.credentials) { try { credentials = parse(await readFile(this.config.credentials, 'utf8')) } catch { /* Availability reports a missing explicit reference. */ } }
@@ -70,8 +148,8 @@ export class ProjectWorkers {
     signal?.throwIfAborted()
     const closing = this.closing.get(project.id)
     if (closing) return closing.then(() => this.open(project, snapshot, requiredRoles, signal))
-    const taskSession = outlineSession(project)
-    const previous = this.instances.get(project.id), key = signature({ snapshot, requiredRoles, readOnly:!!project.read_only, allowWebRead:!!project.allow_web_read, taskSession })
+    const taskSession = readOnlyTaskSession(project)
+    const previous = this.instances.get(project.id), key = signature({ snapshot, requiredRoles, readOnly:!!project.read_only, allowWebRead:!!project.allow_web_read, adminConcurrency:project.account_role==='admin', taskSession })
     if (previous && (snapshot === undefined || this.snapshots.get(project.id) === key)) return previous
     if (previous && this.active.has(project.id)) return Promise.reject(researchError('WORKER_TASK_BUSY', '项目已有运行中的模型任务。', 409))
     const pending = (async () => {
@@ -90,7 +168,8 @@ export class ProjectWorkers {
     const workspace = await realpath(project.workspace)
     if (workspace !== resolve(project.workspace)) throw researchError('WORKER_PROJECT_INVALID')
     const home = join(privateRoot, project.id)
-    const taskSession = outlineSession(project), sessionId = taskSession ?? project.session_id
+    const taskSession = readOnlyTaskSession(project), sessionId = taskSession ?? project.session_id
+    const blenderMcpCommand = project.account_role === 'admin' && !project.read_only ? process.env.PRE_WEB_BLENDER_MCP_COMMAND : undefined
     await mkdir(home, { recursive: true, mode: 0o700 })
     const { model: materialized, search } = await this.configuration(snapshot, requiredRoles)
     signal?.throwIfAborted()
@@ -115,9 +194,19 @@ export class ProjectWorkers {
     await writeFile(policyFile, JSON.stringify({ snapshot, classRoutes: materialized.classRoutes, classFallbacks: materialized.classFallbacks,
       imageBackend: materialized.imageBackend, imageAvailability: materialized.imageAvailability, searchPolicy: snapshot?.search, searchAvailability: search.availability }), { mode: 0o600 })
     await writeFile(patch, JSON.stringify([
+      // The host accepts positive safe integers. Use its full supported range
+      // for administrators; admission gets the role from the platform account.
+      { id: 'subagent', config: { maxActiveSubagents: project.account_role==='admin'?Number.MAX_SAFE_INTEGER:MAX_PROJECT_EVIDENCE_CHILDREN } },
       { id: 'llm-pi-ai', config: { providers: materialized.providers } },
       ...(compactTargets.length ? [{id:'compaction-basic',config:{modelPolicies:compactTargets}}] : []),
       ...search.patches,
+      ...(blenderMcpCommand ? [{
+        insert: [{
+          id: 'blender-lab-mcp',
+          name: join(workerRoot, 'node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js'),
+          config: { transport: 'stdio', serverName: 'blender', command: blenderMcpCommand },
+        }],
+      }] : []),
       { insert: [{ id: 'preplanning-agent', name: join(workerRoot, '.host-build/lib/index.mjs') }, { id: 'preplanning-web-bridge', name: join(workerRoot, 'web-bridge.mjs') }] },
       { id: 'sdk-jsonrpc-server', inject: ['sdkAppStartup', 'loader', 'preplanningWebBridgeReady'] },
     ]), { mode: 0o600 })
@@ -127,6 +216,7 @@ export class ProjectWorkers {
       ...parent, ...(parentModel?.maxOutputTokens ? { maxTokens: parentModel.maxOutputTokens } : {}), initializeTimeoutMs: 60000,
       env: { ...isolatedEnvironment(), ...materialized.env, ...search.env, PRE_WEB_SOCKET: socket, PRE_WEB_BRIDGE_SECRET: secret, PRE_WEB_SESSION_ID: sessionId,
         ...(taskSession ? {PRE_WEB_OUTLINE_PROJECT_SESSION:project.session_id} : {}),
+        ...(blenderMcpCommand ? { PRE_WEB_ALLOW_BLENDER_INSPECTION: 'true' } : {}),
         PRE_WEB_WORKSPACE: workspace, PRE_WEB_POLICY_FILE: policyFile, PRE_WEB_READ_ONLY:project.read_only?'true':'false', PRE_WEB_ALLOW_WEB_READ:project.allow_web_read?'true':'false', ...(project.owner_id ? {PRE_WEB_CALLER_USER_ID:String(project.owner_id)} : {}), PRE_DESIGN_PRESENTATION_PROJECT_ROOT: workspace, DSH_MAX_TOKENS_AS_SUCCESS: 'false' } })
     try {
       signal?.throwIfAborted()
@@ -196,9 +286,89 @@ export class ProjectWorkers {
       if (cleanup) await cleanup
     }
   }
-  async run(project, text, onEvent, snapshot, signal) {
+  async readTaskTranscript(project, jobId, kind, signal) {
     signal?.throwIfAborted()
-    const policy = validateSnapshot(snapshot, ['parent'])
+    const session=readOnlyTaskSession({...project,task_id:jobId,read_only:true,
+      outline_task_session:kind==='outline',workflow_task_session:kind==='workflow'})
+    const root=join(this.config.privateRoot,project.id,'dsh','sessions')
+    const files=[]
+    for(const leaf of await readdir(root,{withFileTypes:true})){
+      if(!leaf.isDirectory())continue
+      const file=join(root,leaf.name,session,'session.v4.jsonl.zstd')
+      const resolved=await realpath(file).catch(error=>{if(error.code==='ENOENT')return null;throw error})
+      if(resolved===file)files.push(file)
+    }
+    if(files.length!==1||(await stat(files[0])).size>8*1024*1024){
+      throw researchError('TASK_REPLAY_UNAVAILABLE','找不到唯一的原作业模型回执。',409)
+    }
+    const input=await readFile(files[0])
+    return zstdDecompressSync(input,{maxOutputLength:32*1024*1024}).toString('utf8').trim().split('\n').map(line=>JSON.parse(line))
+  }
+  replayDossier(project,jobId,signal,expectedPromptHash) {
+    const sessionId=readOnlyTaskSession({...project,task_id:jobId,read_only:true,outline_task_session:true})
+    return readDossierReplay({privateRoot:this.config.privateRoot,project,jobId,sessionId,expectedPromptHash,signal,terminalResponse:workflowTerminalResponse})
+  }
+  async replayOutline(project, jobId, signal) {
+    const events=await this.readTaskTranscript(project,jobId,'outline',signal)
+    const completed=events.filter(event=>event.type==='turn/end')
+    const last=events.findLast(event=>event.type==='assistant/message')
+    const blocks=last?.data?.message?.content
+    if(completed.length!==1||completed[0].data?.reason?.kind!=='completed'||!blocks?.every(block=>['text','reasoning'].includes(block.type))){
+      throw researchError('OUTLINE_REPLAY_UNAVAILABLE','原章节任务没有可核验的完整模型回复。',409)
+    }
+    const finalResponse=blocks.filter(block=>block.type==='text').map(block=>block.text).join('')
+    return {response:workflowTerminalResponse({events,finalResponse}),eventCount:events.length,materialReads:materialReadReceipts(events),replayedFromJobId:jobId}
+  }
+  async readOnlyRetryEvidence(project, job) {
+    const identity={projectId:project.id,jobId:job.id}
+    const unverified={...identity,retryable:false}
+    if(!['failed','interrupted'].includes(job.status)||!['dossier','outline','workflow'].includes(job.kind))return unverified
+    if(job.kind==='workflow'&&(job.payload?.sectionAgents||job.payload?.sitePlan||job.payload?.resumeLayoutJobId))return unverified
+    const kind=job.kind==='dossier'?'outline':job.kind
+    const expected=readOnlyTaskSession({...project,task_id:job.id,read_only:true,outline_task_session:kind==='outline',workflow_task_session:kind==='workflow'})
+    let events
+    try{events=await this.readTaskTranscript(project,job.id,kind)}catch{return unverified}
+    const turns=events.filter(e=>e.type==='turn/end'),reason=turns[0]?.data?.reason
+    if(events[0]?.type!=='session'||events[0].id!==expected||events[0].cwd!==project.workspace||
+       events.filter(e=>e.type==='turn/start').length!==1||turns.length!==1||!events.some(e=>e.type==='request/header'))return unverified
+    const code=reason?.kind==='max-tokens'?'MODEL_OUTPUT_LIMIT':reason?.kind==='error'&&reason.error?.code==='RATE_LIMIT'?'MODEL_RATE_LIMIT':null
+    return code?{...identity,retryable:true,code,evidence:'dsh-turn-end'}:unverified
+  }
+  async replayWorkflow(project, jobId, signal, {firstCompleted=false}={}) {
+    const transcript=await this.readTaskTranscript(project,jobId,'workflow',signal)
+    const completed=event=>event.type==='turn/end'&&event.data?.reason?.kind==='completed'
+    const end=firstCompleted?transcript.findIndex(completed):transcript.findLastIndex(completed)
+    const events=transcript.slice(0,end+1)
+    const blocks=events.findLast(event=>event.type==='assistant/message')?.data?.message?.content
+    if(transcript[end]?.data?.reason?.kind!=='completed'||!blocks?.every(block=>['text','reasoning'].includes(block.type))){
+      throw researchError('TASK_REPLAY_UNAVAILABLE','上轮研究没有完整的初始回复可供续跑。',409)
+    }
+    const finalResponse=blocks.filter(block=>block.type==='text').map(block=>block.text).join('')
+    return {response:workflowTerminalResponse({events,finalResponse}),eventCount:events.length,webReads:publicWebReceipts(events)}
+  }
+  async replayWorkflowRepairs(project,jobId,signal){
+    const transcript=await this.readTaskTranscript(project,jobId,'workflow',signal)
+    let start=0
+    const replies=[]
+    for(const [index,event] of transcript.entries()){
+      if(event.type!=='turn/end')continue
+      const events=transcript.slice(start,index+1)
+      start=index+1
+      if(event.data?.reason?.kind!=='completed')continue
+      const blocks=events.findLast(entry=>entry.type==='assistant/message')?.data?.message?.content
+      if(!blocks?.every(block=>['text','reasoning'].includes(block.type)))continue
+      const finalResponse=blocks.filter(block=>block.type==='text').map(block=>block.text).join('')
+      const userMessages=events.filter(e=>e.type==='user/message'&&e.data.source?.kind==='user')
+      const parts=userMessages.length===1?userMessages[0].data.content:null
+      const promptHash=parts?.every(b=>b.type==='text')?createHash('sha256').update(parts.map(b=>b.text).join('')).digest('hex'):undefined
+      replies.push({...(promptHash?{promptHash}:{}),response:workflowTerminalResponse({events,finalResponse}),webReads:publicWebReceipts(events),eventCount:events.length})
+    }
+    return replies
+  }
+  async run(project, text, onEvent, snapshot, signal, {structuredWorkflow=false}={}) {
+    signal?.throwIfAborted()
+    const frozen = validateSnapshot(snapshot, ['parent'])
+    const policy = structuredWorkflow&&project.read_only&&project.outline_task_session?intakeOutputBudget(frozen):frozen
     return this.withTask(project, policy, signal, async instance => {
       signal?.throwIfAborted()
       const result = await instance.session.run(text, { onNotification: notification => {
@@ -207,14 +377,21 @@ export class ProjectWorkers {
       } })
       signal?.throwIfAborted()
       const ended = result.events.findLast(event => event.type === 'turn/end')
+      if(ended?.data?.reason?.kind==='error'&&ended.data.reason.error?.code==='RATE_LIMIT'){
+        throw researchError('MODEL_RATE_LIMIT','模型网关已明确拒绝本次请求，请在限流窗口结束后重试。',429)
+      }
+      if(ended?.data?.reason?.kind==='max-tokens')throw researchError('MODEL_OUTPUT_LIMIT','本次回复达到模型输出上限，完整结果尚未取得。',409)
       if(ended?.data?.reason?.kind==='error' && ended.data.reason.error?.code==='CONTEXT_WINDOW_EXCEEDED') {
         throw researchError('MODEL_CONTEXT_TOO_LARGE','模型网关拒绝了超长请求，本次没有生成结果。',409)
+      }
+      if(ended?.data?.reason?.kind==='error' && ended.data.reason.error?.code==='QUOTA') {
+        throw researchError('MODEL_QUOTA','模型服务额度不足，本次没有生成结果。',409)
       }
       if (ended?.data?.reason?.kind !== 'completed') throw researchError('AGENT_TURN_NOT_COMPLETED', '模型任务未完成；保留真实终态。', 409)
       // Resumed conversations may cite prior successful reads. Use the trusted
       // bound session log, then let the API recheck source path/hash/page/quote.
       const materialReads=project.read_only?await instance.rpc({operation:'material-read-receipts'}):undefined
-      return { response: result.finalResponse, eventCount: result.events.length, ...(project.read_only?{materialReads:[...materialReads,...materialReadReceipts(result.events)]}:{}),...(project.allow_web_read?{webReads:publicWebReceipts(result.events)}:{}) }
+      return { response: structuredWorkflow ? workflowTerminalResponse(result) : result.finalResponse, eventCount: result.events.length, ...(project.read_only?{materialReads:[...materialReads,...materialReadReceipts(result.events)]}:{}),...(project.allow_web_read?{webReads:publicWebReceipts(result.events)}:{}) }
     }, ['parent'])
   }
   async monitor(instance, operation, started, onEvent, signal) {
@@ -270,5 +447,15 @@ export class ProjectWorkers {
     return closing
   }
   runLayoutReference(input){return runLayoutReference(this,input)}
-  async closeAll() { await Promise.allSettled([...this.instances.keys()].map(id => this.close(id)).concat([...(this.layoutRuns??new Map()).values()].map(h=>h.close()))) }
+  replaySectionAttempt(project,options) { return replaySectionAttempt(this.config.privateRoot,project,options,workflowTerminalResponse) }
+  stoppedReviewProof(project,expected,policy){return stoppedReviewProof(this.config.privateRoot,project,expected,policy)}
+  stoppedSectionProof(project,attemptId){return stoppedSectionProof(this.config.privateRoot,project,attemptId)}
+  runSectionAgent(project, options) { return runSectionAgent(this, project, options, workflowTerminalResponse) }
+  async closeAll() {
+    await Promise.allSettled([
+      ...[...this.instances.keys()].map(id => this.close(id)),
+      ...[...(this.layoutRuns ?? new Map()).values()].map(harness => harness.close()),
+      ...[...this.sectionRuns.values()].map(attempt => attempt.close()),
+    ])
+  }
 }

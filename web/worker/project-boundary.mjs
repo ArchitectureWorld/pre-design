@@ -2,6 +2,11 @@ import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 
 export const PARENT_TOOLS = Object.freeze(['preplanning_get_context', 'preplanning_read_material', 'preplanning_apply_commands'])
+const BLENDER_INSPECTION_TOOLS = Object.freeze([
+  'mcp__blender__get_objects_summary',
+  'mcp__blender__get_object_detail_summary',
+  'mcp__blender__get_blendfile_summary_datablocks',
+])
 export const CHILD_TOOLS = Object.freeze(['structured_output', 'web_search', 'web_fetch', 'comfyui_pic'])
 export function insideWorkspace(root, file) {
   const suffix = relative(root, file)
@@ -28,7 +33,7 @@ function externalUrl(value) {
       && !host.endsWith('.localhost') && !host.endsWith('.local') && !host.endsWith('.internal')
   } catch { return false }
 }
-export function createProjectToolGuard({ workspace, sessionId, agents, readContext, readOnly = false, allowWebRead = false }) {
+export function createProjectToolGuard({ workspace, sessionId, agents, readContext, readOnly = false, allowWebRead = false, allowCalculation = false, allowBlenderInspection = false }) {
   const root = realpathSync(workspace)
   const belongs = agent => {
     const visited = new Set()
@@ -47,9 +52,11 @@ export function createProjectToolGuard({ workspace, sessionId, agents, readConte
   return exec => {
     try {
       if (!exec.agent || !belongs(exec.agent)) return 'WEB_AGENT_SCOPE_FORBIDDEN'
+      if(exec.name==='preplanning_calculate'&&allowCalculation&&readOnly&&String(exec.agent.id)===sessionId)return undefined
       const webRead=allowWebRead&&['web_search','web_fetch'].includes(exec.name)
       if(readOnly && !webRead&&!['preplanning_get_context','preplanning_read_material'].includes(exec.name))return 'WEB_OUTLINE_READ_ONLY'
       const parent = String(exec.agent.id) === sessionId
+      if (parent && allowBlenderInspection && !readOnly && BLENDER_INSPECTION_TOOLS.includes(exec.name)) return undefined
       if (!webRead&&!(parent ? PARENT_TOOLS : CHILD_TOOLS).includes(exec.name)) return 'WEB_TOOL_FORBIDDEN'
       const args = exec.arguments
       if (exec.name === 'preplanning_read_material') safeProjectPath(root, args?.path)
@@ -66,7 +73,11 @@ export function createProjectToolGuard({ workspace, sessionId, agents, readConte
 }
 export function installProjectBoundary(ctx, config) {
   const parentTools=config.readOnly?PARENT_TOOLS.filter(name=>name!=='preplanning_apply_commands'):PARENT_TOOLS
-  const visibleParent=config.allowWebRead?[...parentTools,'web_search','web_fetch']:parentTools
+  const visibleParent = [
+    ...parentTools,
+    ...(config.allowWebRead ? ['web_search', 'web_fetch'] : []),
+    ...(config.allowBlenderInspection && !config.readOnly ? BLENDER_INSPECTION_TOOLS : []),
+  ]
   const guard = createProjectToolGuard({ ...config, agents: ctx.agents, readContext: id => ctx.preplanning.repository.readContext(id) })
   ctx.tools.guard(guard)
   ctx.on('agent/created', ({ agent }) => {

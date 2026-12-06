@@ -13,9 +13,12 @@ export function layoutReferenceExecution(events,{sessionId,policy,modelRole='par
  const outcome=events.findLast(e=>e.type==='turn/end')?.data?.reason
  const safeFailure=failure=>{
   if(!failure)return null
-  const code=['AUTH','MISSING_CREDENTIAL','INVALID_CREDENTIAL','NO_ADAPTER','MODEL_NOT_FOUND','PROVIDER_NOT_FOUND','QUOTA','TRANSPORT','NETWORK','CONNECTION','RATE_LIMIT','SERVER','PI_AI_ERROR','CONTEXT_WINDOW_EXCEEDED'].includes(failure.code)?failure.code:'LAYOUT_MODEL_ERROR'
+  const code=['AUTH','MISSING_CREDENTIAL','INVALID_CREDENTIAL','NO_ADAPTER','MODEL_NOT_FOUND','PROVIDER_NOT_FOUND','QUOTA','TRANSPORT','NETWORK','CONNECTION','RATE_LIMIT','SERVER','TIMEOUT','PI_AI_ERROR','CONTEXT_WINDOW_EXCEEDED'].includes(failure.code)?failure.code:'LAYOUT_MODEL_ERROR'
   const httpStatus=Number(/\bAPI error \(([45]\d\d)\):/.exec(failure.message??'')?.[1])||null
-  return {code,httpStatus,...(/Provider stream interrupted or invalid|Invalid provider response/i.test(failure.message??'')?{category:'provider_stream_invalid'}:{})}
+  const message=failure.message??''
+  if(/stream idle timeout/i.test(message))return {code,httpStatus,category:'provider_stream_idle_timeout'}
+  if(/Provider stream interrupted or invalid|Invalid provider response/i.test(message))return {code,httpStatus,category:'provider_stream_invalid'}
+  return {code,httpStatus}
  }
  const eventFailure=e=>safeFailure(e.type==='llm/retry'?e.data?.failure:e.type==='turn/end'?e.data?.reason?.error:e.type==='assistant/attempt'?(e.data?.stream??[]).findLast(x=>x.chunk?.type==='finish')?.chunk?.reason?.failure:null)
  const failures=events.map(eventFailure).filter(Boolean)
@@ -51,7 +54,7 @@ export function layoutReferenceExecution(events,{sessionId,policy,modelRole='par
 export function layoutSdkDependencies({requestBudget,wireBudget}={}){return ['sdkAppStartup','loader','preLayoutReferenceReady',...(requestBudget?['preLayoutRequestBudgetReady']:[]),...(wireBudget?['preLayoutWireBudgetReady']:[])]}
 
 /** Reuses platform model materialization and routing in a project-free session. */
-export async function runLayoutReference(workers,{jobId,prompt,policy,images=[],modelRole=images.length?'vision':'parent',signal,onEvent=()=>{},requestBudget,wireBudget}){
+export async function runLayoutReference(workers,{jobId,prompt,policy,images=[],modelRole=images.length?'vision':'parent',signal,onEvent=()=>{},requestBudget,wireBudget,compactAuthoring=false}){
  if(requestBudget!==undefined)requestBudgetGuard(requestBudget)
  if(!/^[a-f0-9-]{36}$/.test(jobId))throw new Error('LAYOUT_JOB_ID')
  if(!['parent','vision'].includes(modelRole)||images.length&&modelRole!=='vision')throw new Error('LAYOUT_VISION_ROLE_REQUIRED')
@@ -59,6 +62,13 @@ export async function runLayoutReference(workers,{jobId,prompt,policy,images=[],
  if(images.reduce((n,image)=>n+Buffer.byteLength(image.data,'base64'),0)>MAX_REFERENCE_IMAGE_BYTES)throw new Error('LAYOUT_REFERENCE_IMAGE_BYTES_LIMIT')
  signal?.throwIfAborted()
  const {model}=await workers.configuration(policy,[modelRole],{parentRole:modelRole})
+ if(compactAuthoring)for(const provider of Object.values(model.providers)){
+  if(provider.api!=='openai-completions'||new URL(provider.baseURL).hostname!=='token.sensenova.cn')continue
+  for(const entry of provider.models)if(entry.id==='sensenova-6.8-flash-lite'){
+   entry.reasoningEfforts={off:null,low:'low'}
+   entry.compat={...entry.compat,thinkingFormat:'zai',supportsReasoningEffort:false}
+  }
+ }
  const privateRoot=workers.config.privateRoot
  if(!privateRoot)throw new Error('LAYOUT_PRIVATE_ROOT_REQUIRED')
  const folder=resolve(privateRoot,'layout-library',jobId)
@@ -102,7 +112,14 @@ export async function runLayoutReference(workers,{jobId,prompt,policy,images=[],
   if(execution.outcome!=='completed'||!result.finalResponse?.trim())throw new Error('LAYOUT_MODEL_NO_VALID_RESULT')
   return {response:result.finalResponse,execution}
  }catch(error){
-  error.execution={...layoutReferenceExecution(events,{sessionId,policy,modelRole}),referenceImages:images.map(({fileId,name,page,sha256})=>({fileId,name,page,sha256}))}
+  const receipt=layoutReferenceExecution(events,{sessionId,policy,modelRole})
+  if(signal?.aborted&&signal.reason?.name==='TimeoutError'){
+   const timeout=Object.assign(new Error('版式模型阶段超过响应时限。'),{code:'STAGE_TIMEOUT'})
+   timeout.execution={...receipt,outcome:'timed_out',priorProviderFailure:receipt.failure,failure:{code:'STAGE_TIMEOUT',httpStatus:null},
+    referenceImages:images.map(({fileId,name,page,sha256})=>({fileId,name,page,sha256}))}
+   throw timeout
+  }
+  error.execution={...receipt,referenceImages:images.map(({fileId,name,page,sha256})=>({fileId,name,page,sha256}))}
   throw error
  }finally{
   signal?.removeEventListener('abort',abort)

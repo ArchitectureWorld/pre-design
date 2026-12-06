@@ -4,15 +4,21 @@ const roleNames = { parent: '父任务', text: '文本生成', web: '网络查�
 const requiredCapabilities = { parent: ['text', 'tools'], text: ['text', 'tools'], web: ['text', 'tools'], vision: ['text', 'vision'], image: ['image'], imageLlm: ['text', 'tools'] }
 const capabilityNames = { text: '文字输入', tools: '工具调用', vision: '图片理解', image: '图像生成' }
 const statusNames = { unverified: '待验证', verified: '已验证', unavailable: '不可用' }
-const limitNames = { globalConcurrency: '全局并发上限', perUserConcurrency: '每用户并发上限', maxQueuedPerUser: '每用户排队上限', maxDailyJobsPerUser: '每用户每日任务上限' }
+const limitNames = { maxConcurrentProjectsPerUser:'每个普通账号并发项目数', globalConcurrency: '无项目任务总并发上限', perUserConcurrency: '无项目任务每个普通账号并发上限', maxQueuedPerUser: '普通账号排队上限', maxDailyJobsPerUser: '每用户每日任务上限' }
 const key = model => model ? JSON.stringify([model.provider, model.model]) : ''
 const reference = model => model ? { provider: model.provider, model: model.model } : null
 const clone = value => JSON.parse(JSON.stringify(value))
 const modelName = model => model ? `${model.provider} / ${model.model}` : '未选择'
 let nextInstance = 0
 
-export function mountAdminControls({ request, notify = () => {}, container, identity } = {}) {
-  if (identity?.role !== 'admin' || !container) return { dispose() {} }
+export function mountAdminControls(options = {}) {
+  if (options.identity?.role !== 'admin' || !options.container) return { dispose() {} }
+  const models=mountAdminWindow(options,false)
+  const permissions=mountAdminWindow(options,true)
+  return {dispose(){models.dispose();permissions.dispose()}}
+}
+
+function mountAdminWindow({request,notify=()=>{},container},permissions) {
   const document = container.ownerDocument, instance = ++nextInstance
   const create = (tag, className, text) => {
     const node = document.createElement(tag)
@@ -40,19 +46,24 @@ export function mountAdminControls({ request, notify = () => {}, container, iden
   let disposed = false, opened = false, draft = null, baseRevision = null, dirty = false, conflict = false
   let loading = false, saving = false, activeTab = 'policy', modelSequence = 0
   const listSequences = { jobs: 0, users: 0 }
-  const entry = makeButton('模型管理', open, 'pd-admin-entry')
+  const name=permissions?'权限管理':'模型管理'
+  const path=permissions?'/admin/permissions':'/admin/models'
+  const entry = makeButton(name, open, 'pd-admin-entry')
   entry.setAttribute('aria-haspopup', 'dialog'); entry.setAttribute('aria-expanded', 'false')
   container.append(entry)
   const overlay = create('div', 'pd-admin-overlay'), dialog = create('section', 'pd-admin-dialog')
   dialog.setAttribute('role', 'dialog'); dialog.setAttribute('aria-modal', 'true'); dialog.setAttribute('aria-labelledby', `pd-admin-title-${instance}`)
   const header = create('header', 'pd-admin-header'), titles = create('div')
-  const title = create('h2', '', '平台模型管理'); title.id = `pd-admin-title-${instance}`
-  titles.append(create('p', 'pd-admin-eyebrow', '管理员工作台'), title, create('p', 'pd-admin-hint', '统一设置后续任务使用的模型；已有任务保留其原配置。'))
-  const closeButton = makeButton('关闭', close, 'pd-admin-button pd-admin-close', '关闭模型管理')
+  const title = create('h2', '', permissions?name:'平台模型管理'); title.id = `pd-admin-title-${instance}`
+  if(permissions)titles.append(title,create('p','pd-admin-hint','管理员并发不限（账号级）'))
+  else titles.append(create('p', 'pd-admin-eyebrow', '管理员工作台'),title,create('p','pd-admin-hint','统一设置后续任务使用的模型；已有任务保留其原配置。'))
+  if(permissions)dialog.classList.add('pd-permission-dialog')
+  const closeButton = makeButton('关闭', close, 'pd-admin-button pd-admin-close', '关闭'+name)
   header.append(titles, closeButton)
   const tabs = create('nav', 'pd-admin-tabs'); tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', '管理内容')
   const tabButtons = {}, panes = {}, main = create('div', 'pd-admin-content')
-  for (const [name, label] of [['policy', '模型策略'], ['jobs', '运行记录'], ['users', '用户账号']]) {
+  const sections=permissions?[['policy','并发与额度'],['users','用户账号']]:[['policy', '模型策略'], ['jobs', '运行记录'], ['users', '用户账号']]
+  for (const [name, label] of sections) {
     const tab = makeButton(label, () => switchTab(name), 'pd-admin-tab')
     tab.id = `pd-admin-tab-${instance}-${name}`; tab.setAttribute('role', 'tab'); tab.setAttribute('aria-controls', `pd-admin-pane-${instance}-${name}`)
     const pane = create('div', 'pd-admin-pane'); pane.id = `pd-admin-pane-${instance}-${name}`; pane.setAttribute('role', 'tabpanel'); pane.setAttribute('aria-labelledby', tab.id)
@@ -64,7 +75,7 @@ export function mountAdminControls({ request, notify = () => {}, container, iden
   const footerInfo = create('div', 'pd-admin-footer-info'); footerInfo.append(revision, dirtyText)
   const actions = create('div', 'pd-admin-actions')
   const reloadButton = makeButton('重新加载配置', () => loadPolicy(), 'pd-admin-button', '重新加载配置')
-  const saveButton = makeButton('保存策略', save, 'pd-admin-button pd-admin-primary')
+  const saveButton = makeButton(permissions?'保存权限':'保存策略', save, 'pd-admin-button pd-admin-primary')
   actions.append(reloadButton, saveButton); footer.append(footerInfo, actions)
   dialog.append(header, tabs, notice, main, footer); overlay.append(dialog)
   overlay.addEventListener('click', event => { if (event.target === overlay) close() })
@@ -77,7 +88,7 @@ export function mountAdminControls({ request, notify = () => {}, container, iden
   }
   function updateState() {
     revision.textContent = baseRevision === null ? '尚未读取配置' : `配置版本 v${baseRevision}`
-    dirtyText.textContent = saving ? '正在保存…' : dirty ? '有未保存的修改' : draft ? '修改只影响后续新任务' : ''
+    dirtyText.textContent = saving ? '正在保存…' : dirty ? '有未保存的修改' : draft ? (permissions?'保存后对等待中的任务生效':'修改只影响后续新任务') : ''
     saveButton.disabled = loading || saving || !draft
     reloadButton.disabled = loading || saving
     reloadButton.textContent = conflict ? '重新加载最新配置（丢弃草稿）' : dirty ? '重新加载（丢弃草稿）' : '重新加载配置'
@@ -124,7 +135,7 @@ export function mountAdminControls({ request, notify = () => {}, container, iden
     if (disposed || saving) return
     const sequence = ++modelSequence; loading = true; updateState(); setNotice('正在读取管理员配置…')
     try {
-      const received = await request('/admin/models', { method: 'GET' })
+      const received = await request(path, { method: 'GET' })
       if (disposed || sequence !== modelSequence) return
       draft = clone(received); baseRevision = received.revision; dirty = false; conflict = false
       renderPolicy(); setNotice()
@@ -136,13 +147,13 @@ export function mountAdminControls({ request, notify = () => {}, container, iden
     if (!draft || loading || saving || disposed) return
     if (!policyForm.reportValidity()) { setNotice('请先检查必填字段与预算格式。', true); return }
     saving = true; updateState(); setNotice('正在保存配置…')
-    const body = { expectedRevision: baseRevision, policy: clone(draft) }
+    const body = permissions?{expectedRevision:baseRevision,limits:clone(draft.limits)}:{expectedRevision:baseRevision,policy:clone(draft)}
     try {
-      const received = await request('/admin/models', { method: 'PUT', body })
+      const received = await request(path, { method: 'PUT', body })
       if (disposed) return
       draft = clone(received); baseRevision = received.revision; dirty = false; conflict = false
-      renderPolicy(); setNotice(`已保存配置版本 v${baseRevision}，后续新任务使用该配置。`)
-      notify(`模型策略已保存为 v${baseRevision}`)
+      renderPolicy(); setNotice(permissions?'权限已保存，任务队列已更新。':`已保存配置版本 v${baseRevision}，后续新任务使用该配置。`)
+      notify(permissions?'权限设置已生效':`模型策略已保存为 v${baseRevision}`)
     } catch (error) {
       if (disposed) return
       conflict = error.status === 409
@@ -324,9 +335,17 @@ export function mountAdminControls({ request, notify = () => {}, container, iden
   function renderPolicy() {
     policyForm = create('form', 'pd-admin-form'); policyForm.addEventListener('submit', event => { event.preventDefault(); void save() })
     policyForm.addEventListener('invalid', event => { const details = event.target.closest('details'); if (details) details.open = true }, true)
-    editFields = create('fieldset', 'pd-admin-edit-fields'); editFields.append(create('legend', 'pd-admin-sr-only', '模型策略配置'))
-    routesSection = create('section', 'pd-admin-section'); renderRoutes()
-    const limits = section('任务限制', '限制由服务端执行；更改后应用于新任务的配置与调度。'), grid = create('div', 'pd-admin-limits')
+    editFields = create('fieldset', 'pd-admin-edit-fields'); editFields.append(create('legend', 'pd-admin-sr-only', permissions?'并发与额度':'模型策略配置'))
+    if(permissions)editFields.append(renderLimits(),renderSectionAgentLimits())
+    else{
+      routesSection = create('section', 'pd-admin-section'); renderRoutes()
+      editFields.append(routesSection,renderSearch(),renderCatalog())
+    }
+    policyForm.append(editFields)
+    panes.policy.replaceChildren(policyForm); updateState()
+  }
+  function renderLimits() {
+    const limits = section('账号并发与额度'), grid = create('div', 'pd-admin-limits')
     for (const [name, label] of Object.entries(limitNames)) {
       const input = create('input', 'pd-admin-input'); input.type = 'number'; input.min = '1'; input.max = String(Number.MAX_SAFE_INTEGER); input.step = '1'; input.required = true
       input.value = draft.limits[name]??''; input.setAttribute('aria-label', label)
@@ -346,8 +365,26 @@ export function mountAdminControls({ request, notify = () => {}, container, iden
       }
       grid.append(field)
     }
-    limits.append(grid); editFields.append(routesSection, renderSearch(), renderCatalog(), limits); policyForm.append(editFields)
-    panes.policy.replaceChildren(policyForm); updateState()
+    limits.append(grid)
+    return limits
+  }
+  function renderSectionAgentLimits() {
+    const agents = section('专业 Agent 实例', '各项目独立计数')
+    const grid = create('div', 'pd-admin-limits pd-agent-instance-grid')
+    for (const {id,label} of draft.sectionAgentRoles??[]) {
+      const input = create('input','pd-admin-input')
+      input.type='number'; input.min='1'; input.max=String(Number.MAX_SAFE_INTEGER); input.step='1'; input.required=true
+      input.value=draft.limits.sectionAgentInstanceLimits?.[id]??draft.limits.maxConcurrentSectionAgents
+      input.setAttribute('aria-label',label)
+      input.addEventListener('input',()=>{
+        draft.limits.sectionAgentInstanceLimits??={}
+        draft.limits.sectionAgentInstanceLimits[id]=Number(input.value)
+        changed()
+      })
+      grid.append(labelField(label,input))
+    }
+    agents.append(grid)
+    return agents
   }
   function switchTab(name) {
     activeTab = name; updateState()
@@ -360,21 +397,50 @@ export function mountAdminControls({ request, notify = () => {}, container, iden
     const executions = Array.isArray(metadata?.executions) ? metadata.executions : []
     const searches = Array.isArray(metadata?.search) ? metadata.search : []
     const images = Array.isArray(metadata?.images) ? metadata.images : []
-    if (!requests.length && !executions.length && !searches.length && !images.length) {
+    const sections = metadata?.sectionAgents
+    const attempts = Array.isArray(sections?.attempts) ? sections.attempts.filter(row => row && typeof row === 'object') : []
+    const sourceJobId = typeof sections?.sourceJobId === 'string' && sections.sourceJobId !== job.id ? sections.sourceJobId : ''
+    if (!requests.length && !executions.length && !searches.length && !images.length && !attempts.length && !sourceJobId) {
       details.append(create('p', 'pd-admin-hint', '实际调用、预算、用量与备用切换：未记录。'))
       return details
     }
     // The current trace producer records request identities, but does not emit budgets,
     // usage receipts or fallback decisions. A policy candidate is not evidence for those.
-    details.append(create('p', 'pd-admin-hint', '预算、用量与备用切换：未记录。以下内容仅来自已保存的请求或执行记录。'))
+    if (!sections) details.append(create('p', 'pd-admin-hint', '预算、用量与备用切换：未记录。以下内容仅来自已保存的请求或执行记录。'))
     function callCard(title, actual, evidence) {
       const card = create('section', 'pd-admin-call'); card.append(create('h4', '', title))
       const models = create('div', 'pd-admin-call-model')
       models.append(create('p', '', `实际提供方：${typeof actual?.provider === 'string' ? actual.provider : '未记录'}`),
         create('p', '', `实际模型：${typeof actual?.model === 'string' ? actual.model : '未记录'}`))
-      card.append(models, create('p', 'pd-admin-hint', `记录来源：${{ 'request/header': '请求头', 'native-request-header': '原生请求头' }[evidence] || '未记录'}`))
+      card.append(models, create('p', 'pd-admin-hint', `记录来源：${{ 'request/header': '请求头', 'assistant/message': '模型流回执', 'native-request-header': '原生请求头', 'section-agent': '逐节执行记录' }[evidence] || '未记录'}`))
       return card
     }
+    if (sourceJobId) {
+      const sourceLabel = attempts.length || ['queued','running','cancelling'].includes(job.status) ? '接续逐节研究' : '复用已审研究'
+      details.append(create('p', 'pd-admin-hint', `${sourceLabel} · 来源作业 ${sourceJobId}`))
+    }
+    if (attempts.length) details.addEventListener('toggle', function showAttempts() {
+      if (!details.open) return
+      details.removeEventListener('toggle', showAttempts)
+      const cards = document.createDocumentFragment()
+      const statuses = { running:'执行中', saved:'已保存', completed:'已完成', failed:'失败',
+        cancelled:'已中止', interrupted:'已中断', uncertain:'待核实', not_started:'未开始' }
+      for (const row of attempts) {
+        const position = /^outline-(\d{2})-(\d+)$/u.exec(row.taskId)
+        const section = position ? `第${Number(position[1])}章第${Number(position[2])}节` : row.taskId || '章节未记录'
+        const role = { research:'专业研究', review:'独立审核' }[row.role] || '逐节执行'
+        const card = callCard(`${section} · ${role}`, row.actualRoute, 'section-agent')
+        const count = Number.isSafeInteger(row.callCount) && row.callCount >= 0 ? `${row.callCount} 次` : '未记录'
+        card.append(create('p', '', `执行状态 ${statuses[row.status] ?? '未记录'} · 请求次数 ${count}`))
+        if (row.requestRoutes?.length > 1) {
+          const chain = row.requestRoutes.map(route => `${route.provider} / ${route.model}（${route.count} 次）`).join(' → ')
+          card.append(create('p', '', '实际请求顺序 ' + chain))
+        }
+        if (typeof row.attemptId === 'string') card.append(create('p', 'pd-admin-hint', `尝试编号 ${row.attemptId}`))
+        cards.append(card)
+      }
+      details.append(cards)
+    })
     for (const [index, request] of requests.entries()) {
       const card = callCard(`父任务请求 ${index + 1}`, request, request.evidence)
       const context = []

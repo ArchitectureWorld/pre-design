@@ -1,3 +1,6 @@
+import {caseStudySchema} from '../report-editorial.mjs'
+import {resolvePageFigureAsset} from './composition-render.mjs'
+import {composeReportPage,reportTheme} from './report-layout.mjs'
 import {validateTextBlocks} from './text-blocks.mjs'
 import {tableMergeMap} from './table-structure.mjs'
 import {contrast} from './accessible-theme.mjs'
@@ -16,6 +19,33 @@ export const rendererForPackage=p=>p.schemaVersion===SCHEMA_V3?RENDERER_V3:p.sch
 export const SKILL_IDS=Object.freeze(['V07','V08','V09','V10','V11','V12','V13','V14','Q05','Q07','Q08'])
 export const fail=(message,statusCode=400,code='LAYOUT_INVALID')=>Object.assign(new Error(message),{statusCode,code})
 const text=n=>z.string().trim().min(1).max(n)
+const viewFocus=z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),w:z.number().min(.10).max(1),h:z.number().min(.10).max(1)})
+ .strict().refine(r=>r.x+r.w<=1&&r.y+r.h<=1)
+export const nativeIllustrationSchema=z.object({
+ kind:z.enum(['example','effect']),
+ caption:text(160),
+ prompt:text(1500),
+ siteView:z.object({
+  pointId:z.uuid(),aerialId:z.uuid().optional(),aerialHash:z.string().regex(/^[a-f0-9]{64}$/u).optional(),groundId:z.uuid().optional(),
+  scale:z.enum(['aerial','exterior','ground','interior','concept']).optional(),
+  roles:z.array(z.enum(['day','night','eye'])).min(2).max(3).optional(),referenceContext:text(600).optional(),
+  role:z.enum(['day','night','eye']),concept:text(900),lighting:text(260),camera:text(320),eyeFocus:viewFocus.optional(),dayFocus:viewFocus.optional(),
+ }).strict().refine(view=>Boolean(view.aerialId)===Boolean(view.aerialHash)&&(!view.groundId||!!view.aerialId)
+  &&(!view.roles||view.roles.includes('day')&&view.roles.includes(view.role)&&new Set(view.roles).size===view.roles.length),
+  '点位图视角与参考版本必须对应。').optional(),
+}).strict()
+const figureLink={
+ textAnchor:text(32).optional(),
+ nodeId:z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/u).optional(),
+}
+export const nativeIllustrationsSchema=z.array(z.object({
+ id:z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/u),
+ kind:z.enum(['example','effect']),
+ caption:text(42),
+ prompt:text(1500),
+ ...figureLink,
+ textAnchor:text(32).min(2),
+}).strict()).min(1).max(6).refine(images=>new Set(images.map(image=>image.id)).size===images.length,'插图 ID 须唯一。')
 const color=z.string().regex(/^#[0-9a-fA-F]{6}$/)
 export const themeSchema=z.object({background:color,ink:color,accent:color,muted:color,fontFamily:z.enum(['sans','serif']),titleSize:z.number().min(32).max(90),bodySize:z.number().min(22).max(44),captionSize:z.number().min(16).max(30),lineHeight:z.number().min(1.2).max(1.9)}).strict()
 export const patchSchema=z.object({theme:themeSchema.partial().optional(),layoutId:z.string().regex(/^[a-z][a-z0-9-]{0,47}$/).optional()}).strict()
@@ -27,7 +57,11 @@ const resourceSchema=z.object({schemaVersion:z.literal(SCHEMA),name:text(100),de
 const resourceSchemaV2=resourceSchema.extend({schemaVersion:z.literal(SCHEMA_V2),canvas:compositionCanvasSchema,layouts:z.array(compositionLayoutSchema).min(1).max(24),designProfile:z.record(z.string(),z.unknown())}).strict()
 const resourceSchemaV3=resourceSchemaV2.extend(nativePackageFields).strict()
 export const nativeTextBlocksSchema=z.array(z.unknown()).max(32).superRefine((v,ctx)=>{try{validateTextBlocks(v)}catch{ctx.addIssue({code:'custom',message:'局部文字键或强调范围无效。'})}})
-export const nativeFigureSchema=z.union([z.object({materialId:z.uuid(),caption:text(160)}).strict(),z.object({materialId:z.uuid(),caption:z.literal(''),captionStatus:z.literal('absent'),description:text(160)}).strict()])
+export const nativeFigureSchema=z.union([
+ z.object({source:z.literal('project').optional(),materialId:z.uuid(),caption:text(160),...figureLink}).strict(),
+ z.object({source:z.literal('project').optional(),materialId:z.uuid(),caption:z.literal(''),captionStatus:z.literal('absent'),description:text(160)}).strict(),
+ z.object({source:z.literal('web'),publicationUrl:z.url().max(2048),imageUrl:z.url().max(2048).optional(),evidenceExcerpt:text(480).min(8),caption:text(160),...figureLink}).strict(),
+])
 export const nativeFiguresSchema=z.array(nativeFigureSchema).min(1).max(6)
 export const nativeTableSchema=z.object({columns:z.array(z.string().max(100)).min(2).max(8),headerMerges:z.array(z.object({column:z.number().int().min(0).max(7),colSpan:z.number().int().min(2).max(8)}).strict()).max(4).optional(),rows:z.array(z.array(z.string().max(300)).min(2).max(8)).min(1).max(40),merges:z.array(z.object({row:z.number().int().min(0).max(39),column:z.number().int().min(0).max(7),rowSpan:z.number().int().min(1).max(40),colSpan:z.number().int().min(1).max(8)}).strict()).max(160).optional()}).strict().superRefine((t,ctx)=>{try{tableMergeMap(t)}catch{ctx.addIssue({code:'custom',message:'表格行列或合并结构无效，不得覆盖非空内容。'})}})
 export const defaultTheme=Object.freeze({background:'#f7f9fc',ink:'#24364c',accent:'#3454a0',muted:'#53647c',fontFamily:'sans',titleSize:48,bodySize:30,captionSize:18,lineHeight:1.5})
@@ -100,20 +134,179 @@ export function chooseLayout(p,item,id){
  if(item.table&&figures.length)throw fail('本版不支持同页同时配置图片和表格，请选择 V2 组合版式。',409)
  return assertCompositionCoverage(l,item)
 }
-export function resolvePage({page,globalPackage,globalOverrides,local,manual,resourceRefs=[]}){
+// Platform-authored geometry, not a reference resource or acceptance receipt.
+function structuredDefault(item,theme,authoredSlots,layoutId='default-structured'){
+ const figures=nativeFigures(item),media=['image','table','chart','timeline','diagram'].filter(role=>role==='image'?figures.length:item[role])
+ const text=[...(item.paragraphs.length?[{id:'claim',role:'claim'}]:[]),...(item.points.length?[{id:'body',role:'body'}]:[]),...(item.textBlocks??[]).map((block,i)=>({id:'text-'+(i+1),role:'text',binding:block.key}))]
+ const canvas={width:1600,height:900},slots=[{id:'title',role:'title',rect:{x:.04,y:.05,w:.92,h:.13}}]
+ const pairedTable=media.length===2&&media[0]==='image'&&media[1]==='table'
+ const areaTop=.21,areaHeight=pairedTable ? .71 : .68,gap=.024
+ if(authoredSlots){slots.splice(0,slots.length,...authoredSlots)}
+ else {
+ // Keep wide tables and multiple media on a full-width grid; one graph gets a wide panel.
+ const sidebar=text.length>0&&media.length===1&&media[0]!=='table'
+ const textWidth=sidebar ? .29 : .92,textGap=.012,fontSize=24
+ const weights=text.map(slot=>{
+  const content=slot.role==='claim'?item.paragraphs:slot.role==='body'?item.points:[item.textBlocks.find(block=>block.key===slot.binding).text]
+  const width=textWidth*canvas.width-(slot.role==='body'?fontSize*1.3:0)
+  const lines=content.flatMap(value=>value.split(/\r?\n/u)).reduce((count,line)=>count+Math.max(1,Math.ceil([...line].length*fontSize/width)),0)
+  return (lines*fontSize*1.25+(slot.role==='body'?item.points.length*fontSize*.45:0)+8)/canvas.height
+ })
+ const weight=weights.reduce((sum,value)=>sum+value,0),gaps=Math.max(0,text.length-1)*textGap
+ const textBand=text.length&&!sidebar?Math.max(pairedTable ? .18 : .24,Math.min(.32,weight+gaps)):0
+ if(text.length){
+  const available=(sidebar?areaHeight:textBand)-gaps
+  if(available<=0)throw fail('默认组合版式不能容纳全部文字组件，请调整分页或选择其他资源。',409)
+  let y=areaTop
+  text.forEach((slot,i)=>{
+   const h=available*weights[i]/weight
+   slots.push({...slot,rect:{x:.04,y,w:textWidth,h},style:{fontSize,lineHeight:1.25}})
+   y+=h+textGap
+  })
+ }
+ const top=areaTop+(textBand?textBand+gap:0),remaining=areaTop+areaHeight-top
+ const cols=media.length>1?2:1,rows=Math.ceil(media.length/cols),usable=sidebar ? .60 : .92
+ media.forEach((role,i)=>{
+  const firstColumn=sidebar ? .36 : .04,availableWidth=usable-gap*(cols-1),h=(remaining-gap*(rows-1))/rows
+  // Comparison labels and values wrap together. Give the table more of the row
+  // while keeping the auxiliary image intact in a separate frame.
+  const w=pairedTable ? availableWidth*(role==='table' ? .61 : .39) : availableWidth/cols
+  const offset=pairedTable&&role==='table'?availableWidth*.39+gap:(i%cols)*(w+gap)
+  slots.push({id:role,role,rect:{x:firstColumn+offset,y:top+Math.floor(i/cols)*(h+gap),w,h},
+   style:role==='image'?{presentationVersion:1,captionPolicy:'when-present',fontSize:20}:role==='table'?{tableDensity:'compact',tableGrid:true,fontSize:22}: {fontSize:24}})
+ })
+ slots.push({id:'source',role:'source',rect:{x:.04,y:.92,w:.92,h:.05}})
+ }
+ const id=layoutId,roles=[...new Set(slots.map(s=>s.role))]
+ const {background,ink,accent,muted,...typography}=theme
+ const description='平台内置组合版式；不代表参考原页、比例、视觉还原或审阅通过。'
+ return validatePackage({...createPackage('内置结构化版式'),schemaVersion:SCHEMA_V2,theme,canvas,description,
+  layouts:[{id,label:'内置结构化版式',kind:'composition',archetypeId:id,slots}],
+  source:{kind:'built-in',limitations:[description]},designProfile:{schemaVersion:'pre-design.reference-profile.v2',intent:'structure',
+   designSystem:{canvas,colors:{background,ink,accent,muted},typography,spacing:{margin:.04,gutter:gap},evidenceIds:['platform-default']},
+   archetypes:[{id,pageType:'mixed',structure:'grid',density:'medium',roles,capacity:{images:figures.length,bodyPoints:Math.min(30,item.points.length),tableRows:item.table?.rows.length??0,...(item.textBlocks?.length?{textBlocks:item.textBlocks.length}:{})},evidenceIds:['platform-default']}],
+   rules:[],evidence:[{id:'platform-default',provenance:'user'}],limitations:[]}})
+}
+// Estimate the original V1 height budget in 1600×900 design units.
+// Chromium still decides actual fit, including wrapped or merged cells.
+function tableHeightBudget(item,theme){
+ const {columns,rows}=item.table,fs=theme.bodySize
+ const lines=(value,width)=>value.split(/\r?\n/).reduce((sum,line)=>sum+Math.max(1,Math.ceil([...line].length*fs/width)),0)
+ const body=item.points.reduce((sum,point)=>sum+lines(point,1440-1.3*fs),0)*fs*theme.lineHeight
+  +item.points.length*.45*fs
+ const cellWidth=1440/columns.length-fs
+ const rowLines=[columns,...rows].map(row=>Math.max(...row.map(cell=>lines(cell,cellWidth))))
+ const table=3+rowLines.reduce((sum,n)=>sum+1+fs*(.7+1.35*n),0)
+ // Narrow wrapped columns leave few break positions; Chromium may move a
+ // cluster onto an extra line beyond a character-count estimate. Keep one
+ // line of reserve in this case; short columns and wider tables stay unchanged.
+ const wrapReserve=cellWidth<=8*fs&&rowLines.some(n=>n>1)?1.35*fs:0
+ return {body,table:table+wrapReserve}
+}
+function spaciousTableDefault(pkg,budget){
+ const rects={title:[.045,.10],claim:[.158,.10],body:[.269,.136],table:[.413,.54],source:[.961,.037]}
+ const [bodyY,bodyH]=rects.body,[tableY,tableH]=rects.table
+ // Borrow only from demonstrable table headroom, leaving a small fit tolerance
+ // in both bands. Do not change a preferred layout that already fits the estimate.
+ const canvasHeight=pkg.canvas.height,fitMargin=8
+ if(budget.body>bodyH*canvasHeight){
+  const extra=(Math.ceil(budget.body+fitMargin)-bodyH*canvasHeight)/canvasHeight
+  if((tableH-extra)*canvasHeight>=budget.table+fitMargin){
+   rects.body=[bodyY,bodyH+extra]
+   rects.table=[tableY+extra,tableH-extra]
+  }
+ }
+ return validatePackage({...pkg,layouts:pkg.layouts.map(layout=>layout.kind!=='table'?layout:{
+  ...layout,slots:layout.slots.map(slot=>({...slot,rect:{...slot.rect,y:rects[slot.role][0],h:rects[slot.role][1]}}))
+ })})
+}
+// Dedicated authored table composition, only after the unbound V1 profiles cannot fit.
+function compactTableSlots(item,theme){
+ const width=1472,canvas=900,gap=10,margin=8,bodyFont=Math.max(24,Math.min(30,theme.bodySize)),tableFont=22
+ const lines=(v,available,font)=>v.split(/\r?\n/).reduce((n,line)=>n+Math.max(1,Math.ceil([...line].length*font/available)),0)
+ const rect=(y,h)=>({x:.04,y:y/canvas,w:.92,h:h/canvas})
+ const slots=[{id:'title',role:'title',rect:rect(40,90)}]
+ let top=145
+ const text=(id,role,px,binding)=>{
+  const h=Math.ceil(px+margin)
+  slots.push({id,role,...(binding?{binding}:{}),rect:rect(top,h),style:{fontSize:bodyFont,lineHeight:1.25}})
+  top+=h+gap
+ }
+ const wraps=(v,w=width)=>lines(v,w,bodyFont)
+ if(item.paragraphs.length)text('claim','claim',item.paragraphs.reduce((sum,p)=>sum+1.25*bodyFont*wraps(p),0)+.35*bodyFont*(item.paragraphs.length-1))
+ if(item.points.length)text('body','body',item.points.reduce((sum,p)=>sum+1.25*bodyFont*wraps(p,width-1.3*bodyFont)+.45*bodyFont,0))
+ for(const [i,block] of (item.textBlocks??[]).entries())text('text-'+(i+1),'text',1.25*bodyFont*wraps(block.text),block.key)
+ const {columns,rows,headerMerges=[],merges=[]}=item.table
+ const rowHeight=values=>1+tableFont*(.24+1.1*Math.max(1,...values))
+ const tableHeight=1+[columns,...rows].reduce((sum,row,r)=>sum+rowHeight(row.map((cell,c)=>{
+  const match=r===0?headerMerges.find(m=>m.column===c):merges.find(m=>m.row===r-1&&m.column===c)
+  const available=width/columns.length*(match?.colSpan??1)-.3*tableFont
+  return lines(cell,available,tableFont)
+ })),0)
+ const tableBottom=805
+ if(tableBottom-top<tableHeight+margin)throw fail('本页表格和正文在可读字号下仍放不下；请保留合并单元格并拆分页面。',409,'LAYOUT_PAGE_UNFIT')
+ slots.push({id:'table',role:'table',rect:rect(top,tableBottom-top),style:{tableDensity:'compact',tableGrid:true,fontSize:tableFont}})
+ slots.push({id:'source',role:'source',rect:rect(825,57)})
+ return slots
+}
+export function resolvePage({page,globalPackage,globalOverrides,local,manual,resourceRefs=[],imageGeometry,forceStacked=false}){
  assertInstanceContent(page,{requireId:false})
- const global=validatePackage(globalPackage??createPackage()),p=local?.package?validatePackage(local.package):global
+ const global=validatePackage(globalPackage??createPackage())
+ let p=local?.package?validatePackage(local.package):global
  const globalPatch=patchSchema.parse(globalOverrides??{}),localPatch=patchSchema.parse(local?.overrides??{}),manualPatch=patchSchema.parse(manual??{})
- const theme=validateTheme({...global.theme,...globalPatch.theme,...(local?.package?p.theme:{}),...localPatch.theme,...manualPatch.theme})
- const layout=chooseLayout(p,page.item,manualPatch.layoutId??localPatch.layoutId??(local?.package?undefined:globalPatch.layoutId))
+ let theme=validateTheme({...global.theme,...globalPatch.theme,...(local?.package?p.theme:{}),...localPatch.theme,...manualPatch.theme})
+ const layoutId=manualPatch.layoutId??localPatch.layoutId??(local?.package?undefined:globalPatch.layoutId)
+ const item=page.item,figures=nativeFigures(item)
+ const unbound=!globalPackage&&!local?.package&&!resourceRefs.length&&!layoutId
+ const preferredTheme=Object.keys({...globalPatch.theme,...localPatch.theme,...manualPatch.theme}).length?theme:{...theme,...reportTheme}
+ const geometry=unbound?figures.map((figure,index)=>{
+  const asset=resolvePageFigureAsset(page,figure,index)
+  const {width,height}=imageGeometry?.[index]??asset??{}
+  return {ratio:width>0&&height>0?width/height:undefined,unassigned:figure.generated&&!asset,
+   analytical:asset?.format==='svg'||/地图|红线|总平面图|地形图|航拍底图|剖面图|图例|标注图/u.test(figure.caption||figure.description||'')}
+ }):[]
+ const authored=unbound?composeReportPage(item,preferredTheme,figures.length,{geometry,number:page.number,forceStacked}):null
+ let platformStructuredDefault=unbound&&Boolean(authored||item.diagram||item.chart||item.timeline||figures.length>1||item.table&&figures.length)
+ // Only internal automatic continuations can spend the vacant copy band.
+ const part=page.tablePart
+ const pureContinuation=unbound&&!Object.keys({...globalPatch.theme,...localPatch.theme,...manualPatch.theme}).length&&
+  part?.part>1&&part.part<=part.parts&&part.rowStart>0&&part.rowEnd-part.rowStart===item.table?.rows.length&&
+  !item.paragraphs.length&&!item.points.length&&!item.textBlocks?.length&&!figures.length&&!item.diagram&&!item.timeline&&!item.chart
+ if(pureContinuation){
+  p=structuredDefault(item,theme,compactTableSlots(item,theme))
+  platformStructuredDefault=true
+ }else if(authored){
+  theme=validateTheme(preferredTheme)
+  p=structuredDefault(item,theme,authored.slots,'report-'+authored.type)
+ }else if(platformStructuredDefault)p=structuredDefault(item,theme)
+ else if(unbound&&item.table){
+  const budget=tableHeightBudget(item,theme)
+  if(budget.body>81||budget.table>360){
+   p=spaciousTableDefault(p,budget)
+   const height=role=>p.layouts.find(value=>value.kind==='table').slots.find(slot=>slot.role===role).rect.h*p.canvas.height
+   if(budget.body>height('body')||budget.table>height('table')){
+    p=structuredDefault(item,theme,compactTableSlots(item,theme))
+    platformStructuredDefault=true
+   }
+  }
+ }
+ const layout=chooseLayout(p,item,layoutId)
  if([SCHEMA_V2,SCHEMA_V3].includes(p.schemaVersion))validateCompositionLayout(layout,theme,contrast)
- return {schemaVersion:p.schemaVersion,renderer:rendererForPackage(p),canvas:p.canvas,theme,layout,...(p.designProfile?{designProfile:p.designProfile}:{}),...(p.schemaVersion===SCHEMA_V3?Object.fromEntries(['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations','fidelityFeatures','decorativeAssets','rights'].map(k=>[k,p[k]])):{}),resourceRefs,manual:manualPatch,formats:['html']}
+ return {schemaVersion:p.schemaVersion,renderer:rendererForPackage(p),canvas:p.canvas,theme,layout,...(p.designProfile?{designProfile:p.designProfile}:{}),...(p.schemaVersion===SCHEMA_V3?Object.fromEntries(['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations','fidelityFeatures','decorativeAssets','rights'].map(k=>[k,p[k]])):{}),resourceRefs,manual:manualPatch,formats:['html'],...(platformStructuredDefault?{platformStructuredDefault:true}:{}),...(authored?{platformReportLayout:authored.type}:{})}
 }
 export function exportReusable(page,name){
  if(!page.nativeLayout||![RENDERER,RENDERER_V2,RENDERER_V3].includes(page.nativeLayout.renderer))throw fail('请先应用原生版式后再保存为资源。',409)
  assertInstanceContent(page,{requireId:false});assertCompositionCoverage(page.nativeLayout.layout,page.item)
  const p=createPackage(name);p.theme={...page.nativeLayout.theme};p.layouts=[structuredClone(page.nativeLayout.layout)];p.kind='page';p.source={kind:'project-page',parents:page.nativeLayout.resourceRefs??[],limitations:['仅保留样式和内容位置；项目正文、图片、表格、身份和原件均不复制。']}
  if([RENDERER_V2,RENDERER_V3].includes(page.nativeLayout.renderer)){p.schemaVersion=page.nativeLayout.renderer===RENDERER_V3?SCHEMA_V3:SCHEMA_V2;p.canvas={...page.nativeLayout.canvas};p.designProfile=structuredClone(page.nativeLayout.designProfile)}
+ if(p.schemaVersion===SCHEMA_V2&&page.nativeLayout.platformStructuredDefault===true){
+  // Keep live project bindings; only the reusable copy has content-neutral keys and sample counts.
+  const slots=p.layouts[0].slots,has=role=>slots.some(slot=>slot.role===role)
+  let i=0
+  for(const slot of slots)if(slot.role==='text')slot.binding='text-'+(++i)
+  const bodySampleCount=Math.max(has('body')?1:0,...slots.filter(s=>s.role==='body').map(s=>s.range?.end??((s.index??0)+1)))
+  p.designProfile.archetypes[0].capacity={images:has('image')?1:0,bodyPoints:bodySampleCount,tableRows:has('table')?1:0,...(i?{textBlocks:i}:{})}
+ }
  if(p.schemaVersion===SCHEMA_V3){
   for(const k of ['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations','fidelityFeatures','decorativeAssets','rights']){if(k==='rights'&&page.nativeLayout[k]===undefined)continue;p[k]=structuredClone(page.nativeLayout[k])}
   if(p.decorativeAssets){const used=new Set((p.layouts[0].decorations??[]).flatMap(d=>[d.assetId,d.maskAssetId].filter(Boolean)));p.decorativeAssets=p.decorativeAssets.filter(a=>used.has(a.id));if(!p.decorativeAssets.length)delete p.decorativeAssets}
@@ -136,14 +329,17 @@ export function exportReusable(page,name){
 }
 export function assertInstanceContent(page,{requireId=true}={}){
  if(requireId&&!page?.id||!page?.item||typeof page.item.title!=='string'||!Array.isArray(page.item.paragraphs)||!Array.isArray(page.item.points))throw fail('页面输入不完整。')
- const item=page.item,known=new Set(['id','title','paragraphs','points','evidenceIndexes','figure','figures','table','chart','timeline','diagram','textBlocks','presentation','legacy'])
+ const item=page.item,known=new Set(['id','title','paragraphs','points','evidenceIndexes','figure','figures','illustration','illustrations','table','chart','timeline','diagram','textBlocks','presentation','pageRole','caseStudy','legacy'])
  if(Object.keys(item).some(key=>!known.has(key)))throw fail('页面包含未支持的内容字段，不能在试排时静默遗漏。',409)
  if(!item.title.trim()||[...item.paragraphs,...item.points].some(t=>typeof t!=='string'||!t.trim()))throw fail('页面文字内容无效。')
  if(item.evidenceIndexes!==undefined)z.array(z.number().int().nonnegative()).max(80).parse(item.evidenceIndexes)
  nativeFigures(item)
  if(item.figure!==undefined)nativeFigureSchema.parse(item.figure)
  if(item.figures!==undefined)nativeFiguresSchema.parse(item.figures)
+ if(item.illustration!==undefined)nativeIllustrationSchema.parse(item.illustration)
+ if(item.illustrations!==undefined)nativeIllustrationsSchema.parse(item.illustrations)
  if(item.textBlocks!==undefined)nativeTextBlocksSchema.parse(item.textBlocks)
+ if(item.caseStudy!==undefined)caseStudySchema.parse(item.caseStudy)
  if(item.table!==undefined)nativeTableSchema.parse(item.table)
  if(item.chart!==undefined)nativeChartSchema.parse(item.chart)
  if(item.timeline!==undefined)nativeTimelineSchema.parse(item.timeline)

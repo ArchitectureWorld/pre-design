@@ -29,3 +29,16 @@ test('cancelled mapping handoff cannot mount late content or remove a newer pane
  document.querySelector('[data-canvas-layout]').click();await tick();await tick();const newer=document.querySelector('[data-canvas-layout-panel]');resolve();await pending;await tick()
  assert.equal(document.querySelector('[data-canvas-layout-panel]'),newer);assert.equal(document.querySelector('[data-content-mapping]'),null);assert.equal(calls.filter(c=>c.method==='POST'&&!c.path.endsWith('/layout-preview')).length,0)
 })
+test('一次生成的正式成果可直接套用已保存版式，无需另选参考或确认脚本',async t=>{
+ const dom=new JSDOM('<main><article data-node-kind="artifact" data-item-id="item"></article></main>')
+ globalThis.document=dom.window.document;globalThis.window=dom.window
+ const node=document.querySelector('main'),item={id:'item',title:'已发布页面'}
+ const project={id:'p',revision:0,workflow:{current:{id:'d',formatVersion:2,generationMode:'one-pass',blocks:[{items:[item]}]},visuals:{current:{id:'v',draftId:'d',pages:[{id:'visual-page-item',item}],layoutBindingRevision:1}}}}
+ const config={revision:2,draftId:'d',global:null,local:{},manual:{}},sent=[]
+ const request=async path=>path==='/me'?{id:'owner'}:path==='/layout-library'?{resources:[]}:path.endsWith('/layout-bindings')?config:path.endsWith('/layout-preview')?{html:'<div></div>'}:[]
+ const ui=mountCanvasLayouts({nodeLayer:node,viewport:node,getProject:()=>project,request,notify:()=>{},openLibrary:()=>assert.fail(),refresh:async()=>{},mutate:async(path,v)=>sent.push({path,v})})
+ t.after(()=>{ui.dispose();dom.window.close();delete globalThis.document;delete globalThis.window})
+ ui.update();await tick();document.querySelector('[data-canvas-layout]').click();await tick();await tick()
+ const button=document.querySelector('[data-apply-layout]');assert.ok(button);button.click();await tick()
+ assert.deepEqual(sent,[{path:'workflow/visuals',v:{draftId:'d',baseVisualId:'v',applyLibrary:true,expectedBindingRevision:2}}])
+})

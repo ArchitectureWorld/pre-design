@@ -1,8 +1,12 @@
 import {resolvePage} from './contract.mjs'
-import {REVIEW_IMAGES} from './review-fixtures.mjs'
+import {previewFigurePalette} from './media-style.mjs'
 const points=['优先改善步行可达的公共空间与居民服务设施。','结合不同年龄人群的活动时间安排开放管理。','建设内容与后续运营、日常维护保持衔接。','按照场地条件组织实施顺序，并保留调整空间。']
 const statements=['以居民日常需求为依据，统筹服务设施、公共空间与分期实施。','以下图文与数据均为合成试排示例，用于检查参考设计的迁移效果。']
 const figureId=index=>'00000000-0000-4000-8000-'+String(index+1).padStart(12,'0')
+const sampleThatFits=(options,capacity)=>options.find(text=>text.length<=capacity)??'1'
+const titleSamples=['Places, people and the everyday city','Places and people','Design study','Site study','Places','Site','Lab','A1']
+const headingSamples=['Spatial context','Site study','Context','Site','Lab','A1']
+const bodySamples=['The landscape shapes how people move, gather and use the spaces around them.','The landscape shapes how people gather and move.','Spaces for everyday use.','Spaces shape movement.','Everyday spaces.','Public space.','Notes','Site','A1']
 export function compositionSamplePages(pkg){
  const pages=[]
  for(const layout of pkg.layouts)for(const density of ['short','typical']){
@@ -27,9 +31,27 @@ export function compositionSamplePages(pkg){
   if(has('timeline'))item.timeline={title:'合成示例 · 实施安排',events:[{label:'近期',description:'补足基础服务'},{label:'中期',description:'完善空间联系'},{label:'远期',description:'持续维护评估'}]}
   if(has('diagram'))item.diagram={title:'合成示例 · 服务组织',direction:'horizontal',nodes:[{id:'need',label:'居民需求'},{id:'service',label:'服务配置'},{id:'operation',label:'运营维护'}],edges:[{from:'need',to:'service',label:'指导'},{from:'service',to:'operation',label:'衔接'}]}
   if(fit){
+   const reference=layout.id.startsWith('ref-page-')
    const shorten=(text,max)=>Array.from(text).slice(0,max).join('')
-   item.title=shorten(item.title,fit.maxTitleCharacters)
-   if(item.textBlocks){const budget=Math.floor(fit.maxTextCharacters/item.textBlocks.length);item.textBlocks=item.textBlocks.map(b=>({...b,text:shorten(b.text,budget)}))}
+   if(reference&&item.title){
+    const slot=layout.slots.find(s=>s.role==='title')
+    const options=slot.rect.w<=.155?['08','8']:density==='short'?titleSamples.slice(2):titleSamples
+    item.title=sampleThatFits(options,fit.maxTitleCharacters)
+   }else item.title=shorten(item.title,fit.maxTitleCharacters)
+   if(item.textBlocks){
+    const budget=Math.floor(fit.maxTextCharacters/item.textBlocks.length)
+    item.textBlocks=item.textBlocks.map((b,i)=>{
+     if(!reference)return {...b,text:shorten(b.text,budget)}
+     const slot=layout.slots.find(s=>s.binding===b.key),size=slot.style.fontSize
+     const columns=Math.max(1,Math.floor(slot.rect.w*pkg.canvas.width/size)-1)
+     const lines=Math.max(1,Math.floor(slot.rect.h*pkg.canvas.height/(size*1.35)))
+     const capacity=Math.max(1,Math.min(budget,columns*(slot.purpose==='body'?Math.min(lines,density==='short'?1:3):1)))
+     const digit=String(i%9+1),numbered=['0'+digit,digit]
+     const fillers={label:columns>=7?['DESIGN STUDY','DESIGN','SITE',...numbered]:numbered,
+      heading:slot.rect.w<=.132?numbered:headingSamples,body:bodySamples}
+     return {...b,text:sampleThatFits(fillers[slot.purpose]??headingSamples,capacity)}
+    })
+   }
    let claimLeft=fit.maxClaimCharacters;item.paragraphs=item.paragraphs.map(s=>{const out=shorten(s,claimLeft);claimLeft-=Array.from(out).length;return out}).filter(Boolean)
    let bodyLeft=fit.maxBodyCharacters;item.points=item.points.map(s=>{const out=shorten(s,bodyLeft);bodyLeft-=Array.from(out).length;return out}).filter(Boolean)
    if(item.table){item.table.columns=item.table.columns.slice(0,fit.maxTableColumns);item.table.rows=item.table.rows.map(row=>row.slice(0,fit.maxTableColumns))}
@@ -38,8 +60,8 @@ export function compositionSamplePages(pkg){
   for(const b of item.textBlocks??[]){const s=layout.slots.find(s=>s.role==='text'&&s.binding===b.key);if(s?.style?.presentationVersion===1&&s.style.textMarker==='disc'&&s.style.emphasisColor){const quote=Array.from(b.text).slice(0,2).join('');if(quote)b.spans=[{start:0,end:Array.from(quote).length,quote,style:'accent-strong'}]}}
   const page={id:`sample-${layout.id}-${density}`,number:pages.length+1,chapterTitle:'合成内容试排',sectionTitle:layout.label,item}
   if(imageCount)for(const [index,figure]of item.figures.entries()){const slot=layout.slots.find(s=>s.role==='image'&&(s.index===index||s.range&&index>=s.range.start&&index<s.range.end||s.index===undefined&&!s.range));if(slot?.style?.presentationVersion===1&&slot.style.captionPolicy==='when-present'){figure.description=figure.caption;figure.caption='';figure.captionStatus='absent'}}
-  if(imageCount)page.nativeAssets={images:item.figures.map((f,i)=>({dataUrl:REVIEW_IMAGES[i%REVIEW_IMAGES.length],materialId:f.materialId,sha256:'synthetic-fixture'}))}
   page.nativeLayout=resolvePage({page,globalPackage:pkg,local:{overrides:{layoutId:layout.id}}})
+  if(imageCount)page.previewFigureColors=previewFigurePalette(page.nativeLayout,imageCount)
   pages.push(page)
  }
  return pages

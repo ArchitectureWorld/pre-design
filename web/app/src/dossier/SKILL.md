@@ -10,7 +10,7 @@ description: Use when an existing Pre-design Web project has new uploaded docume
 ## 执行
 1. 读取任务中选定的sourceId和既有字段索引。元数据、对话和用户备注的原文在任务内；材料用preplanning_read_material按真实路径读取，保留物理页码或起止行。
 2. 识别项目、范围、地块、建筑、服务人群、需求和实施条件。沿用已有entityKey、field和scope；不能将概念研究区、产权范围、法定红线混成同一个面积字段。
-3. 将重要原文拆成有对象、有字段的条目，valueText保留逐字摘录。单位和时点保留在原值或独立条目中，未知不写成0。
+3. 将重要原文拆成有对象、有字段的条目，valueText保留逐字摘录。 先粘贴工具读到且位置明确的连续原句到 evidence.quote，再从 quote 中选一段连续字符粘贴到 valueText。提交前逐条检查 quote.includes(valueText) 且 quote 可在工具回执对应页行逐字找到。若不确定如何选子串，把同一段简短原文原样填入两个字段；不得改写单位、合并断开的表格单元格、规范化标点、加入对象名或概括。字段解释放 label，不写进 valueText。例：原文为“第二区待移交”，valueText 可为“待移交”，不可为“第二分区尚未交付”。无法留下可逐字验证内容时，不提交该记录，只记录限制。单位和时点保留在原值或独立条目中，未知不写成0。
 4. 文件内容标为document_statement；用户原话可为user_statement、user_requirement、user_preference。只有输入被服务器明确标为decision时，才可使用user_decision。愿望、建议和模型回复不是用户决定。
 5. 多个不同说法分别提交。不能按上传时间选择覆盖，不能删除未在新资料中出现的旧条目；更正和采用由服务器的明确操作处理。
 6. 每条必须绑定本轮sourceId、原文quote及准确的行号或PDF页码。图片元数据、未解析Office/CAD、扫描页都不能冒充已读取内容。

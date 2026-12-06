@@ -21,3 +21,22 @@ test('管理侧执行轨迹只采用真实request/header与Core actual，未发�
   assert.equal(value.usage,null)
   assert.doesNotMatch(JSON.stringify(value),/do-not-return|secret reasoning|candidate-never-use|old-model|other-project/)
 })
+
+test('沿用已有请求头的会话按实际模型流记录本轮，排除注入消息和中止输出', async () => {
+  const since = 300
+  const source = {provider:'actual',model:'actual-model'}
+  const events = [
+    {type:'request/header',seq:1,time:100,data:{header:{config:{provider:'previous',model:'old'}}}},
+    {type:'assistant/message',seq:2,time:220,data:{turn:1,step:1,stream:[{}],message:{role:'assistant',source}}},
+    {type:'assistant/message',seq:3,time:305,data:{turn:2,step:1,message:{role:'assistant',source}}},
+    {type:'assistant/message',seq:4,time:310,data:{turn:2,step:1,interrupted:true,stream:[{}],message:{role:'assistant',source}}},
+    {type:'assistant/message',seq:5,time:330,data:{turn:2,step:2,stream:[{}],message:{role:'assistant',source,content:[{type:'text',text:'hidden'}]}}},
+    {type:'assistant/message',seq:6,time:340,data:{turn:2,step:2,stream:[{}],message:{role:'assistant',source}}},
+  ]
+  const agent={id:'parent',session:{snapshotEvents:()=>events}}
+  const value=await trace.collectExecutionTrace(agent,{executions:async()=>[]},'p',{since})
+  assert.deepEqual(value.parent,{status:'recorded',requests:[
+    {sessionId:'parent',seq:5,time:330,turn:2,step:2,provider:'actual',model:'actual-model',evidence:'assistant/message',usage:null}
+  ]})
+  assert.doesNotMatch(JSON.stringify(value),/hidden|previous/)
+})

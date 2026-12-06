@@ -16,7 +16,7 @@
       "stages": [
         "server inventory + private Reference Bundle",
         "at most 6 actual page images per observation",
-        "validated reference profile",
+        "validated reference profile with observed palette, image treatment and image-text relationship",
         "native source artifact verification",
         "Design Spec",
         "per-archetype SVG prototype with actual evidence images",
@@ -32,19 +32,22 @@
     },
     "V08": {
       "read": "theme, designProfile.designSystem, designSpec, versioned V3 prototypes",
-      "output": "effective theme after property inheritance"
+      "output": "effective theme and content-image style guidance after property inheritance"
     },
     "V09": {
       "read": "designProfile.archetypes, complete slots, V3 contentFitRules; no overcapacity clipping",
       "constraint": "one approved item -> one page; overcapacity returns to script"
     },
     "V10": {
-      "module": "contract.mjs#chooseLayout / composition-contract.mjs#chooseCompositionLayout",
-      "read": "layouts[].archetypeId, full content, V3 capacity selection and explicit rejection"
+      "module": "report-layout.mjs#composeReportPage / contract.mjs#chooseLayout / composition-contract.mjs#chooseCompositionLayout",
+      "read": "layouts[].archetypeId, full content and verified original ratios, V3 capacity selection and explicit rejection",
+      "output": "unbound defaults select proportional full-height half, full-width strip, continuous image arrays or analysis layouts",
+      "source": "src/report/regular/pagination.ts and docs/portrait-photo-layout-verification-2026-09-19.md"
     },
     "V11": {
       "module": "render.mjs / composition-render.mjs / svg-native-renderer.mjs (isolated sanitized SVG background + editable content slots)",
-      "read": "frozen spec + approved paragraphs/points/figures/table/chart/timeline/diagram + project assets"
+      "read": "frozen spec + approved paragraphs/points/figures/table/chart/timeline/diagram + project assets",
+      "contentMedia": "Effective V08 style guides illustration prompts. Explicit photo color grades keep original asset identity and leave page layout intact."
     },
     "V12": {
       "module": "../workflow-visual-store.mjs",
@@ -65,6 +68,63 @@
     "V06_Q08": {
       "format": "html",
       "limit": "editable PPTX and styled PDF not certified"
+    }
+  },
+  "projectPipelines": {
+    "page-image-design": {
+      "module": "page-image-design.mjs",
+      "input": [
+        "V14 observed reference profile and source-page hashes",
+        "W02 immutable approved page script"
+      ],
+      "stages": {
+        "freeze-source": {
+          "skills": [
+            "V14",
+            "V08",
+            "V09"
+          ],
+          "operation": "Read V14 visual evidence and bind exactly one approved script item."
+        },
+        "whole-page-image": {
+          "skills": [
+            "V09"
+          ],
+          "operation": "Generate the complete composition with the configured image backend."
+        },
+        "observe-page-layers": {
+          "skills": [
+            "V10"
+          ],
+          "operation": "Observe normalized geometry on the generated raster with the platform vision route."
+        },
+        "verify-layer-geometry": {
+          "skills": [
+            "V10"
+          ],
+          "operation": "Use the configured main model to reconcile the visual geometry with script capacity."
+        },
+        "restore-and-check": {
+          "skills": [
+            "V11"
+          ],
+          "operation": "Rebuild clean image, vector decoration, text and table layers with the native HTML renderer."
+        },
+        "fit-repair": {
+          "skills": [
+            "Q07"
+          ],
+          "operation": "Use native Chromium measurements to repair measured overflow."
+        },
+        "verify-export": {
+          "skills": [
+            "Q07",
+            "Q08"
+          ],
+          "operation": "Check geometry, exact script content, table cells and HTML digest before download."
+        }
+      },
+      "scope": "One project page at a time. Candidate keeps observable design geometry and source hashes. Q05 remains manual visual review."
     }
   }
 }

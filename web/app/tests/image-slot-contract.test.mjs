@@ -8,6 +8,7 @@ test('legacy-image-v1 preserves exact previous contracts',()=>{
  assert.deepEqual(prototypeSlotContract({roles:['title']},'legacy-image-v1'),{})
  const previous=z.toJSONSchema(nativeLayoutSchema.shape.slots.element)
  // Internal editorial fields are deliberately absent from the frozen model contract.
+ delete previous.properties.style.properties.contrastBackdrop
  delete previous.properties.style.properties.bodyPresentationVersion;delete previous.properties.style.properties.bodyPresentation
  assert.deepEqual(prototypeSlotContract({roles:['title','image']},'legacy-image-v1'),{contentSlotJsonSchema:previous})
 })

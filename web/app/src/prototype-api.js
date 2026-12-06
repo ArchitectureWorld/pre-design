@@ -1,14 +1,17 @@
 // Production data adapter for the accepted V0.9 prototype. No replacement layout.
 import {outlineMarkup,chapterCapabilityLabel} from './outline-view.js'
 import {mountFlowEditor,flowEditorState} from './outline-flow.js'
+import {mountReadOnlyScope} from './outline-planning-ui.js'
 import {mountOutlineAgent,consultContentKey,consultMessageMode,watchProjectEvents} from './outline-agent.js'
 import {partitionMaterialUploads,materialUploadIssue} from './material-policy.mjs'
-import {workflowRecord,workflowIsStale,workflowStatusLabel,workflowDraftMutation,workflowReviewMutation,workflowPreviewMarkup,mountWorkflowStatus,currentWorkflowVisual} from './workflow-ui.js'
+import {isCurrentAnnotation,workflowRecord,workflowIsStale,workflowStatusLabel,workflowDraftMutation,workflowReviewMutation,workflowPreviewMarkup,mountWorkflowStatus,currentWorkflowVisual,currentSectionAgentRun,currentLayoutCheckpoint,workflowBusy,sectionResearchRequest} from './workflow-ui.js'
 import {renderWorkflowGraph,mountGraphPan} from './workflow-graph.js'
 import {mountGraphNodeDrag} from './workflow-node-drag.js'
+import {mountAgentActivity} from './agent-activity-ui.js'
 import {mountAnnotationComposer} from './annotation-composer.js'
 import {workflowBlockItems,workflowItemText,workflowItemPresentation,reportHierarchy,outlineNumber} from './workflow-content.mjs'
-import {visualPageMarkup,VISUAL_CSS} from './workflow-visual-view.mjs'
+import {visualPageMarkup,VISUAL_CSS,reportOpeningPages} from './workflow-visual-view.mjs'
+import {projectFigureDownloads,fetchProjectFigure,previewProjectFigure} from './published-source-download.mjs'
 // randomUUID is secure-context-only; getRandomValues also works on LAN HTTP.
 function requestId(){
  if(typeof crypto.randomUUID==='function')return crypto.randomUUID();
@@ -17,10 +20,10 @@ function requestId(){
  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
 const pendingMutations = new Map(JSON.parse(sessionStorage.getItem('pre-pending-mutations')||'[]'));
-const server = { navigation: 0, operation: 0, token: sessionStorage.getItem('pre-access') || '', current: null, loading: false, watch: null, connection:'connecting', agentUI:null, workflowUI:null, flowEditor:null, consultSending:false, createRequest: null, fingerprints: new Map() };
+const server = { navigation: 0, operation: 0, refreshSequence:0, appliedRefresh:0, token: sessionStorage.getItem('pre-access') || '', current: null, loading: false, watch: null, connection:'connecting', agentUI:null, workflowUI:null, flowEditor:null, consultSending:false, createRequest: null, fingerprints: new Map() };
 const statusText = { recovered:'已恢复提案，需审阅', queued:'等待执行', running:'正在处理', cancelling:'正在取消', cancelled:'已取消', partial:'有资料缺口', unreviewed:'未经报告审查', completed:'已完成', failed:'未完成', interrupted:'执行中断，需检查', pending:'未提交', submitted:'处理中', awaiting_review:'待确认修订', confirmed:'已确认', pending_review:'待确认' };
-async function api(path, body) {
- const response = await fetch('/api'+path, { method:body?'POST':'GET', headers:{Authorization:'Bearer '+server.token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined });
+async function api(path, body, signal) {
+ const response = await fetch('/api'+path, { signal,method:body?'POST':'GET', headers:{Authorization:'Bearer '+server.token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined });
  const data = await response.json();if(!response.ok)throw Object.assign(new Error(data.error||'请求失败'),{status:response.status});return data;
 }
 async function safely(work) {if(server.loading)return;const ticket=++server.operation;server.loading=true;updatePipelineUI();try{await work()}catch(error){toast(error.message)}finally{if(server.operation===ticket){server.loading=false;updatePipelineUI()}}}
@@ -31,7 +34,7 @@ async function mutate(path, extra={}) {
  let result;try{result=await api(`/projects/${id}/${path}`,body)}catch(error){if(error.status>=400&&error.status<500){pendingMutations.delete(key);savePendingMutations()}throw error}
  pendingMutations.delete(key);savePendingMutations();if(state.currentProjectId===id)await refreshCurrent().catch(()=>toast('操作已保存，状态刷新失败，请重新打开项目。'));return result;
 }
-function invalidateNavigation(){clearAnnotationContext();server.navigation++;server.operation++;server.loading=false;server.watch?.abort();server.graphNodeDrag?.destroy();server.graphNodeDrag=null;server.flowEditor?.destroy();server.flowEditor=null;server.workflowUI?.destroy();server.workflowUI=null;server.renderedConsult=null;server.visualDialog?.remove();server.visualDialog=null;globalThis.prePlatform?.reset();globalThis.preLayout?.reset();globalThis.preLayoutCanvas?.reset();}
+function invalidateNavigation(){clearAgentActivity();clearAnnotationContext();server.navigation++;server.operation++;server.loading=false;server.watch?.abort();server.graphNodeDrag?.destroy();server.graphNodeDrag=null;server.flowEditor?.destroy();server.flowEditor=null;server.workflowUI?.destroy();server.workflowUI=null;server.renderedConsult=null;server.visualDialog?.remove();server.visualDialog=null;globalThis.prePlatform?.reset();globalThis.preLayout?.reset();globalThis.preLayoutCanvas?.reset();}
 function goOverview(){invalidateNavigation();prototypeGoOverview();void refreshProjects().catch(error=>toast(error.message))}
 function openNewProject(){invalidateNavigation();state.rejectedMaterials=[];prototypeOpenNewProject()}
 function loadProjectRecords(){return []}
@@ -47,15 +50,37 @@ function renderOverview(){
  const items=projectList($('#overviewSearch').value);$('#overviewTotal').textContent=projectRecords.length;$('#overviewPending').textContent=projectRecords.reduce((n,p)=>n+(p.pendingCount||0),0);
  $('#overviewProjectGrid').innerHTML=items.map(p=>`<button type="button" class="overview-project" data-overview-id="${escapeHTML(p.id)}" aria-label="打开历史项目 ${escapeHTML(p.name)}"><div class="overview-project-top"><span class="overview-project-kind"><i></i>${escapeHTML(p.type||'前期策划')}</span><span class="overview-project-time">${formatProjectTime(p.updatedAt)}</span></div><strong class="overview-project-title" title="${escapeHTML(p.name)}">${escapeHTML(p.name)}</strong><div class="overview-project-place">${escapeHTML(p.location||'未填写项目地点')}</div><div class="overview-project-foot"><span class="progress-meta"><b>${p.pendingCount?p.pendingCount+' 条待批注':'项目已保存'}</b><span>${escapeHTML(projectStatus(p))}</span></span><span class="open-arrow">↗</span></div></button>`).join('')||'<div class="overview-no-projects">还没有项目。点击右上角「＋」创建一个新项目。</div>';
 }
-function initProjectLibrary(){state.currentProjectId=null;updateProjectSwitcher();renderOverview();setStage('overview');queueMicrotask(async()=>{
+// Authentication has already supplied the active, owner-scoped project list.
+async function openInitialProjectLink(navigation){
+ if(navigation!==server.navigation||state.stage!=='overview')return;
+ const params=new URLSearchParams(location.search);
+ if(!params.has('project')&&!params.has('view'))return;
+ const id=params.get('project')?.toLowerCase(),view=params.get('view');
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+ if(!id||!uuid.test(id)||params.getAll('project').length!==1||params.getAll('view').length>1||Array.from(params.keys()).some(key=>!['project','view','follow'].includes(key))||(params.has('follow')&&(params.getAll('follow').length!==1||view!=='agents'||params.get('follow')!=='live'))||(view!==null&&!['skills','agents'].includes(view))){
+  toast('项目链接无效，请从项目总览选择项目。');return;
+ }
+ if(!projectRecords.some(p=>p.id===id)){
+  toast('当前账号无法打开此项目，请从项目总览选择项目。');return;
+ }
+ await openExistingProject(id,{openSkills:view==='skills',openAgents:view==='agents'});
+}
+function initProjectLibrary(){const navigation=server.navigation;state.currentProjectId=null;updateProjectSwitcher();renderOverview();setStage('overview');queueMicrotask(async()=>{
  for(const id of ['demoFilesBtn','feedbackUseDemo'])$('#'+id).classList.add('hidden');$('#skipProcessing').textContent='进入项目工作台，后台继续处理 ↗';
  $('.create-feedback span').textContent='请先选择至少一份真实项目资料。';
- if(server.token){try{await refreshProjects();return}catch(error){toast(error.message)}}showAccess();
+ if(server.token){try{await refreshProjects();await openInitialProjectLink(navigation);return}catch(error){toast(error.message)}}showAccess(navigation);
 })}
-function showAccess(){
+function showAccess(navigation){
  const overlay=document.createElement('div');overlay.className='project-library-shade';overlay.id='accessDialog';
  overlay.innerHTML='<form class="flow-card glass"><div class="micro">PRE—DESIGN / WORKSPACE</div><h2>连接项目空间</h2><p class="flow-desc">输入管理员提供的访问令牌。</p><label class="field-label" for="accessToken">访问令牌</label><input id="accessToken" class="field-input" type="password" autocomplete="off" required/><div class="flow-actions"><span></span><button class="primary-btn" type="submit">进入项目空间 ↗</button></div></form>';
- document.body.append(overlay);overlay.querySelector('form').onsubmit=async event=>{event.preventDefault();server.token=$('#accessToken').value.trim();try{await refreshProjects();sessionStorage.setItem('pre-access',server.token);overlay.remove()}catch(error){toast(error.message)}};
+ document.body.append(overlay);
+ const form=overlay.querySelector('form'),submit=form.querySelector('button[type=submit]');
+ form.onsubmit=async event=>{
+  event.preventDefault();if(submit.disabled)return;submit.disabled=true;
+  server.token=$('#accessToken').value.trim();
+  try{await refreshProjects();sessionStorage.setItem('pre-access',server.token);overlay.remove();await openInitialProjectLink(navigation);}
+  catch(error){toast(error.message)}finally{submit.disabled=false;}
+ };
 }
 function selectedFile(value){const file=value.file??value;return {name:file.name,relativePath:value.relativePath||file.webkitRelativePath||file.name,size:file.size,type:file.type,file}}
 function materialNotice(value) {
@@ -136,7 +161,7 @@ async function startProcessing(){
  $('#progressFill').style.width='100%';$('#processMeta').textContent='资料已登记，正在梳理章节流程';server.createRequest=null;await refreshProjects();if(!active())return;await refreshCurrent();if(!active())return;state.processing=false;startConsult();watchProject(project.id);try{await generateOutline('',undefined,{planningMode:'recommend'})}catch(error){toast(error.message);renderConsult()}
  }catch(error){if(!active())return;state.processing=false;setStage('create');$('#entryContent').classList.remove('hidden');$('#processContent').classList.add('hidden');toast(error.message)}
 }
-function startConsult(){if(state.stage==='workspace')clearAnnotationContext();globalThis.preLayoutCanvas?.reset();server.viewingPastDraft=false;setStage('consult');$('#consultComposer').classList.remove('hidden');$('#confirmOutline').classList.remove('hidden');renderConsult()}
+function startConsult(){if(state.stage==='workspace')clearAnnotationContext();globalThis.preLayoutCanvas?.reset();server.viewingPastDraft=false;setStage('consult');$('#consultComposer').classList.remove('hidden');$('#confirmOutline').classList.remove('hidden');renderConsult();updateAgentActivity()}
 function consultMode(){const outline=server.current?.outline,key=`pre-outline-message-mode:${server.current?.id}`;let requestedMode='chat';try{requestedMode=sessionStorage.getItem(key)||'chat'}catch{}const mode=consultMessageMode(outline,{dirty:flowEditorState(server.current?.id,outline).dirty,requestedMode});if(mode!==requestedMode)try{sessionStorage.setItem(key,mode)}catch{}return mode}
 function setConsultMode(mode){try{sessionStorage.setItem(`pre-outline-message-mode:${server.current.id}`,mode)}catch{}updateFlowConfirmation()}
 function updateConsultAgent(){
@@ -178,6 +203,7 @@ function renderConsult(){
   onDecision:(questionId,action,reason)=>void safely(async()=>{await mutate('outline/decisions',{version:outline.version,inputHash:outline.inputHash,questionId,action,reason});renderConsult()}),
   onUpload:()=>$('#outlineFileInput').click(),onChange:updateFlowConfirmation,
  });}else consultBubble(outlineMarkup(outline,server.current.materials));
+ mountReadOnlyScope(host,outline);
  const chats=server.current.jobs.filter(j=>j.kind==='chat'&&j.status==='completed'&&j.result?.response)
  const latest=chats.at(-1)
  if(latest&&latest.id!==outline.planning?.source?.jobId&&outline.status!=='confirmed'){
@@ -251,7 +277,31 @@ function consultAnswer(answer){
 }
 function finishConsult(){startConsult()}
 function askQuestion(){}
-async function openExistingProject(id){if(server.loading)return;clearAnnotationContext();if(state.currentProjectId!==id)state.rejectedMaterials=[];server.viewingPastDraft=false;const generation=++server.navigation;await safely(async()=>{closeProjectMenu();closeLibrary();$('#resumeProjectName').textContent=projectRecords.find(p=>p.id===id)?.name||'项目';$('#resumeDescription').textContent='正在恢复资料、章节草案和确认进度。';setStage('resume');state.currentProjectId=id;state.selected=null;state.activeScript=null;state.activeArt=null;$('#previewOverlay').classList.add('hidden');await refreshCurrent(true);if(generation!==server.navigation||state.currentProjectId!==id||state.stage!=='resume')return;if(server.current.outline?.status==='confirmed'||!server.current.outline?.draft&&server.current.workflow?.current&&!server.current.workflow.current.stale)enterWorkspace({resume:true,snapshot:{}});else startConsult();watchProject(id)})}
+async function openExistingProject(id,{openSkills=false,openAgents=false}={}){
+ if(server.loading)return;
+ clearAgentActivity();clearAnnotationContext();
+ if(state.currentProjectId!==id)state.rejectedMaterials=[];
+ server.viewingPastDraft=false;
+ const generation=++server.navigation;
+ await safely(async()=>{
+  closeProjectMenu();closeLibrary();
+  $('#resumeProjectName').textContent=projectRecords.find(p=>p.id===id)?.name||'项目';
+  $('#resumeDescription').textContent='正在恢复资料、章节草案和确认进度。';
+  setStage('resume');state.currentProjectId=id;state.selected=null;state.activeScript=null;state.activeArt=null;
+  $('#previewOverlay').classList.add('hidden');
+  try{await refreshCurrent(true)}catch(error){
+   if(generation!==server.navigation||state.currentProjectId!==id)return;
+   goOverview();throw error;
+  }
+  if(generation!==server.navigation||state.currentProjectId!==id||state.stage!=='resume')return;
+  if(server.current.outline?.status==='confirmed'||!server.current.outline?.draft&&server.current.workflow?.current&&!server.current.workflow.current.stale)
+   enterWorkspace({resume:true,snapshot:{}});
+  else startConsult();
+  watchProject(id);
+  if(openAgents&&generation===server.navigation&&state.currentProjectId===id){updateAgentActivity();server.activityUI?.open()}
+  if(openSkills)await globalThis.preDossier.open({tab:'capabilities'});
+ });
+}
 function applyAnnotations(value){
  state.annotations=value.annotations.map(n=>({...n,targetId:n.reference?.id||n.anchor,targetKind:n.reference?.kind||'script',targetTitle:n.reference?.title||n.anchor,excerpt:n.reference?.excerpt||'',createdAt:n.created_at?new Date(n.created_at).toLocaleString('zh-CN'):'',status:n.status==='completed'?'done':n.status,batchId:n.batch_id}));
 }
@@ -267,12 +317,17 @@ function applySnapshot(value){
  }
  const draft=value.workflow?.current
  for(const block of draft?.blocks??[]){
-  if(block.sectionText){const section=workflowRecord(value,block);state.scripts[section.id]=section}
+  if(block.sectionText||block.publication==='notes-only'){const section=workflowRecord(value,block);state.scripts[section.id]=section}
   const items=draft.formatVersion===2?workflowBlockItems(block):[undefined]
   for(const item of items){const record=workflowRecord(value,block,item);state.scripts[record.id]=record}
  }
 }
-async function refreshCurrent(force=false){const id=state.currentProjectId;if(!id)return;const value=await api(`/projects/${id}/state`);if(state.currentProjectId!==id)return;const fingerprint=JSON.stringify(value);if(!force&&server.current?.id===id&&server.fingerprints.get(id)===fingerprint)return;const previous=server.current
+async function refreshCurrent(force=false){
+ const id=state.currentProjectId,navigation=server.navigation;if(!id)return
+ const sequence=++server.refreshSequence,value=await api(`/projects/${id}/state`)
+ if(state.currentProjectId!==id||navigation!==server.navigation||sequence<server.appliedRefresh)return
+ server.appliedRefresh=sequence
+ const fingerprint=JSON.stringify(value);if(!force&&server.current?.id===id&&server.fingerprints.get(id)===fingerprint)return;const previous=server.current
  server.fingerprints.set(id,fingerprint)
  // Updating the library must not rebuild the graph, the selected paragraph or the chat thread.
  if(!force&&previous?.id===id&&JSON.stringify(previous.annotations)!==JSON.stringify(value.annotations)){
@@ -314,12 +369,12 @@ function buildData(){
   const published=draft?.formatVersion===2&&draft.outlineVersion===outline.version?reportHierarchy(draft):[]
   return flow.map(id=>outline.draft.chapters.find(c=>c.id===id)).filter(Boolean).map((chapter,c)=>{
    const publishedChapter=published.find(v=>v.id===chapter.id)
-   const number=outlineNumber('',c,flow.length)
+   const number=outlineNumber('',c,flow.length)||String(c+1)
    const sections=publishedChapter?.sections.length?publishedChapter.sections:
     chapter.tasks.map((title,j)=>({block:{id:`outline-${chapter.id}-${j+1}`,title},number:outlineNumber(number,j,chapter.tasks.length),numbered:chapter.tasks.length>1}))
    return {id:`chapter-${c+1}`,catalogId:chapter.id,index:c+1,number,name:chapter.title,sections:sections.map(({block,number,numbered},j)=>{
     const id=block.id,r=state.scripts[id],scripts=draft?.formatVersion===2?(byBlock.get(id)??[]):undefined
-    return {id:`section-${c+1}-${j+1}`,name:block.title,number,numbered,sectionBody:!!block.sectionText,script:{id},scripts,artifact:{id:`page-${c+1}-${j+1}`,title:block.title,type:'HTML',visual:'text',chapter:c+1,section:j+1,sourceSection:id,pageCount:0,generated:false,record:r}}
+    return {id:`section-${c+1}-${j+1}`,name:block.title,number,numbered,activityBlockId:draft?.id&&!server.viewingPastDraft?id:undefined,activityTaskId:server.viewingPastDraft?undefined:block.sourceTaskId??id,outlineVersion:outline.version,sitePointId:block.sitePointId,siteBriefId:block.siteBriefId,siteDraftId:draft?.id,sectionBody:!!block.sectionText||block.publication==='notes-only',dataBlocked:!!r?.dataGaps?.length,script:{id},scripts,artifact:{id:`page-${c+1}-${j+1}`,title:block.title,type:'HTML',visual:'text',chapter:c+1,section:j+1,sourceSection:id,pageCount:0,generated:false,record:r}}
    })}
   })
  }
@@ -330,19 +385,19 @@ function workflowSections(){
  const draft=server.current?.workflow?.current,deck=currentWorkflowVisual(server.current)
  const pages=new Map((deck?.pages??[]).map(page=>[page.itemId,page]))
  let pageNumber=0
- return (draft?reportHierarchy(draft):[]).flatMap(ch=>ch.sections.flatMap(({block,number:sectionNumber})=>{
+ return (draft?reportHierarchy(draft):[]).flatMap(ch=>ch.sections.flatMap(({block,number:sectionNumber,items:hierarchyItems})=>{
   const items=draft.formatVersion===2?workflowBlockItems(block):[undefined]
   return items.map((item,index)=>{
    const {id}=workflowRecord(server.current,block,item),record=state.scripts[id]
-   const presentation=workflowItemPresentation(block,index,sectionNumber),page=pages.get(item?.id)
-   const visual=page?.blockId===block.id?{...page,itemCount:items.length,displayTitle:presentation.title}:undefined
-   return {id:item?.id??`workflow-section-${block.id}`,...presentation,name:presentation.title,pageNumber:++pageNumber,sectionName:block.title,script:{id},record,...(visual?{visual}:{})}
+   const presentation=item?hierarchyItems[index]:workflowItemPresentation(block,index,sectionNumber),page=pages.get(item?.id)
+   const visual=page?.blockId===block.id?{...page,hierarchyNumber:presentation.number,visualId:deck.id,draftId:deck.draftId,itemCount:items.length,displayTitle:presentation.title}:undefined
+   return {id:item?.id??`workflow-section-${block.id}`,number:presentation.number,subdivided:presentation.subdivided,title:presentation.title,name:presentation.title,pageNumber:++pageNumber,sectionName:block.title,script:{id},record,...(visual?{visual}:{})}
   })
  }))
 }
 function workflowBodyEntries(){
  const doc=server.current?.workflow?.current
- return (doc?reportHierarchy(doc):[]).flatMap(ch=>ch.sections.filter(({block})=>block.sectionText).map(({block,number})=>{
+ return (doc?reportHierarchy(doc):[]).flatMap(ch=>ch.sections.filter(({block})=>block.sectionText||block.publication==='notes-only').map(({block,number})=>{
   const rec=workflowRecord(server.current,block)
   return {id:rec.id,script:{id:rec.id},record:rec,name:rec.title,title:rec.title,number}
  }))
@@ -360,10 +415,11 @@ function allVisualEntries(){
  const deck=currentWorkflowVisual(server.current)
  if(!deck)return []
  const entries=new Map(workflowSections().map(section=>[section.visual?.id,section]))
- return deck.pages.flatMap(page=>{
+ const opening=reportOpeningPages(deck).map(page=>({art:{id:page.id,title:page.opening.title,type:'HTML',page,version:deck.version,draftId:deck.draftId,publicCopyVersion:deck.publicCopyVersion},localIndex:0}))
+ return [...opening,...deck.pages.flatMap(page=>{
   const section=entries.get(page.id)
-  return section?[{art:{id:page.id,title:section.title,type:'HTML',record:section.record,page:section.visual,version:deck.version,draftId:deck.draftId},localIndex:0,section}]:[]
- })
+  return section?[{art:{id:page.id,title:section.title,type:'HTML',record:section.record,page:section.visual,version:deck.version,draftId:deck.draftId,publicCopyVersion:deck.publicCopyVersion},localIndex:0,section}]:[]
+ })]
 }
 function scriptStats(){
  const rows=server.current?.outline?.draft?buildData().flatMap(chapter=>chapter.sections.flatMap(section=>section.scripts?.length?section.scripts.map(script=>script.record):[state.scripts[section.script.id]])).filter(Boolean):Object.values(state.scripts)
@@ -372,40 +428,38 @@ function scriptStats(){
 }
 function updatePipelineUI(){
  if(typeof state==='undefined')return
- const st=scriptStats(),pending=Object.values(state.scripts).filter(r=>r.proposalId),running=server.current?.jobs.some(j=>['queued','running','cancelling'].includes(j.status)),outline=server.current?.outline,draft=server.current?.workflow?.current
- $('#scriptProgress').textContent=outline?.draft?`章节流程 V${outline.version} · ${outline.status==='confirmed'?'已确认':'待核对'}${draft?` · 初稿 V${draft.version}`:''}`:`文字成果 ${st.approved}/${st.total} 已确认`
- const btn=$('#pipelineBtn');btn.textContent=draft?workflowIsStale(server.current)?'查看旧版初稿':'查看本轮初稿':running?'正在生成初稿…':outline?.draft?outline.status==='confirmed'?'生成本轮初稿':'核对本轮流程':pending.length?`审阅 ${pending.length} 项待确认提案`:'等待专业提案'
- btn.disabled=server.loading||!draft&&(!!running||!outline?.draft&&!pending.length)
+ const st=scriptStats(),deck=currentWorkflowVisual(server.current),pending=Object.values(state.scripts).filter(r=>r.proposalId),running=workflowBusy(server.current),outline=server.current?.outline,draft=server.current?.workflow?.current
+ $('#scriptProgress').textContent=outline?.draft?`章节流程 V${outline.version} · ${outline.status==='confirmed'?'已确认':'待核对'}${deck?` · 汇报 V${deck.version}`:''}`:`文字成果 ${st.approved}/${st.total} 已确认`
+ const btn=$('#pipelineBtn');btn.textContent=deck?'预览汇报页':running?currentSectionAgentRun(server.current)?.status==='running'?'逐节研究中…':'项目任务进行中…':outline?.draft?outline.status==='confirmed'?'生成整套图文':'核对本轮流程':pending.length?`审阅 ${pending.length} 项待确认提案`:'等待专业提案'
+ btn.disabled=server.loading||!deck&&running||!draft&&!outline?.draft&&!pending.length
  $('#chatSubmit').disabled=!!running||server.loading||!!state.selected?.workflowDraftId&&(workflowIsStale(server.current)||state.selected.workflowDraftId!==draft?.id)
  updatePreviewControls();updateWorkflowStatus();updateFlowConfirmation()
 }
 function updateWorkflowStatus(){
  if(!server.current||server.current.id!==state.currentProjectId)return
- if(!server.workflowUI)server.workflowUI=mountWorkflowStatus($('#chatHistory'),{onOpen:openWorkflowDraft,onGenerate:()=>void safely(generateWorkflowDraft),onDownloads:()=>void globalThis.prePlatform?.openTasks(),
-  onReport:id=>globalThis.prePlatform.downloadArtifact(state.currentProjectId,'workflow-'+id+'-pdf'),onApprove:()=>void safely(approveWorkflowDraft),onVisuals:()=>void safely(generateWorkflowVisuals),
+ if(!server.workflowUI)server.workflowUI=mountWorkflowStatus($('#chatHistory'),{onOpen:openWorkflowDraft,onGenerate:()=>void safely(generateWorkflowDraft),onGenerateFresh:()=>void safely(()=>generateWorkflowDraft({fresh:true})),onSectionResearch:(id,version)=>void safely(()=>startSectionResearch(id,version)),onDownloads:()=>void globalThis.prePlatform?.openTasks(),
+  onReport:id=>globalThis.prePlatform.downloadArtifact(state.currentProjectId,'workflow-'+id+'-pdf'),
   onOpenVisual:()=>openWorkflowVisual(),onLayout:()=>openWorkflowLayout(),onNotice:toast,onCancel:async(jobId,projectId)=>{await api(`/projects/${projectId}/jobs/${jobId}/cancel`,{});if(state.currentProjectId===projectId)await refreshCurrent()}})
- server.workflowUI.update({project:server.current,connection:server.connection,loading:server.loading})
+ server.workflowUI.update({project:server.current,connection:server.connection,loading:server.loading,viewingPastDraft:server.viewingPastDraft})
 }
-async function generateWorkflowDraft(){if(server.current?.outline?.status!=='confirmed'){closePreview();startConsult();toast('请先确认本轮章节流程。');return}await mutate('workflow/draft',workflowDraftMutation(server.current));closePreview();toast('已开始生成本轮初稿，可在右侧查看进度。')}
+async function startSectionResearch(projectId,outlineVersion){
+ const project=server.current
+ if(project?.id!==projectId||state.currentProjectId!==projectId||server.viewingPastDraft||project.outline?.status!=='confirmed'||project.outline.version!==outlineVersion)return
+ if(workflowBusy(project)||currentSectionAgentRun(project)?.status==='completed')return
+ await mutate('workflow/section-research',sectionResearchRequest(project))
+ if(state.currentProjectId===projectId)toast('已提交逐节研究。')
+}
+async function generateWorkflowDraft({fresh=false}={}){
+ const project=server.current
+ if(project?.id!==state.currentProjectId||workflowBusy(project))return
+ if(project?.outline?.status!=='confirmed'){closePreview();startConsult();toast('请先确认本轮章节流程。');return}
+ const checkpoint=!fresh&&currentLayoutCheckpoint(project)
+ if(checkpoint){
+  await mutate('workflow/presentation/continue-layout',{outlineVersion:checkpoint.outlineVersion,sourceJobId:checkpoint.sourceJobId})
+ }else await mutate('workflow/presentation',workflowDraftMutation(project))
+ if(state.currentProjectId===project.id){closePreview();toast(checkpoint?'已用保存的稿件和配图继续排版。':'已提交整套图文生成，可在右侧查看进度。')}
+}
 function openWorkflowDraft(){const bodies=workflowBodyEntries();const sections=bodies.length?bodies:workflowSections(),section=sections.find(s=>!state.scripts[s.script.id]?.approved)??sections[0];if(section)openScriptPreview(section)}
-function workflowDraftForApproval(){
- const draft=server.current?.workflow?.current
- if(draft?.formatVersion!==2||workflowIsStale(server.current))throw new Error('请先生成当前的条目脚本。')
- return draft
-}
-async function approveWorkflowDraft(){
- const draft=workflowDraftForApproval()
- if(draft.approval?.draftId===draft.id)return
- await mutate('workflow/approve',{draftId:draft.id})
- toast('整稿已确认，可生成整套成果。')
-}
-async function generateWorkflowVisuals(){
- const draft=workflowDraftForApproval()
- if(draft.approval?.draftId!==draft.id)throw new Error('请先确认整稿。')
- if(currentWorkflowVisual(server.current))return
- await mutate('workflow/visuals',{draftId:draft.id})
- toast('整套 HTML 汇报页已生成。')
-}
 function openWorkflowVisual(page){
  const entries=allVisualEntries(),index=page?entries.findIndex(entry=>entry.art.id===page.id):0
  if(!entries[index])return
@@ -420,7 +474,7 @@ function openWorkflowLayout(pageId){
  const projectId=state.currentProjectId,dialog=document.createElement('dialog')
  server.visualDialog=dialog;dialog.className='workflow-layout-dialog';dialog.dataset.workflowLayoutDialog=''
  dialog.setAttribute('aria-labelledby','workflow-layout-title')
- dialog.innerHTML=`<form><h2 id="workflow-layout-title">调整页面版式</h2><fieldset><legend>选择一页或多页</legend>${deck.pages.map(page=>`<label><input type="checkbox" name="pageIds" value="${escapeHTML(page.id)}" ${page.id===pageId?'checked':''}> ${escapeHTML(page.number+' '+(deck.pages.filter(other=>other.blockId===page.blockId).length===1?page.sectionTitle:page.item.title))}</label>`).join('')}</fieldset>
+ dialog.innerHTML=`<form><h2 id="workflow-layout-title">调整页面版式</h2><fieldset><legend>选择一页或多页</legend>${deck.pages.map(page=>`<label><input type="checkbox" name="pageIds" value="${escapeHTML(page.id)}" ${page.id===pageId?'checked':''}> ${escapeHTML((page.hierarchyNumber??page.number)+' '+(deck.pages.filter(other=>other.blockId===page.blockId).length===1?page.sectionTitle:page.item.title))}</label>`).join('')}</fieldset>
  <label>统一版式 <select name="layout"><option value="points">要点</option><option value="columns">双栏</option><option value="focus">重点</option></select></label>
  <p role="status"></p><footer><button type="button" data-cancel-layout>取消</button><button type="submit" class="primary-btn">应用版式</button></footer></form>`
  const form=dialog.querySelector('form'),message=dialog.querySelector('[role=status]'),submit=form.querySelector('[type=submit]')
@@ -447,20 +501,53 @@ function openWorkflowLayout(pageId){
 }
 function scriptStatusLabel(rec){return rec?.workflowDraft?workflowStatusLabel(rec):rec?.outlineTask?'任务待生成':rec?.proposalId?'待确认':rec?.approved?'已确认':'待分析'}
 function renderScriptNode(sec){const rec=state.scripts[sec.script.id];return `<div class="script-top"><strong>${rec?.workflowDraft?'阶段初稿':rec?.outlineTask?'研究任务':'文字脚本'} <span>${escapeHTML(sec.number)}</span></strong><em class="script-status ${rec?.approved?'approved':'draft'}">${scriptStatusLabel(rec)}</em></div><div class="script-excerpt">${escapeHTML(rec?.workflowDraft?rec.body:rec?.thesis||'等待资料梳理')}</div><div class="script-bottom">${rec?.workflowDraft?'双击查看本节初稿':'双击查看并执行任务'} <span>↗</span></div>`}
+function clearAgentActivity(){server.activityUI?.destroy();server.activityUI=null;server.activityProject=null;server.activitySurface=null;server.activityMedia=null}
+function updateAgentActivity(){
+ const projectId=state.currentProjectId,workspace=state.stage==='workspace'
+ if(!projectId||server.current?.id!==projectId||!workspace&&state.stage!=='consult')return
+ const area=workspace?$('#graphArea'):$('.consult-header .flow-top')
+ if(server.activityProject!==projectId||server.activitySurface!==area){
+  clearAgentActivity();server.activityProject=projectId;server.activitySurface=area
+  server.activityUI=mountAgentActivity({area,board:workspace?$('#graphBoard'):null,nodes:workspace?$('#nodeLayer'):null,preview:workspace?$('#previewOverlay'):null,projectId,getScale:()=>state.board.scale,notify:toast,
+   frameLive:(nodes,panelWidth)=>{
+    const link=new URLSearchParams(location.search)
+    if(!workspace||link.get('project')!==projectId||link.get('follow')!=='live')return false
+    const rects=nodes.map(n=>state.nodeRects.get(n.dataset.nodeId)).filter(Boolean)
+    if(!rects.length)return false
+    const left=Math.min(...rects.map(r=>r.x)),right=Math.max(...rects.map(r=>r.x+r.w)),top=Math.min(...rects.map(r=>r.y)),bottom=Math.max(...rects.map(r=>r.y+r.h))
+    const viewport=$('#graphViewport').getBoundingClientRect(),w=Math.max(180,viewport.width-panelWidth-34),h=Math.max(150,viewport.height-110)
+    const scale=Math.max(.28,Math.min(1.2,w/(right-left+65),h/(bottom-top+70)))
+    Object.assign(state.board,{scale,x:18+w/2-(left+right)*scale/2,y:viewport.height/2-(top+bottom)*scale/2});transformBoard();return true
+   },
+   boundary:workspace?null:$('#consultStream'),
+   openJobRecord:jobId=>{if(state.currentProjectId===projectId&&server.current?.id===projectId)void globalThis.prePlatform?.openJobRecord(jobId)},
+   request:(id,signal)=>api(`/projects/${encodeURIComponent(id)}/agent-activity`,undefined,signal),
+   locate:(target,node)=>{
+    if(state.currentProjectId!==projectId||!node.isConnected)return
+    if(['image','page'].includes(target.kind)&&node.dataset.activityPage){
+     server.activityMedia=target.kind==='image'?{pageId:node.dataset.activityPage,mediaId:target.mediaId??target.id}:null
+     openWorkflowVisual({id:node.dataset.activityPage});return
+    }
+    closePreview();clearGraphAction()
+    const rect=state.nodeRects.get(node.dataset.nodeId),viewport=$('#graphViewport').getBoundingClientRect(),camera=state.board
+    if(rect){camera.x=(viewport.width-rect.w*camera.scale)/2-rect.x*camera.scale;camera.y=(viewport.height-rect.h*camera.scale)/2-rect.y*camera.scale;transformBoard();node.focus({preventScroll:true})}
+   }})
+ }else server.activityUI.refresh()
+}
 function renderGraph(){
  server.graphNodeDrag?.destroy()
  clearGraphAction();state.activeNodeId=null;graphData=buildData()
  const layoutKey=`pre-graph-layout:${state.currentProjectId}:${server.current?.outline?.version??0}:${server.current?.workflow?.current?.id??'tasks'}`
  let positions={};try{positions=JSON.parse(localStorage.getItem(layoutKey)||'{}')}catch{}
- const layout=renderWorkflowGraph({chapters:graphData,records:state.scripts,projectName:state.projectName,positions,board:$('#graphBoard'),nodeLayer:$('#nodeLayer'),edgeLayer:$('#edgeLayer'),makeNode,renderScriptNode:(entry,section)=>section?undefined:renderScriptNode(entry),onOpenScript:openScriptPreview,onOpenVisual:openWorkflowVisual,onSelectEdge:(edge,event)=>{
+ const layout=renderWorkflowGraph({mergePresentation:true,chapters:graphData,records:state.scripts,projectName:state.projectName,positions,board:$('#graphBoard'),nodeLayer:$('#nodeLayer'),edgeLayer:$('#edgeLayer'),makeNode,renderScriptNode:(entry,section)=>section?undefined:renderScriptNode(entry),onOpenScript:openScriptPreview,onOpenVisual:openWorkflowVisual,onSelectEdge:(edge,event)=>{
   document.querySelectorAll('.edge.is-picked').forEach(node=>node.classList.remove('is-picked'));document.querySelectorAll('.mapnode.active').forEach(node=>node.classList.remove('active'));state.activeNodeId=null
   event.target.previousElementSibling?.classList.add('is-picked')
   const viewport=$('#graphViewport').getBoundingClientRect(),board=state.board;state.pendingTarget={id:`line:${edge.source.id}:${edge.target.id}`,kind:'line',title:`${edge.source.title} → ${edge.target.title}`,excerpt:'章节之间的关联'};showGraphAction((event.clientX-viewport.left-board.x)/board.scale,(event.clientY-viewport.top-board.y)/board.scale)
  }})
  state.nodeRects=layout.rects;graphPositions.root=layout.root;graphPositions.boardW=layout.boardW;graphPositions.boardH=layout.boardH
- if(layout.columns){graphPositions.chapterX=layout.columns.chapter.x;graphPositions.sectionX=layout.columns.section.x;graphPositions.scriptX=layout.columns.script.x}
- const pages=allVisualEntries().length,hint=pages?'章 → 节 → 条 → 文字脚本 → 页':'章 → 节 → 条 → 文字脚本'
- $('#outlineCount').textContent=`${graphData.length} 章 · ${layout.sectionCount} 节 · ${layout.scriptCount} 条脚本${pages?` · ${pages} 页成果`:''}`
+ if(layout.columns){graphPositions.chapterX=layout.columns.chapter.x;graphPositions.sectionX=layout.columns.section.x;graphPositions.scriptX=(layout.columns.script??layout.columns.artifact).x}
+ const pages=allVisualEntries().length,hint=pages?'章 → 节 → 汇报页':'章 → 节'
+ $('#outlineCount').textContent=`${graphData.length} 章 · ${layout.sectionCount} 节${pages?` · ${pages} 页汇报`:''}`
  $('.workspace-top .eyebrow').textContent='CONTENT MAP / 章节关系图';$('.workspace-top .pane-title h2').textContent='章节 · 汇报文字'
  $('.visual-mode-control').classList.add('hidden');$('#fullDeckBtn').classList.toggle('hidden',!pages);$('#visualLayoutHint').textContent=hint
  $('.empty-space-tip').textContent='右键批注 · 右键拖动图块 · 双击预览'
@@ -471,6 +558,7 @@ function renderGraph(){
   try{localStorage.setItem(layoutKey,JSON.stringify(positions))}catch{toast('布局已调整，本次无法保存到浏览器。')}
  }})
  updatePipelineUI()
+ updateAgentActivity()
  globalThis.preLayoutCanvas?.update()
 }
 function initChat(){$('#chatHistory').innerHTML='<div class="chat-date">项目会话 · 服务器记录</div>';if((server.current?.outline?.waivers?.length||0)+(server.current?.outline?.retainedWaivers?.length||0))addChat('system',`<div class="flow-waiver"><b>本轮明确跳过的资料与限制</b>${[...server.current.outline.waivers,...(server.current.outline.retainedWaivers??[])].map(w=>`<p>${escapeHTML(w.prompt)}<br>原因：${escapeHTML(w.reason)}；涉及章：${escapeHTML(w.chapterIds.join('、'))}</p>`).join('')}</div>`);const materials=server.current?.materials||[];if(materials.length)addChat('system',`<details><summary>已保存 ${materials.length} 份原件 · 查看路径与解析状态</summary>${materials.map(f=>`${escapeHTML(f.relativePath||f.filename)} — ${escapeHTML(f.processing?.label||'原件已保存')}`).join('<br>')}</details>`);const professional=coreSections();if(professional.length)addChat('system',`<details open><summary>专业提案与已确认成果 · ${professional.length} 项</summary>${professional.map(sec=>`<p><button type="button" class="link-like" data-open-core="${escapeHTML(sec.script.id)}">${escapeHTML(sec.name)} · ${escapeHTML(scriptStatusLabel(state.scripts[sec.script.id]))}</button></p>`).join('')}</details>`);for(const job of server.current?.jobs||[]){
@@ -484,7 +572,7 @@ function initChat(){$('#chatHistory').innerHTML='<div class="chat-date">项目�
  else addChat('system',escapeHTML(statusText[job.status]||job.status))
 }}
 
-function handleChatSubmit(){const text=$('#chatInput').value.trim();if(!text)return;void safely(async()=>{if(state.selected){const ref=state.selected,rec=recordForReference(ref.id);if(ref.workflowDraftId&&!rec?.workflowDraft||rec?.itemId&&(ref.workflowDraftId!==rec.workflowDraftId||ref.blockId!==rec.blockId||ref.itemId!==rec.itemId))throw new Error('引用来自旧版初稿，请重新引用当前内容。');if(rec?.workflowDraft){await mutate('workflow/draft',workflowDraftMutation(server.current,rec,text,ref.workflowDraftId));clearReference();$('#chatInput').value='';toast(rec.sectionBody?'已提交本节修改，完成后形成新版初稿。':'已提交本条修改，完成后形成新版初稿。');return}if(rec?.outlineTask)throw new Error('请先生成本轮初稿，再针对条目提交修改。');if(!rec)throw new Error('请选择具体章节、文字脚本或成果再批注');await mutate('annotations',{anchor:rec.objectId,text,reference:{...ref}});clearReference();toast('批注已保存，尚未执行 Agent')}else await mutate('chat',{text});$('#chatInput').value='';})}
+function handleChatSubmit(){const text=$('#chatInput').value.trim();if(!text)return;void safely(async()=>{if(state.selected){const ref=state.selected,rec=recordForReference(ref.id);if(ref.workflowDraftId&&!rec?.workflowDraft||rec?.itemId&&(ref.workflowDraftId!==rec.workflowDraftId||ref.blockId!==rec.blockId||ref.itemId!==rec.itemId))throw new Error('引用来自旧版初稿，请重新引用当前内容。');if(rec?.workflowDraft){await mutate('workflow/presentation',workflowDraftMutation(server.current,rec,text,ref.workflowDraftId));clearReference();$('#chatInput').value='';toast('已提交修改，完成后可审阅新版图文。');return}if(rec?.outlineTask)throw new Error('请先生成本轮初稿，再针对条目提交修改。');if(!rec)throw new Error('请选择具体章节、文字脚本或成果再批注');await mutate('annotations',{anchor:rec.objectId,text,reference:{...ref}});clearReference();toast('批注已保存，尚未执行 Agent')}else await mutate('chat',{text});$('#chatInput').value='';})}
 function recordForReference(id){
  const base=String(id).split('#')[0].replace(/^article:/,''),direct=state.scripts[base];if(direct)return direct
  const section=[...graphData.flatMap(chapter=>chapter.sections),...allScriptEntries()].find(section=>section.id===base||section.visual?.id===base||section.artifact&&(section.artifact.id===base||base.startsWith(section.artifact.id+'__page__')))
@@ -679,9 +767,9 @@ function openConsultNotes(){
  },{once:true})
  document.body.append(dialog);dialog.append(drawer);drawer.classList.remove('hidden');setAnnotationView('pending');dialog.showModal()
 }
-function isPendingNote(note){return ['pending','failed','interrupted'].includes(note.status)}
-function updateAnnotationUI(){const pending=state.annotations.filter(isPendingNote).length;const consultButton=document.querySelector('[data-consult-notes]');if(consultButton)consultButton.textContent=pending?'批注库 · '+pending:'批注库';$('#annotationCount').textContent=pending;$('#annotationSummary').textContent='条批注待统一提交';if($('#historyCount'))$('#historyCount').textContent=state.annotations.length-pending;renderAnnotationList()}
-function setAnnotationView(view){annotationDrawerView=view==='history'?'history':'pending';const history=annotationDrawerView==='history';$('#drawerHeading').textContent=history?'历史批注':'批注库';$('#drawerDescription').textContent=history?'已提交批注及实际处理状态':'先集中记录，最后统一交给 Agent 修改';$('#annotationHistoryBtn').textContent=history?'← 返回待提交':'历史批注';$('#pendingDrawerFooter').classList.toggle('hidden',history);$('#historyDrawerFooter').classList.toggle('hidden',!history);renderAnnotationList()}
+function isPendingNote(note){return ['pending','failed','interrupted'].includes(note.status)&&isCurrentAnnotation(note,server.current)}
+function updateAnnotationUI(){const pending=state.annotations.filter(isPendingNote).length;const consultButton=document.querySelector('[data-consult-notes]');if(consultButton)consultButton.textContent=pending?'批注库 · '+pending:'批注库';$('#annotationCount').textContent=pending;$('#annotationSummary').textContent='条批注待统一提交';if($('#historyCount'))$('#historyCount').textContent=state.annotations.length-pending;renderAnnotationList();refreshPreviewImageNotes()}
+function setAnnotationView(view){annotationDrawerView=view==='history'?'history':'pending';const history=annotationDrawerView==='history';$('#drawerHeading').textContent=history?'历史批注':'批注库';$('#drawerDescription').textContent=history?'旧版批注及处理记录':'先集中记录，最后统一交给 Agent 修改';$('#annotationHistoryBtn').textContent=history?'← 返回待提交':'历史批注';$('#pendingDrawerFooter').classList.toggle('hidden',history);$('#historyDrawerFooter').classList.toggle('hidden',!history);renderAnnotationList()}
 function renderAnnotationList(){
  const history=annotationDrawerView==='history'
  const rows=state.annotations.filter(note=>history!==isPendingNote(note)).sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at))
@@ -692,7 +780,7 @@ function renderAnnotationList(){
   const scope=[deck&&`汇报页 V${deck.version}`,draft&&`初稿 V${draft.version}`,ref?.outlineVersion?`章节流程 V${ref.outlineVersion}`:`项目版本 ${note.base_revision}`].filter(Boolean).join(' · ')
   const excerpt=note.excerpt&&['block','quote'].includes(note.targetKind)?`<blockquote>${escapeHTML(note.excerpt)}</blockquote>`:''
   const tools=history?'':`<div><button data-server-edit="${note.id}">编辑</button><button data-server-delete="${note.id}">删除</button></div>`
-  return `<div class="annotation-item" data-annotation-id="${escapeHTML(note.id)}"><div class="annotation-item-top"><span class="anno-status ${note.status==='done'?'done':''}">${escapeHTML(note.status==='done'?'已完成':statusText[note.status]||note.status)}</span><strong>${escapeHTML(note.targetTitle)}</strong></div>${excerpt}<p>${escapeHTML(note.text)}</p><div class="anno-tools"><span class="scope">${scope} · ${escapeHTML(note.createdAt)}</span>${tools}</div></div>`
+  return `<div class="annotation-item" data-annotation-id="${escapeHTML(note.id)}"><div class="annotation-item-top"><span class="anno-status ${note.status==='done'?'done':''}">${escapeHTML(!isCurrentAnnotation(note,server.current)&&['pending','failed','interrupted'].includes(note.status)?'旧版未提交':note.status==='done'?'已完成':statusText[note.status]||note.status)}</span><strong>${escapeHTML(note.targetTitle)}</strong></div>${excerpt}<p>${escapeHTML(note.text)}</p><div class="anno-tools"><span class="scope">${scope} · ${escapeHTML(note.createdAt)}</span>${tools}</div></div>`
  }).join('')||'<div class="drawer-empty"><b>暂无记录</b></div>'
  $('#batchSubmitBtn').disabled=!state.annotations.some(isPendingNote)||server.current?.jobs.some(j=>['queued','running','cancelling'].includes(j.status))
  $('#batchSubmitBtn').textContent='统一提交给 Agent ↗'
@@ -737,48 +825,207 @@ function renderWorkflowPreview(rec,section){
  if(rec.item)sheet.querySelectorAll('[data-workflow-body] p,[data-workflow-body] li').forEach((element,index)=>{
   element.classList.add('selectable');element.dataset.block='text-'+(index+1)
  })
- for(const button of sheet.querySelectorAll('[data-workflow-generate]'))button.disabled=server.loading||!!server.current?.jobs.some(job=>['queued','running','cancelling'].includes(job.status))
+ for(const button of sheet.querySelectorAll('[data-workflow-generate],[data-workflow-use-assumptions]'))button.disabled=server.loading||!!server.current?.jobs.some(job=>['queued','running','cancelling'].includes(job.status))
 }
 function renderScriptPage(){
+ server.activityUI?.clearFrame();server.activityMedia=null
  const sec=state.activeScript;if(!sec)return;const rec=state.scripts[sec.script.id];if(!rec)return
  if(rec.workflowDraft){renderWorkflowPreview(rec,sec);return}
  clearPreviewAction();$('#previewTitle').textContent=`${rec.outlineTask?'研究任务':'文字脚本'} · ${sec.name} · R${rec.revision}`;$('#scriptReviewActions').classList.remove('hidden');updatePreviewControls();setPreviewAnnotationTarget(recordNote(rec,sec.name));updatePreviewNav();const sheet=$('#previewSheet');sheet.className='preview-sheet script-sheet';sheet.style.width='';sheet.innerHTML=`<div class="script-doc-top"><div class="micro">PRE—DESIGN · ${rec.outlineTask?'研究任务':'CONTENT SCRIPT'}</div><div class="script-doc-state">${scriptStatusLabel(rec)}</div></div><div class="script-doc-scroll"><div class="script-doc-main"><div class="script-meta">第 ${sec.number} 节 · R${rec.revision}</div><h2>${escapeHTML(sec.name)}</h2><div class="script-main-thesis">${escapeHTML(rec.thesis)}</div><div class="script-divider"><span>${rec.outlineTask?'本节任务':'具体策划文字'}</span></div><div class="script-paragraphs">${rec.body.split(/\n\s*\n/).map((paragraph,index)=>`<p class="selectable" data-block="paragraph-${index+1}">${escapeHTML(paragraph).replaceAll('\n','<br>')}</p>`).join('')}</div>${rec.outlineTask?'<button type="button" class="primary-btn" data-workflow-generate>执行本轮任务 · 生成初稿</button>':''}</div><aside class="script-doc-aside"><div class="script-aside-card"><span>研究依据 / 缺失项</span><p>${escapeHTML(rec.evidence)}</p></div><div class="script-aside-card"><span>成果状态</span><p>${escapeHTML(rec.visualBrief)}</p></div></aside></div>`
  for(const button of sheet.querySelectorAll('[data-workflow-generate]'))button.disabled=server.loading||!!server.current?.jobs.some(job=>['queued','running','cancelling'].includes(job.status))
 }
 function renderMini(art){return `<div class="art-mini"><div class="mini-left"><div class="mini-head${art.record?.workflowDraft?' workflow-mini-state':''}">${art.record?.workflowDraft?workflowStatusLabel(art.record):''}</div><div class="mini-title">${escapeHTML(art.title)}</div><div class="mini-line"></div><div class="mini-line short"></div><div class="mini-line"></div></div></div>`}
+const IMAGE_ANNOTATION_CSS=`
+.visual-image-note-host:not(.ln-image){position:relative}
+.visual-image-note-button{position:absolute;z-index:3;top:.45rem;right:.45rem;max-width:calc(100% - .9rem);padding:.27rem .55rem;border:1px solid #a0b4cc;border-radius:5px;background:#fff;color:#26476e;font:500 12px/1.4 system-ui,sans-serif;cursor:pointer;opacity:0;pointer-events:none}
+.visual-image-note-host:hover>.visual-image-note-button,.visual-image-note-host:focus-within>.visual-image-note-button,.visual-image-note-button[data-count]{opacity:1;pointer-events:auto}
+.visual-image-with-notes{outline:2px solid #516f9d;outline-offset:-2px}
+@media(hover:none){.visual-image-note-button{opacity:1;pointer-events:auto}}
+`
+function refreshPreviewImageNotes(){
+ const frame=document.querySelector('#previewSheet iframe.workflow-visual-preview')
+ const doc=frame?.contentDocument
+ if(!doc||!frame.dataset.visualId)return
+ for(const control of doc.querySelectorAll('.visual-image-note-button')){
+  const count=state.annotations.filter(({reference:r})=>r?.kind==='image'&&r.visualId===frame.dataset.visualId&&r.pageId===frame.dataset.pageId&&r.mediaId===control.dataset.mediaId).length
+  control.toggleAttribute('data-count',count>0)
+  control.textContent=count?'图片批注 · '+count:'批注此图'
+  control.parentElement.querySelector('img[data-visual-media]')?.classList.toggle('visual-image-with-notes',count>0)
+ }
+}
 function renderPreviewPage(){
  const entry=currentVisualEntry();if(!entry)return
  const {art}=entry,{page,record}=art
  previewData=art;state.activeArt=art;clearPreviewAction()
  $('#scriptReviewActions').classList.add('hidden')
- $('#previewTitle').textContent=`HTML 汇报页 · ${page.number} ${page.displayTitle??(page.itemCount===1?page.sectionTitle:page.item.title)} · V${art.version}`
- setPreviewAnnotationTarget(recordNote(record,art.title,page))
+ $('#previewTitle').textContent=`HTML 汇报页 · ${[page.hierarchyNumber,page.opening?.title??page.displayTitle??(page.itemCount===1?page.sectionTitle:page.item.title)].filter(Boolean).join(' ')} · V${art.version}`
+ const pageNote=recordNote(record,art.title,page)
+ setPreviewAnnotationTarget(pageNote)
  updatePreviewNav()
+ $('#previewPageCount').textContent=''
  const sheet=$('#previewSheet')
  sheet.className='preview-sheet script-sheet workflow-sheet';sheet.style.width=''
  sheet.innerHTML='<div class="workflow-visual-actions"><span>统一主题 · HTML 汇报页</span><button type="button" data-workflow-page-layout>调整页面版式</button></div><iframe class="workflow-visual-preview" title="HTML 汇报页" sandbox="allow-same-origin"></iframe>'
- sheet.querySelector('[data-workflow-page-layout]').onclick=()=>openWorkflowLayout(page.id)
+ const layoutButton=sheet.querySelector('[data-workflow-page-layout]')
+ if(page.opening)layoutButton.remove()
+ else layoutButton.onclick=()=>openWorkflowLayout(page.id)
+ const project=server.current?.id
+ const sources=projectFigureDownloads(project,page,server.current?.materials)
+ for(const [i,source] of sources.entries()){
+  const view=document.createElement('button')
+  view.type='button'
+  view.textContent=sources.length===1?'查看对应原图':`查看原图 ${i+1}`
+  view.title=source.filename
+  view.addEventListener('click',()=>void safely(async()=>{
+   const current=()=>state.activeArt===art&&server.current?.id===project&&view.isConnected
+   if(view.disabled||!current())return
+   view.disabled=true
+   try{
+    const blob=await previewProjectFigure(project,source,server.token)
+    if(!current())return
+    const originalData=await new Promise((resolve,reject)=>{
+     const reader=new FileReader()
+     reader.onload=()=>resolve(reader.result)
+     reader.onerror=()=>reject(Error('无法显示原图，请刷新后重试。'))
+     reader.readAsDataURL(blob)
+    })
+    if(!current())return
+    const img=new Image()
+    img.src=originalData
+    img.alt=source.filename
+    Object.assign(img.style,{display:'block',width:'auto',height:'auto',maxWidth:'100%',margin:'auto'})
+    await img.decode()
+    if(!current())return
+    const dialog=document.createElement('dialog'),heading=document.createElement('div')
+    const close=document.createElement('button'),zoom=document.createElement('button'),title=document.createElement('strong'),pane=document.createElement('div')
+    title.textContent=source.filename
+    const contextTitle=String(page.item?.title??'').trim()
+    const contextLabel=document.createElement('p')
+    contextLabel.textContent=contextTitle
+    Object.assign(contextLabel.style,{fontSize:'13px',color:'#405b70',margin:'0 0 10px',lineHeight:'1.4'})
+    dialog.setAttribute('aria-label','原图查看 · '+source.filename)
+    Object.assign(dialog.style,{width:'min(96vw, 1360px)',maxWidth:'96vw',boxSizing:'border-box',padding:'14px',border:'1px solid #cad5df',borderRadius:'12px',background:'#f8fafc'})
+    Object.assign(heading.style,{display:'flex',alignItems:'center',gap:'12px',flexWrap:'wrap',marginBottom:'10px'})
+    Object.assign(pane.style,{maxHeight:'78vh',overflow:'auto',background:'#ebeff3'})
+    close.type='button'
+    close.className='link-like'
+    close.textContent='关闭'
+    close.autofocus=true
+    close.addEventListener('click',()=>dialog.close())
+    zoom.type='button'
+    zoom.className='link-like'
+    zoom.textContent='原始尺寸'
+    zoom.setAttribute('aria-pressed','false')
+    zoom.addEventListener('click',()=>{
+     const actual=zoom.getAttribute('aria-pressed')==='true'
+     img.style.maxWidth=actual?'100%':'none'
+     zoom.textContent=actual?'原始尺寸':'适应窗口'
+     zoom.setAttribute('aria-pressed',String(!actual))
+    })
+    pane.append(img);heading.append(title,zoom,close);dialog.append(heading);if(contextTitle)dialog.append(contextLabel);dialog.append(pane)
+    dialog.addEventListener('close',()=>{img.removeAttribute('src');dialog.remove();requestAnimationFrame(()=>{if(current())view.focus({preventScroll:true})})},{once:true})
+    document.body.append(dialog)
+    try{dialog.showModal()}catch(error){dialog.remove();throw error}
+   }finally{
+    view.disabled=false
+   }
+  }))
+  sheet.querySelector('.workflow-visual-actions').append(view)
+  const download=document.createElement('button')
+  download.type='button'
+  download.textContent=sources.length===1?'下载对应资料图':`下载资料图 ${i+1}`
+  download.title=source.filename
+  download.addEventListener('click',()=>void safely(async()=>{
+   if(download.disabled||state.activeArt!==art||server.current?.id!==project)return
+   download.disabled=true
+   try{
+    const blob=await fetchProjectFigure(project,source,server.token)
+    if(state.activeArt!==art||server.current?.id!==project)return
+    const url=URL.createObjectURL(blob),a=document.createElement('a')
+    a.href=url;a.download=source.filename
+    document.body.append(a);a.click();a.remove()
+    setTimeout(()=>URL.revokeObjectURL(url),30000)
+   }finally{download.disabled=false}
+  }))
+  sheet.querySelector('.workflow-visual-actions').append(download)
+ }
  const frame=sheet.querySelector('iframe')
+ server.activityUI?.clearFrame()
+ const activityMedia=server.activityMedia?.pageId===page.id?server.activityMedia.mediaId:null;server.activityMedia=null
+ if(pageNote){
+  frame.dataset.visualId=pageNote.reference.visualId
+  frame.dataset.pageId=page.id
+ }
+ const imageNote=img=>{
+  if(!pageNote||!img||state.activeArt!==art||!frame.isConnected)return null
+  const mediaId=img.dataset.visualMedia
+  const description=(img.alt?.trim()||'配图').slice(0,160)
+  const number=[...frame.contentDocument.querySelectorAll('img[data-visual-media]')].indexOf(img)+1
+  return {...pageNote,reference:{...pageNote.reference,id:page.id+'#media-'+mediaId,kind:'image',mediaId,title:`${page.item.title} · 图 ${number} · ${description}`.slice(0,300),excerpt:''}}
+ }
+ const atFrame=({x,y})=>{
+  const rect=frame.getBoundingClientRect()
+  return {x:rect.left+frame.clientLeft+x,y:rect.top+frame.clientTop+y}
+ }
  // The parent handles the gesture. Scripts remain disabled in the generated document.
  frame.onload=()=>{
   const doc=frame.contentDocument
-  if(!doc)return
+  if(!doc||!frame.isConnected||state.activeArt!==art)return
+  server.activityUI?.bindFrame(frame,{pageId:page.id,itemId:page.itemId,visualId:currentWorkflowVisual(server.current)?.id,draftId:art.draftId},activityMedia)
+  doc.addEventListener('click',event=>{
+   const link=event.target.closest?.('[data-chapter-link]')
+   if(!link)return
+   const index=state.deckEntries.findIndex(entry=>entry.art?.id===link.dataset.chapterLink)
+   if(index<0)return
+   event.preventDefault()
+   state.previewIndex=index
+   renderPreviewPage()
+  })
   doc.addEventListener('pointerdown',()=>server.noteComposer?.dismissOffer(),true)
   doc.addEventListener('scroll',()=>server.noteComposer?.dismissOffer(),true)
   doc.addEventListener('mouseup',event=>showTextSelectionAction(event,frame))
   doc.addEventListener('touchend',event=>showTextSelectionAction(event,frame))
+  if(pageNote)for(const img of doc.querySelectorAll('img[data-visual-media]')){
+   const host=img.closest('figure')??img.parentElement
+   const button=doc.createElement('button')
+   host.classList.add('visual-image-note-host')
+   button.className='visual-image-note-button'
+   button.type='button'
+   button.dataset.mediaId=img.dataset.visualMedia
+   button.textContent='批注此图'
+   button.setAttribute('aria-label','批注此图 · '+(img.alt||img.dataset.visualMedia))
+   button.addEventListener('click',()=>{
+    const rect=button.getBoundingClientRect()
+    offerAnnotation(imageNote(img),atFrame({x:rect.right,y:rect.top}),button,{edit:true})
+   })
+   host.append(button)
+  }
+  refreshPreviewImageNotes()
   doc.addEventListener('contextmenu',event=>{
-   const rect=frame.getBoundingClientRect(),note=noteExcerpt(previewAnnotationTarget(),event,doc.body)
+   const img=event.target.closest?.('img[data-visual-media]')
+   const note=img?imageNote(img):noteExcerpt(previewAnnotationTarget(),event,doc.body)
    if(!note)return
-   event.preventDefault();offerAnnotation(note,{x:rect.left+frame.clientLeft+event.clientX,y:rect.top+frame.clientTop+event.clientY},frame)
+   event.preventDefault()
+   offerAnnotation(note,atFrame({x:event.clientX,y:event.clientY}),img?.parentElement.querySelector('.visual-image-note-button')??frame)
   })
  }
- frame.srcdoc=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${VISUAL_CSS}</style><main>${visualPageMarkup(page)}</main></html>`
+ frame.srcdoc=`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${VISUAL_CSS}${IMAGE_ANNOTATION_CSS}</style><main>${visualPageMarkup(page,{imageAnnotations:!!pageNote,publicCopyVersion:art.publicCopyVersion})}</main></html>`
 }
 function fitPreviewSheet(){const holder=$('#previewSheetHolder'),sheet=$('#previewSheet');if(!holder||!sheet||$('#previewOverlay').classList.contains('hidden'))return;if(sheet.classList.contains('script-sheet')){sheet.style.width='';return}if(!previewData)return;const rect=holder.getBoundingClientRect(),ratio=previewData.type==='PDF'?210/297:16/9;if(rect.width>30&&rect.height>30)sheet.style.width=Math.max(80,Math.min(rect.width-2,(rect.height-3)*ratio))+'px'}
 // Capture only simulated mutations. Existing navigation, graph, themes, preview and selection stay intact.
 document.addEventListener('click',event=>{const button=event.target.closest('button');if(!button)return;const id=button.id;
  if(button.hasAttribute('data-workflow-generate')){event.preventDefault();event.stopImmediatePropagation();void safely(generateWorkflowDraft);return}
+ if(button.hasAttribute('data-workflow-use-assumptions')){
+  event.preventDefault();event.stopImmediatePropagation()
+  const section=state.activeScript,record=section?.record??state.scripts[section?.script?.id]
+  void safely(async()=>{
+   if(!record?.dataGaps?.length)throw new Error('请打开当前缺数据的节。')
+   const body=workflowDraftMutation(server.current,record,'允许用情景假设继续',record.workflowDraftId)
+   await mutate('workflow/presentation',body)
+   closePreview();toast('已提交本节情景假设，结果将标明其性质。')
+  })
+  return
+ }
  if(button.hasAttribute('data-workflow-downloads')){event.preventDefault();event.stopImmediatePropagation();void globalThis.prePlatform?.openTasks();return}
  if(id==='closeAnnotationDrawer'&&server.libraryDialog?.open){event.stopImmediatePropagation();server.libraryDialog.close();return}
  if(id==='pickerQuote'){
@@ -801,7 +1048,7 @@ document.addEventListener('click',event=>{const button=event.target.closest('but
  if(button.dataset.serverDelete){event.stopImmediatePropagation();void safely(()=>mutate(`annotations/${button.dataset.serverDelete}/delete`));return}
  if(['pipelineBtn','scriptEditBtn','scriptApproveBtn','batchSubmitBtn','skipProcessing'].includes(id)){event.preventDefault();event.stopImmediatePropagation();
  if(id==='skipProcessing'){if(state.currentProjectId)void openExistingProject(state.currentProjectId);return}
- if(id==='pipelineBtn'){if(server.current?.workflow?.current){openWorkflowDraft();return}if(server.current?.outline?.draft){void safely(generateWorkflowDraft);return}const sec=allScriptEntries().find(s=>state.scripts[s.script.id].proposalId);if(sec)openScriptPreview(sec);return}
+ if(id==='pipelineBtn'){if(currentWorkflowVisual(server.current)){openWorkflowVisual();return}if(server.current?.outline?.draft){void safely(generateWorkflowDraft);return}const sec=allScriptEntries().find(s=>state.scripts[s.script.id].proposalId);if(sec)openScriptPreview(sec);return}
  if(id==='scriptEditBtn'){
   const rec=previewRecord()
   if(rec?.workflowDraft&&!workflowReadOnly(rec)){

@@ -1,0 +1,30 @@
+--- web/app/src/section-recovery-source.mjs
++++ web/app/src/section-recovery-source.mjs
+@@ -12,6 +12,27 @@
+ import {readArchivedIdentityRevision} from './archived-revise-lineage.mjs'
+ import {readSavedConflictingRevision} from './saved-conflicting-revise-lineage.mjs'
+ import {ARCHIVED_IDENTITY_REVISION} from './archived-revise-positions.mjs'
++
++export async function stoppedReviewSource(db,projectId,jobId,attemptId){
++ const {rows:[row]}=await db.query(`SELECT j.id,j.payload,j.policy_snapshot AS "policySnapshot",j.policy_snapshot->>'revision' AS revision,
++   t.task_id AS "taskId",t.candidate_id AS "candidateId",c.result->>'candidateHash' AS "candidateHash",t.review_count AS "reviewCount",a.id AS "attemptId"
++   FROM jobs j JOIN pd_section_agent_runs r ON r.job_id=j.id AND r.project_id=j.project_id
++   JOIN pd_section_agent_tasks t ON t.job_id=r.job_id
++   JOIN pd_section_agent_attempts a ON a.job_id=t.job_id AND a.task_id=t.task_id AND a.revision=t.revision
++   JOIN pd_section_agent_attempts c ON c.id=t.candidate_id AND c.task_id=t.task_id AND c.revision=t.revision AND c.role='research' AND c.state='saved'
++   JOIN jobs cj ON cj.id=c.job_id AND cj.project_id=j.project_id
++   WHERE j.project_id=$1 AND j.id=$2 AND a.id=$3 AND j.kind='workflow' AND j.status='cancelled' AND r.status='cancelled' AND r.continuation_id IS NULL
++     AND a.role='review' AND a.state='interrupted' AND a.finished_at IS NOT NULL AND a.result IS NULL
++     AND t.state='blocked' AND t.block_reason='uncertain' AND t.review_count=2 AND t.review_id IS NULL AND t.authorized_review_revision IS NULL
++     AND c.result->>'candidateHash' ~ '^[a-f0-9]{64}$' AND c.result#>>'{finding,taskId}'=t.task_id
++     AND j.payload->>'projectSourceOnly'='true' AND j.payload->>'sectionResearchOnly'='true'
++     AND j.payload->>'policyResearch'='false' AND coalesce(j.payload->>'publicResearch','false')='false'
++     AND NOT (j.payload#>'{sectionRecovery,stoppedReview}' IS NOT NULL)
++     AND NOT EXISTS (SELECT 1 FROM pd_section_agent_tasks other WHERE other.job_id=r.job_id AND other.task_id<>t.task_id AND other.state<>'approved')
++     AND NOT EXISTS (SELECT 1 FROM pd_section_agent_attempts later WHERE later.job_id=t.job_id AND later.task_id=t.task_id AND later.started_at>a.started_at)
++     AND NOT EXISTS (SELECT 1 FROM jobs later WHERE later.project_id=j.project_id AND later.created_at>j.created_at AND later.payload#>>'{sectionRecovery,jobId}' IS DISTINCT FROM j.id::text)`,[projectId,jobId,attemptId])
++ return row??null
++}
+ 
+ export async function stoppedResearchSource(db,projectId,jobId,attemptId){
+  const {rows:[v]}=await db.query(`SELECT j.id,j.payload,j.policy_snapshot->>'revision' AS revision,t.task_id AS "taskId",a.id AS "attemptId"

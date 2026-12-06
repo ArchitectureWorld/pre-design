@@ -1,7 +1,11 @@
+import {hasVisualMedia} from './layout-library/composition-render.mjs'
+
 const missing = () => { throw Object.assign(new Error('找不到这条批注引用的内容或版本，请重新选择。'), {statusCode:409}) }
 
 // Notes on a published document stay attached to that exact version, including historical drafts.
 export async function verifyAnnotationTarget(query, project, anchor, ref) {
+  const image=ref?.kind==='image'
+  if (image ? !ref.mediaId || !ref.workflowDraftId || !ref.visualId || !ref.pageId : ref?.mediaId) missing()
   if (ref?.workflowDraftId) {
     const [draft] = await query('SELECT outline_version,document FROM workflow_drafts WHERE project_id=$1 AND id=$2', [project.id, ref.workflowDraftId])
     const block = draft?.document.blocks.find(block => block.id === ref.blockId)
@@ -9,7 +13,8 @@ export async function verifyAnnotationTarget(query, project, anchor, ref) {
     if (ref.visualId || ref.pageId) {
       if (!ref.visualId || !ref.itemId || anchor !== ref.pageId) missing()
       const [deck] = await query('SELECT document FROM workflow_visuals WHERE project_id=$1 AND id=$2 AND draft_id=$3', [project.id, ref.visualId, ref.workflowDraftId])
-      if (!deck?.document.pages.some(page => page.id === anchor && page.itemId === ref.itemId && page.blockId === ref.blockId)) missing()
+      const page=deck?.document.pages.find(page => page.id === anchor && page.itemId === ref.itemId && page.blockId === ref.blockId)
+      if (!page || (image && (ref.id!==anchor+'#media-'+ref.mediaId || !hasVisualMedia(page,ref.mediaId)))) missing()
     } else if (anchor !== (ref.itemId ?? ref.blockId)) missing()
     return
   }

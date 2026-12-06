@@ -1,4 +1,5 @@
 import {z} from 'zod'
+import {mediaTreatments,mediaRelations} from './media-style.mjs'
 
 export const REFERENCE_PROFILE_SCHEMA='pre-design.reference-profile.v2'
 export const referencePageTypes=['cover','section','text','figure','map','data','comparison','timeline','relationship','mixed']
@@ -21,6 +22,12 @@ export const referenceDesignFactSchema=z.discriminatedUnion('property',[
  fact('text-columns',z.number().int().min(1).max(6)),
  ...['body-points','image-count','table-rows','table-columns','chart-count','shape-count'].map(p=>fact(p,z.number().int().min(0).max(10000))),
  fact('region',region),
+ fact('media-palette',z.object({dominant:color,supporting:color.optional(),accent:color.optional()}).strict()),
+ fact('media-treatment',z.object({
+  medium:z.enum(Object.keys(mediaTreatments.medium)).optional(),saturation:z.enum(Object.keys(mediaTreatments.saturation)).optional(),
+  contrast:z.enum(Object.keys(mediaTreatments.contrast)).optional(),texture:z.enum(Object.keys(mediaTreatments.texture)).optional(),
+ }).strict().refine(v=>Object.keys(v).length>0)),
+ fact('media-text-relation',z.object({relation:z.enum(Object.keys(mediaRelations.relation)),clearZone:z.enum(Object.keys(mediaRelations.clearZone)).optional()}).strict()),
 ])
 const sourceEvidence={id,fileSha256:hash,pageNumber:z.number().int().positive().nullable(),factId:id}
 const evidence=z.discriminatedUnion('provenance',[
@@ -86,7 +93,7 @@ export function validateReferenceProfile(value,{inventory,observations}={}){
  for(const r of p.rules){
   const proof=r.evidenceIds.map(key=>byId.get(key))
   if(r.provenance!=='inferred'&&!proof.some(e=>e.provenance===r.provenance))throw invalid('设计规则的来源类型与所引证据不一致。')
-  if((r.provenance==='observed'&&observations||r.provenance==='extracted'&&inventory)&&!proof.some(e=>{const fact=factFor(e);return e.provenance===r.provenance&&fact?.property===r.property&&JSON.stringify(fact.value)===JSON.stringify(r.value)}))throw invalid('直接观察或提取的规则值与证据不一致；改写结论须标为推断。')
+  if((r.provenance==='observed'&&observations||r.provenance==='extracted'&&inventory)&&!proof.some(e=>{const fact=factFor(e);return e.provenance===r.provenance&&fact?.property===r.property&&JSON.stringify(referenceDesignFactSchema.parse({property:fact.property,value:fact.value}).value)===JSON.stringify(referenceDesignFactSchema.parse({property:r.property,value:r.value}).value)}))throw invalid('直接观察或提取的规则值与证据不一致；改写结论须标为推断。')
  }
  if(observations)for(const a of p.archetypes){
   const proof=a.evidenceIds.map(key=>byId.get(key))

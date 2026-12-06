@@ -31,6 +31,8 @@ script = script.replace('4 章 · 8 节 · 8 份脚本 · ${st.pages} 页成果'
 script = script.replace('已进入成果工作台 · 本次为交互模拟', '已进入成果工作台')
 script = script.replace('未检测到项目资料。请添加真实文件，或点击下方「载入示例并继续」。', '未检测到项目资料，请添加当前项目的真实文件。')
   .replace('缺少项目资料：可选择文件，或载入示例继续体验', '请先选择当前项目的真实资料。')
+// The consultation card transitions into the workspace. Its live controls only belong to the current surface.
+script=script.replace('const ghost=source.cloneNode(true);', "const ghost=source.cloneNode(true);ghost.querySelector('.agent-controls')?.remove();")
 const css = prototype.match(/<style>([\s\S]*?)<\/style>/)[1]
 let html = prototype.replace(/<style>[\s\S]*?<\/style>/, '<link rel="stylesheet" href="/prototype.css">')
   .replace(/<script>[\s\S]*?<\/script>/, '<script type="module" src="/prototype.js"></script>')
@@ -51,9 +53,9 @@ html=html.replace('拖入文件，或点击选择','拖入文件或文件夹，�
   .replace(/(<button[^>]+id="chooseFilesBtn"[^>]*>[^<]*<\/button>)/,'$1<button type="button" id="chooseFolderBtn" class="link-like">选择文件夹</button>')
 html=html.replace('</body>','<input type="file" id="outlineFileInput" class="hidden" multiple><input type="file" id="createFolderInput" class="hidden" webkitdirectory directory multiple></body>')
 html=html.replace(/(<button id="chatAttachBtn"[^>]*>)[\s\S]*?(<\/button>)/,'$1<svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.7" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4" stroke-linecap="round" stroke-linejoin="round"/></svg>$2')
-html = html.replace('</head>', '<link rel="stylesheet" href="/dossier-ui.css"><link rel="stylesheet" href="/platform-ui.css"><link rel="stylesheet" href="/admin-ui.css"><link rel="stylesheet" href="/outline-flow.css"><link rel="stylesheet" href="/outline-agent.css"><link rel="stylesheet" href="/workflow-ui.css"><link rel="stylesheet" href="/workflow-graph.css"></head>')
+html = html.replace('</head>', '<link rel="stylesheet" href="/dossier-ui.css"><link rel="stylesheet" href="/platform-ui.css"><link rel="stylesheet" href="/admin-ui.css"><link rel="stylesheet" href="/outline-flow.css"><link rel="stylesheet" href="/outline-agent.css"><link rel="stylesheet" href="/workflow-ui.css"><link rel="stylesheet" href="/workflow-graph.css"><link rel="stylesheet" href="/agent-activity-ui.css"></head>')
 html=html.replace('</head>','<link rel="stylesheet" href="/layout-library/ui.css"></head>')
-html=html.replaceAll('批注箱','批注库').replace('</head>','<link rel="stylesheet" href="/annotation-composer.css"></head>')
+html=html.replaceAll('批注箱','批注库').replace('</head>','<link rel="stylesheet" href="/annotation-composer.css"><link rel="stylesheet" href="/agent-portraits.css"></head>')
 html=html.replace(/<div class="selection-popover hidden"[^>]*>[\s\S]*?<\/button><\/div>/,'')
   .replace(/(<button id="previewQuoteBtn"[^>]*>)[^<]+<\/button>/,'$1添加批注</button>')
 await rm(outputRoot, { recursive: true, force: true })
@@ -94,12 +96,17 @@ globalThis.preDossier=mountDossier({
 });
 `
 await writeFile(resolve(outputRoot, 'prototype.js'), `${overrides}\n${script}\n${bootstrap}`)
-for (const name of ['platform-ui.js', 'platform-ui.css', 'admin-ui.js', 'admin-ui.css', 'service-defaults.mjs','outline-view.js','outline-flow.js','outline-planning-ui.js','outline-drag.js','outline-flow.css','outline-agent.js','outline-agent.css','material-policy.mjs','workflow-ui.js','workflow-ui.css','workflow-content.mjs','workflow-visual-view.mjs','workflow-graph.js','workflow-graph.css','workflow-node-drag.js']) await writeFile(resolve(outputRoot, name), await readFile(resolve(root, 'src', name)))
+for (const name of ['platform-ui.js', 'platform-ui.css', 'admin-ui.js', 'admin-ui.css', 'service-defaults.mjs','outline-view.js','outline-flow.js','outline-planning-ui.js','outline-drag.js','outline-flow.css','outline-agent.js','outline-agent.css','material-policy.mjs','workflow-ui.js','workflow-ui.css','workflow-content.mjs','workflow-visual-view.mjs','workflow-public-copy.mjs','published-source-download.mjs','workflow-graph.js','workflow-graph.css','workflow-node-drag.js','agent-activity-ui.js','agent-activity-ui.css','task-progress.mjs']) await writeFile(resolve(outputRoot, name), await readFile(resolve(root, 'src', name)))
 console.log('Built from web/index.html: original CSS and page structure preserved; API adapter replaces simulated operations.')
-for(const name of ['annotation-composer.js','annotation-composer.css','outline-readiness.mjs'])await writeFile(resolve(outputRoot,name),await readFile(resolve(root,'src',name)))
+for(const name of ['annotation-composer.js','annotation-composer.css','outline-readiness.mjs','presentation-request.mjs'])await writeFile(resolve(outputRoot,name),await readFile(resolve(root,'src',name)))
 
 // PRE_DESIGN_DOSSIER_R5_1
 for(const name of ['dossier-ui.js','dossier-ui.css'])await writeFile(resolve(outputRoot,name),await readFile(resolve(root,'src/dossier',name)))
 
 await mkdir(resolve(outputRoot,'layout-library'),{recursive:true});
-for(const name of ['ui.js','ui.css','render.mjs','composition-render.mjs','table-structure.mjs','text-blocks.mjs','svg-native-renderer.mjs','svg-prototype.mjs','review-ui.js','reuse-guide-ui.js','fidelity-assessment.mjs','reference-coverage-ui.js','conversation-ui.js','preview-ui.js','project-preview-ui.js','matrix-ui.js','annotations-ui.js','canvas-ui.js','content-mapping-ui.js','content-adaptation-ui.js','upload-request.js','reference-limits.mjs'])await writeFile(resolve(outputRoot,'layout-library',name),await readFile(resolve(root,'src/layout-library',name)));
+for(const name of ['ui.js','ui.css','render.mjs','composition-render.mjs','figure-source.mjs','table-structure.mjs','text-blocks.mjs','svg-native-renderer.mjs','svg-prototype.mjs','review-ui.js','media-style.mjs','reuse-guide-ui.js','fidelity-assessment.mjs','reference-coverage-ui.js','conversation-ui.js','preview-ui.js','project-preview-ui.js','matrix-ui.js','annotations-ui.js','canvas-ui.js','content-mapping-ui.js','content-adaptation-ui.js','upload-request.js','reference-limits.mjs'])await writeFile(resolve(outputRoot,'layout-library',name),await readFile(resolve(root,'src/layout-library',name)));
+
+await mkdir(resolve(outputRoot,'assets'),{recursive:true})
+for(const file of ['agent-portraits.js','agent-portraits.css','assets/agent-portraits.webp']){
+ await writeFile(resolve(outputRoot,file),await readFile(resolve(root,'src',file)))
+}

@@ -1,4 +1,20 @@
 import {createHash} from 'node:crypto'
+import {calculationTool,verifiedCalculation} from '../app/src/section-calculation.mjs'
+export function calculationReceipts(events){
+ const pending=new Set(),receipts=[]
+ for(const e of events??[]){
+  if(e.type==='tool/call'&&e.data?.name===calculationTool&&e.data.callId)pending.add(e.data.callId)
+  if(e.type!=='tool/result')continue
+  const m=e.data?.message
+  if(!m||!pending.delete(m.toolCallId)||m.isError)continue
+  for(const b of m.content??[]){
+   if(b.type!=='text')continue
+   let row;try{row=JSON.parse(b.text)}catch{continue}
+   if(verifiedCalculation(row)){receipts.push({...row,callId:m.toolCallId});break}
+  }
+ }
+ return receipts
+}
 // Extract trusted tool results, never model-authored text or arguments alone.
 export function materialReadReceipts(events){
  const calls=new Map(),reads=[]

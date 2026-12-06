@@ -105,7 +105,7 @@ test('普通Agent从SDK session.event读取真实活动，只传固定标签而�
   }finally{await worker.closeAll()}
 })
 
-test('章节核对使用该项目和作业的只读会话，普通会话继续沿用项目历史', async () => {
+test('章节核对和深化生成使用作业各自的只读会话，普通会话沿用项目历史', async () => {
   const worker = new ProjectWorkers()
   try {
     const task = {...project, read_only:true, task_id:'b13a677f-0ddb-438d-9aa1-861dea57bc72', outline_task_session:true}
@@ -119,8 +119,14 @@ test('章节核对使用该项目和作业的只读会话，普通会话继续�
     const second={...task,task_id:'dcc02998-7e31-4d8f-9ac6-4164c82f5d4e'}
     assert.notEqual(await worker.open(second,snapshot()),isolated)
     assert.equal(prepared.task_id,second.task_id)
+    const workflow={...task,outline_task_session:false,workflow_task_session:true,allow_web_read:true}
+    const report=await worker.open(workflow,snapshot())
+    assert.notEqual(report,isolated)
+    assert.equal(prepared.allow_web_read,true)
+    assert.equal(await worker.open(workflow,snapshot()),report)
     assert.equal(await worker.open(project),await worker.instances.get(project.id))
     await assert.rejects(worker.open({...task,read_only:false},snapshot()),/READ_ONLY/)
+    await assert.rejects(worker.open({...workflow,read_only:false},snapshot()),/READ_ONLY/)
   }finally{await worker.closeAll()}
 })
 
@@ -133,4 +139,16 @@ test('模型明确拒绝过大的请求时准确报告原因，禁止把它误�
   const w=new OversizeFixture()
   try{await assert.rejects(w.run(project,'核对',()=>{},snapshot()),e=>e.code==='MODEL_CONTEXT_TOO_LARGE'&&!e.message.includes('private'))}
   finally{await w.closeAll()}
+})
+
+test('同一项目的角色变化令后续任务重新创建对应权限的 Worker',async()=>{
+ const worker=new ProjectWorkers()
+ worker.start=async p=>({role:p.account_role,harness:{close:async()=>{}}})
+ try{
+  const admin=await worker.open({...project,account_role:'admin'},snapshot())
+  const ordinary=await worker.open({...project,account_role:'user'},snapshot())
+  assert.equal(admin.role,'admin')
+  assert.equal(ordinary.role,'user')
+  assert.notEqual(ordinary,admin)
+ }finally{await worker.closeAll()}
 })

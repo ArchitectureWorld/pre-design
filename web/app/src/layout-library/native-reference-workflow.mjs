@@ -9,11 +9,13 @@ import {nativeLayoutSchema} from './native-design-v3.mjs'
 import {compileNativeDesignPackageV3} from './native-design-compiler.mjs'
 import {sanitizePrototypeSvg} from './svg-prototype.mjs'
 import {runPptMasterQualityCheck} from './ppt-master-quality.mjs'
+import {contrast} from './accessible-theme.mjs'
+import {applyCoverTitleBacking,applyPrototypeCapacity,normalizePrototypeMarkers} from './reference-authority.mjs'
 const inputLimit=200000
 const bounded=input=>{if(JSON.stringify(input).length>inputLimit)throw fail('原生设计事实超过单次原型阶段容量，尚未完成原型；已完成检查点保留，原样重试不能解除此容量限制。',413,'NATIVE_DESIGN_INPUT_LIMIT');return input}
 export const nativeStageContracts={
  'design-spec':'输出严格 pre-design.design-spec.v1 JSON，schemaVersion、scope(brand|style|layout|deck)、fidelity(standard|fidelity)、profile(必须原样复制已验证Profile)、masterLayoutGraph、components。masterLayoutGraph节点{id:master-N|layout-N|slide-N,kind:master|layout|slide,parentId:null或上级ID,archetypeId?:Profile原型ID,evidenceIds:[真实证据ID]}；master无父，layout父master且必须有archetypeId，slide父layout。覆盖全部Profile原型。components为{id:component-N,kind:decoration|content-slot,role?:title|claim|body|image|table|chart|timeline|diagram|source,style?:受限组合槽位style,evidenceIds}。仅content-slot有role。输入含源原生继承图时据其提炼，照片/PDF没有原生图时明确作为基于Profile证据的设计结构推导，不冒称源文件提取。不得原文、路径、文件名、图片、自由文案、业务数据、任意字段。',
- prototype:'仅输出 {"prototypes":[...]}。每项{id:小写ID,label:简短设计标签,archetypeId:已验证原型ID,slots:完整受限composition槽位,prototypeSvg:完整装饰SVG,contentFitRules:{overflow:"reject",maxTitleCharacters:整数,maxClaimCharacters:整数,maxBodyPoints:整数,maxBodyCharacters:整数,maxImages:整数,maxTableRows:整数,maxTableColumns:整数}}。不输出kind，不输出资源包或检查收执。仅返回本阶段targetArchetypeId的原型实现，全部角色和容量必须实现。以真实参考页图、Design Spec、源SVG的设计几何为依据，不套五种默认布局。SVG只含装饰性几何，可用svg/g/defs/path/rect/circle/ellipse/line/polygon/polyline/linearGradient/radialGradient/stop/clipPath，白名单几何属性；画布与Design Spec一致。禁止text/title/desc/image/use/style/script/foreignObject/事件/外链/实体/HTML及原件文字和图片。原件文字、图表、照片必须改为可编辑内容槽，不能绘成路径伪装成装饰。所有slots role只来自Profile，rect为归一化坐标，id唯一。图表等以项目真实结构数据渲染。style受限为字号、色彩、对齐、内边距等既有属性，不含CSS字符串。超量时明确拒绝，不裁剪；contentFitRules不可高于Profile容量。必须按实际HTML排版计算槽位容量，不能把PDF中文字墨迹的紧边界当成可编辑文本框。title行高1.2，其他文本使用designSystem.typography.lineHeight；实际宽高为rect.w*canvas.width与rect.h*canvas.height，内边距和边框均扣两侧。正文项目符号占1.3em宽，条目之间有0.45em间距，中文每字保守按1em，长文本必须预留换行高度及字体行盒余量。对每个槽位验证声明的字符数/条数在该宽高内可读容纳。保持参考布局关系与设计节奏，但style意图允许扩大文字框、适当减小至可读字号；structure意图不可偷偷改区域，无法容纳时明确失败。',
+ prototype:'仅输出 {"prototypes":[...]}。每项{id:小写ID,label:简短设计标签,archetypeId:已验证原型ID,slots:完整受限composition槽位,prototypeSvg:完整装饰SVG,contentFitRules:{overflow:"reject",maxTitleCharacters:整数,maxClaimCharacters:整数,maxBodyPoints:整数,maxBodyCharacters:整数,maxImages:整数,maxTableRows:整数,maxTableColumns:整数}}。不输出kind，不输出资源包或检查收执。仅返回本阶段targetArchetypeId的原型实现，全部角色和容量必须实现。以真实参考页图、Design Spec、源SVG的设计几何为依据，不套五种默认布局。SVG只含装饰性几何，可用svg/g/defs/path/rect/circle/ellipse/line/polygon/polyline/linearGradient/radialGradient/stop/clipPath，白名单几何属性；画布与Design Spec一致。禁止text/title/desc/image/use/style/script/foreignObject/事件/外链/实体/HTML及原件文字和图片。原件文字、图表、照片必须改为可编辑内容槽，不能绘成路径伪装成装饰。 图片只声明 image 槽，平台会使用参考色系的纯色色块显示占位。SVG 内不再绘制对应的假图片、带叉的占位框或占位装饰。所有slots role只来自Profile，rect为归一化坐标，id唯一。图表等以项目真实结构数据渲染。style受限为字号、色彩、对齐、内边距等既有属性，不含CSS字符串。超量时明确拒绝，不裁剪；contentFitRules不可高于Profile容量。必须按实际HTML排版计算槽位容量，不能把PDF中文字墨迹的紧边界当成可编辑文本框。title行高1.2，其他文本使用designSystem.typography.lineHeight；实际宽高为rect.w*canvas.width与rect.h*canvas.height，内边距和边框均扣两侧。正文项目符号占1.3em宽，条目之间有0.45em间距，中文每字保守按1em，长文本必须预留换行高度及字体行盒余量。对每个槽位验证声明的字符数/条数在该宽高内可读容纳。保持参考布局关系与设计节奏，但style意图允许扩大文字框、适当减小至可读字号；structure意图不可偷偷改区域，无法容纳时明确失败。',
 }
 const prototypeVersions=['legacy-image-v1','role-bound-v2','component-bound-v3']
 const invalidContract=()=>fail('原型槽位契约版本或原型映射无效。',409,'PROTOTYPE_CONTRACT_INVALID')
@@ -21,6 +23,7 @@ export function prototypeSlotContract(archetype,version='role-bound-v2'){
  if(!prototypeVersions.includes(version))throw invalidContract()
  const schema=z.toJSONSchema(nativeLayoutSchema.shape.slots.element)
  // Freeze existing model contracts: editorial presentation is internal opt-in only.
+ delete schema.properties.style.properties.contrastBackdrop
  delete schema.properties.style.properties.bodyPresentationVersion
  delete schema.properties.style.properties.bodyPresentation
  if(version==='legacy-image-v1')return archetype.roles.includes('image')?{contentSlotJsonSchema:schema}:{}
@@ -124,6 +127,15 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
   analysis.prototypeSources.push(sourceSelection)
   const selectedKeys=new Set(selectedPages.map(page=>page.fileSha256+':'+page.pageNumber))
   const contract=prototypeSlotContract(archetype,analysis.prototypeContractVersions[archetype.id])
+  if(payload.referenceAuthorityVersion===1){
+   contract.targetCapacity={maxImages:archetype.capacity.images,maxBodyPoints:archetype.capacity.bodyPoints,maxTableRows:archetype.capacity.tableRows}
+   for(const branch of contract.contentSlotJsonSchema?.oneOf??[]){
+    const role=branch.properties.role.const,style=branch.properties.style.properties
+    if(role!=='text')delete style.textMarker
+    if(role!=='image')delete style.captionPolicy
+    if(role!=='table')for(const key of ['tableDensity','tableGrid','tableColumnWidths'])delete style[key]
+   }
+  }
   const base=()=>({designSpec:analysis.designSpec,targetArchetypeId:archetype.id,sourceSelection,observedDesignPages})
   const estimated=()=>({...base(),...contract})
   if(analysis.designSummary||JSON.stringify(estimated()).length>150000){
@@ -146,11 +158,14 @@ export async function runNativeReferenceStages({analysis,payload,stage,localStag
   // Keep that exact insertion order: the checkpoint also binds the full prompt string.
   const prototypeInput={...base(),sourceSvg,...contract,...([1,2,3].includes(payload.referenceComponentVersion)?{nativeImageCandidates:prototypePdfImageCandidates(payload.referenceFiles??[],selectedPages)}:{})}
   const prototypes=await stage('prototype-'+(index+1),bounded(prototypeInput),pageImages,raw=>{
-   const {prototypes}=z.object({prototypes:z.array(nativeLayoutSchema.omit({kind:true,projectSourceFooter:true})).min(1).max(24)}).strict().parse(raw)
-   if(prototypes.some(p=>p.slots.some(s=>s.style?.bodyPresentation!==undefined||s.style?.bodyPresentationVersion!==undefined)))throw fail('当前模型契约不允许编辑式正文呈现策略。',409,'NATIVE_DESIGN_INVALID')
+   const {prototypes}=z.object({prototypes:z.array(nativeLayoutSchema.omit({kind:true,projectSourceFooter:true})).min(1).max(24)}).strict().parse(payload.referenceAuthorityVersion===1?normalizePrototypeMarkers(raw):raw)
+   if(prototypes.some(p=>p.slots.some(s=>s.style?.contrastBackdrop!==undefined||s.style?.bodyPresentation!==undefined||s.style?.bodyPresentationVersion!==undefined)))throw fail('当前模型契约不允许编辑式正文呈现策略。',409,'NATIVE_DESIGN_INVALID')
    if(prototypes.some(p=>p.archetypeId!==archetype.id))throw fail('原型阶段返回了本轮未指定的页面原型。',409,'NATIVE_DESIGN_INVALID')
    if(prototypes.some(p=>p.slots.some(slot=>!archetype.roles.includes(slot.role))))throw fail('原型槽位包含目标原型未授权的角色。',409,'NATIVE_DESIGN_INVALID')
-   return prototypes.map(p=>({...p,prototypeSvg:sanitizePrototypeSvg(p.prototypeSvg,{canvas:analysis.profile.designSystem.canvas})}))
+   return prototypes.map(p=>{
+    const bounded=payload.referenceAuthorityVersion===1?applyCoverTitleBacking(applyPrototypeCapacity(p,archetype.capacity),analysis.profile.designSystem.colors,contrast):p
+    return {...bounded,prototypeSvg:sanitizePrototypeSvg(bounded.prototypeSvg,{canvas:analysis.profile.designSystem.canvas})}
+   })
   })
   analysis.prototypes.push(...prototypes)
  }

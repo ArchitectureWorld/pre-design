@@ -105,3 +105,20 @@ test('workflow tasks and both draft download formats have Chinese status labels 
   assert.equal(document.querySelector('[data-artifact="workflow-draft-1-md"]').textContent,'下载 Markdown')
   assert.doesNotMatch(document.querySelector('.platform-task').textContent,/workflowDraftId/)
 })
+
+test('项目动态只打开本项目的单条作业，切换项目后关闭，原始模型回复留在执行层',t=>{
+  const document=setup(t),notices=[]
+  const row={id:'job-1',status:'running',progress:{stage:'reading_material',label:'正在读取资料'},result:{response:'private/raw/model'}}
+  let project={id:'project-1',jobs:[row]}
+  const platform=ui.mountPlatform({getProject:()=>project,notify:text=>notices.push(text),request:()=>assert.fail(),mutate:()=>assert.fail()})
+  t.after(()=>platform.dispose())
+  platform.openJobRecord('another-project-job')
+  assert.equal(document.querySelector('dialog'),null)
+  platform.openJobRecord(row.id)
+  assert.match(document.querySelector('dialog').textContent,/job-1/)
+  assert.match(document.querySelector('dialog').textContent,/正在读取资料/)
+  assert.doesNotMatch(document.querySelector('dialog').textContent,/private\/raw/)
+  project={id:'project-2',jobs:[]}
+  platform.onState(project)
+  assert.equal(document.querySelector('dialog'),null)
+})

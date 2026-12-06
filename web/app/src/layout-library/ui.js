@@ -139,7 +139,7 @@ export function mountLayoutLibrary({request,notify}){
   if(!working){panel.innerHTML=`<div class="ll-result-empty"><strong>${modelBusy?activityLabel:'版式预览'}</strong><button data-manual ${modelBusy?'disabled':''}>手动创建</button></div>`;panel.querySelector('[data-manual]').onclick=()=>void run(async()=>{working=(await request('/layout-library/starter')).package;working.name='我的自定义版式';selected=null;renderResult();await preview()});return}
   const pkg=working,sparseSources=[...new Map((pkg.designProfile?.evidence??[]).filter(e=>e.provenance==='observed'&&e.fileSha256&&e.pageNumber).map(e=>[e.fileSha256+':'+e.pageNumber,{fileSha256:e.fileSha256,pageNumber:e.pageNumber}])).values()];previewLayout=pkg.layouts.some(l=>l.id===previewLayout)?previewLayout:pkg.layouts[0].id
   panel.innerHTML=`<div class="ll-result-heading"><input data-resource-name aria-label="版式名称" value="${esc(pkg.name)}" maxlength="100"><span>${selected?'V'+selected.version+' · '+stateName(selected):'新建版式'}</span>${selected&&own()?`<select data-history aria-label="历史版本">${Array.from({length:selected.latestVersion},(_,i)=>`<option value="${i+1}" ${selected.version===i+1?'selected':''}>V${i+1}</option>`).join('')}</select>`:''}</div>
-   <div class="ll-preview-controls"><select data-layout aria-label="预览布局">${pkg.layouts.map(l=>`<option value="${l.id}" ${l.id===previewLayout?'selected':''}>${esc(l.label)}</option>`).join('')}</select><button data-preview>更新预览</button></div>
+   <div class="ll-preview-controls"><button data-preview>更新预览</button></div>
    <p data-preview-mode role="status"></p><div data-preview-box aria-label="全部版式缩略图"></div>
    <div class="ll-result-actions"><button data-save class="ll-primary">${selected&&own()?'保存修改':'保存版式'}</button>${selected?'<button data-validate>检查版式</button><button data-export>导出</button>':''}${selected&&pkg.designProfile&&selected.ownerId===identity?.id?'<button data-reference-review class="ll-primary">对照审阅</button>':''}${selected&&selected.ownerId===identity?.id?'<button data-content-adapt>内容适配预览</button>':''}${previewContext&&selected?.ownerId===identity?.id&&pkg.schemaVersion==='pre-design.layout-package.v3'?'<button data-editorial-preview>用当前内容试排（实验）</button>':''}${mappingPicker&&previewContext?'<button data-configure-mapping>配置原文映射</button>':''}${picker?'<button data-use-layout class="ll-primary">选用此版式</button>':''}</div>
    ${selected?.ownerId===identity?.id&&pkg.schemaVersion==='pre-design.layout-package.v3'?`<div class="ll-result-actions"><select data-sparse-source aria-label="少内容变体参考页">${sparseSources.length!==1?'<option value="">选择参考页</option>':''}${sparseSources.map((p,i)=>`<option value="${i}">第 ${p.pageNumber} 页 · ${p.fileSha256.slice(0,6)}</option>`).join('')}</select><button data-derive-sparse>添加少内容无图变体</button><small>适用于有可信分析的并列卡片；新增草稿，不发布或修改项目。</small></div>`:''}
@@ -159,7 +159,6 @@ export function mountLayoutLibrary({request,notify}){
   const schedule=()=>{clearTimeout(previewTimer);previewTimer=setTimeout(()=>{if(form.checkValidity())void preview(true).catch(e=>msg(e.message))},250)}
   form.addEventListener('input',e=>{invalidateProjectPreview();if(!e.target.matches('[data-json]'))schedule()})
   panel.querySelector('[data-resource-name]').oninput=()=>{invalidateProjectPreview();schedule()}
-  panel.querySelector('[data-layout]').onchange=()=>{previewLayout=panel.querySelector('[data-layout]').value;layoutChosen=true;void preview(true).catch(e=>msg(e.message))}
   panel.querySelector('[data-preview]').onclick=()=>void run(()=>preview(true))
   panel.querySelector('[data-history]')?.addEventListener('change',event=>void run(()=>selectResource(selected.id,Number(event.target.value),{syncChat:false})))
   panel.querySelector('[data-save]').onclick=()=>void run(save)
@@ -280,7 +279,7 @@ export function mountLayoutLibrary({request,notify}){
   }else{mode.textContent='示例效果 · 未使用项目实际内容。';renderPreview=(layoutId,{signal}={})=>request('/layout-library/preview',{method:'POST',body:{package:pkg,layoutId},signal})}
   const onPreviewState=(id,state)=>{if(!dialog||token!==previewGeneration)return;previewFit.set(id,state);updateControls()}
   const verifyRendered=previewContext?async(host,options)=>{await verifyNativePreviewFit(host,options);if(isPreviewCurrent?.()!==true)throw Error('当前项目或稿件已变化，请重新打开预览。')}:undefined
-  const select=id=>{previewLayout=id;layoutChosen=true;updateControls();const selector=dialog?.querySelector('[data-layout]');if(selector)selector.value=id}
+  const select=id=>{previewLayout=id;layoutChosen=true;updateControls()}
   previewHandle=mountLayoutMatrix(box,{layouts:pkg.layouts,selectedId:previewLayout,renderPreview,verifyRendered,onPreviewState,onSelect:select,onOpen:(id,returnFocus)=>{
    previewHandle.select(id);largePreview?.dispose();largePreview=openLayoutPreview({document,layout:pkg.layouts.find(l=>l.id===id),renderPreview,returnFocus,contextLabel:mode.textContent,verifyRendered,onPreviewState,onSelect:selection=>{chat?.focusSelection(selection);annotationsHandle?.offer(selection,document.querySelector('.ll-large-preview'))}})
   }})
