@@ -18,3 +18,6 @@ web/app/dist/
 web/app/test-results/
 /%SystemDrive%/
 .superpowers/
+
+# Exclude installed dependency folders and local symlink fixtures.
+node_modules
