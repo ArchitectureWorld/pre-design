@@ -1,3 +1,7 @@
+## 2026-12-07: Cross-page choice scope in the report-writing skill
+
+The writer now distinguishes a strategic direction from an access choice or a node-level comparison. Prefer stable object names, matched comparison dimensions, explicit preparation versus activation, and consistent conditions across pages. A directional or sightline fact cannot become a verified path or approval. These instructions apply only when that kind of choice exists. The loaded skill hash and 33 local writer/editorial/layout checks were verified. Existing drafts and previews are unchanged until a platform task consumes the new skill.
+
 ## 2026-12-07: Strict single-page decision comparison preview
 
 A source-only review preview can explicitly reflow one two-paragraph focus page as a decision comparison. It must target the current review preview, draft, layout binding and exact item digest. Text, source links, other pages and media are unchanged; scope, authorization and native render QA remain required. The renderer emphasizes eligible existing lead clauses without inserting labels or changing any wording. Invalid or stale requests fail without replacing the old preview; geometry overflow does not trigger automatic collateral reflow. Local tests: 21 focused and 30 existing regressions. Official 4320 acceptance verified one negative and one successful 82-page review preview with 79 untouched content pages. No new DSH call, project data or formal delivery approval.
