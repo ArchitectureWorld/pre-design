@@ -1,4 +1,5 @@
 import {proveArchiveCopyTaskInputs,proveArchiveCopySuccessor} from './archived-copy-task-inputs.mjs';
+import {copyEnvelopeReceipt} from '../recovered-copy-preview.mjs';
 /** PostgreSQL adapter. All new tables are additive. Sources remain in existing materials/jobs. */
 import {randomUUID} from 'node:crypto';
 import {proveScopedWriter} from './scoped-writing-continuation.mjs';
@@ -200,7 +201,7 @@ async function completedScopedWriter(c,p,request,snapshot,inputs,activeJobId){
   task:{id:proof.task_id,projectId:p.id,jobId:proof.job_id,payload:proof.archived}});
 }
 
-async function archivedCopyContext(c,p,request,snapshot,inputs,activeJobId,allowFailedArchive=false){
+async function archivedCopyContext(c,p,request,snapshot,inputs,activeJobId,allowFailedArchive=false,copyEnvelopeHeadId=null){
  if(!snapshot||request?.copyOnlyRevision!==true||!request.baseDraftId)return null
  const queryDraft=async id=>id?(await rows(c,`SELECT d.id,d.version,d.project_id AS "projectId",d.job_id AS "jobId",
   d.document,j.kind AS "jobKind",j.status AS "jobStatus",j.payload,j.result
@@ -209,7 +210,14 @@ async function archivedCopyContext(c,p,request,snapshot,inputs,activeJobId,allow
  const selected=await queryDraft(request.baseDraftId)
  if(!selected)return null
  const [head]=await rows(c,'SELECT id FROM workflow_drafts WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id])
- if(head?.id!==selected.id)return null
+ if(copyEnvelopeHeadId){
+  if(head?.id!==copyEnvelopeHeadId||!allowFailedArchive||!activeJobId)return null
+  const current=await queryDraft(head.id),[failed]=await rows(c,'SELECT id,project_id AS "projectId",kind,status,payload,error FROM jobs WHERE project_id=$1 AND id=$2',
+   [p.id,activeJobId])
+  if(!copyEnvelopeReceipt(p.id,current,selected,failed))return null
+  const key='job:'+current.jobId
+  if(snapshot.sources.some(x=>x.sourceId===key)||inputs.sources.some(x=>x.sourceId===key))return null
+ }else if(head?.id!==selected.id)return null
  const retry=selected.payload?.copyOnlyRevision===true
  const latest=retry?await queryDraft(selected.document.sourceDraftId):selected
  if(latest?.payload?.archivedCarry?.mode!=='formal-focus')return null
@@ -232,9 +240,9 @@ async function archivedCopyContext(c,p,request,snapshot,inputs,activeJobId,allow
   priorFrozen:priorFrozen?.payload,archiveFrozen:archiveFrozen?.payload,snapshot,inputs})
 }
 
-async function verifyArchivedCopyGrant(c,p,jobId,grant,snapshot,inputs,allowFailedArchive=false){
+async function verifyArchivedCopyGrant(c,p,jobId,grant,snapshot,inputs,allowFailedArchive=false,copyEnvelopeHeadId=null){
  const [row]=jobId?await rows(c,'SELECT payload FROM jobs WHERE project_id=$1 AND id=$2',[p.id,jobId]):[]
- const result=row&&await archivedCopyContext(c,p,row.payload,snapshot,inputs,jobId,allowFailedArchive)
+ const result=row&&await archivedCopyContext(c,p,row.payload,snapshot,inputs,jobId,allowFailedArchive,copyEnvelopeHeadId)
  return !!result&&digest(result)===digest(grant)
 }
 async function taskDossier(c,p,job){
@@ -507,12 +515,12 @@ export async function createDossierStore(db){
    }
    throw problem('PENDING_INPUTS',workflowPendingMessage)
   },
-  async assertLayoutSourceCurrent(p,sourceJobId,c=db,{copyEnvelope=false}={}){
+  async assertLayoutSourceCurrent(p,sourceJobId,c=db,{copyEnvelope=false,copyEnvelopeHeadId=null}={}){
    const snapshot=await head(c,p.id)
    if(copyEnvelope){
     const [frozen]=await rows(c,'SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,sourceJobId])
     const inputs=await readInputs(c,p)
-    requireThat(frozen?.payload?.archivedWritingSource&&await verifyArchivedCopyGrant(c,p,sourceJobId,frozen.payload.archivedWritingSource,snapshot,inputs,true),
+    requireThat(frozen?.payload?.archivedWritingSource&&await verifyArchivedCopyGrant(c,p,sourceJobId,frozen.payload.archivedWritingSource,snapshot,inputs,true,copyEnvelopeHeadId),
       'TASK_STALE','原校订的冻结资料、任务或稿件已变化。')
     return
    }

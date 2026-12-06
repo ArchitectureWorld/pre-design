@@ -1,3 +1,7 @@
+## 2026-12-07: Render recovered copy without promoting an intermediate draft
+
+The source-only review stack accepts an exact verified zero-model archive successor after re-proving its frozen dossier. Only one target page may change, with quantities bounded by the prior reviewed copy and the evidence unchanged. Explicit fit in an unmodified native text layout uses measured spare space, preserving fonts and the source note. The read-only real fixture confirmed the recovered head, rejected two stale alternatives, and measured all 80 content pages without overflow. Not final delivery approval or a new model run.
+
 ## 2026-12-07: Archive recovery for a strict copy-only reply
 
 A dedicated administrator-only selector can recover exactly one completed, digest-verified fenced JSON reply when a copy-only job failed on its transport wrapper. It re-proves the frozen same-page inputs, rejects alternate or added sources and validates through the normal writing and copy-only gates. One conservative, explicitly matched editorial alias keeps a stated two-candidate relationship and replaces a slide-meta subject; the receipt records it. Official acceptance: wrong digest declined, the valid response created one new draft with exact evidence, untouched non-target items and no new model calls or reservations. 76 local tests passed, one skipped. No new publication approval.

@@ -1,4 +1,5 @@
 import {measuredPreviewClaimFit} from './preview-measured-claims.mjs'
+import {fitPlainCopyStack} from './plain-copy-stack.mjs'
 import {createHash} from 'node:crypto'
 import {isDeepStrictEqual as same} from 'node:util'
 import {preservesCopyOnlyPage} from './copy-only-revision.mjs'
@@ -53,7 +54,7 @@ export function deriveStrictCopyPreview({projectId,current,prior,research,frozen
  }}
 }
 export function rebindStrictCopyPages({source,draft,proof,options,digest}){
- if(!proof||draft.sourceDraftId!==proof.previousDraftId||source?.draftId!==proof.previousDraftId||source.reviewPreview!==true||
+ if(!proof||draft.sourceDraftId!==(proof.directSourceDraftId??proof.previousDraftId)||source?.draftId!==proof.previousDraftId||source.reviewPreview!==true||
    source.id!==options.sourceVisualId||source.layoutBindingRevision!==options.bindingRevision||!Array.isArray(source.pages)||
    !same(source.evidence,draft.evidence))return null
  const candidates=source.pages.filter(p=>p.itemId===proof.itemId)
@@ -82,7 +83,11 @@ export function preservesStrictCopyPreview(source,pages,proof,options){
 // authored objects, font sizes, total page bounds or the other pages.
 export function fitStrictCopyClaim(source,pages,proof,options,error,config){
  if(options.fitMeasuredClaim!==true||!preservesStrictCopyPreview(source,pages,proof,options)||
-    error?.code!=='LAYOUT_PAGE_UNFIT'||error.pageIssues?.length!==1)return null
+    error?.code!=='LAYOUT_PAGE_UNFIT'||!error.pageIssues?.length)return null
+ const plain=pages.find(p=>p.id===options.pageId)
+ const resized=fitPlainCopyStack(plain,error.pageIssues,config)
+ if(resized)return pages.map(p=>p===plain?resized:p)
+ if(error.pageIssues.length!==1)return null
  const [issue]=error.pageIssues
  if(issue.pageId!==options.pageId||issue.code!=='overflow'||issue.slot!=='claim')return null
  const page=pages.find(p=>p.id===options.pageId),layout=page.nativeLayout

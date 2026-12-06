@@ -1,5 +1,6 @@
 import {extractCopyOnlyEnvelope} from './archived-copy-only-envelope.mjs'
 import {deriveStrictCopyPreview} from './strict-copy-preview.mjs'
+import {deriveRecoveredCopyPreview} from './recovered-copy-preview.mjs'
 import {registerEngineeringPreview,engineeringPreviewAvailable} from './workflow-engineering-preview.mjs';
 import {registerDraftGraphRoute} from './workflow-draft-graph-route.mjs'
 import {renderDraftGraphs} from './workflow-draft-graph-render.mjs'
@@ -1861,6 +1862,15 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             const [frozen]=await query('SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,draft.jobId])
             derivedSource=deriveStrictCopyPreview({projectId:p.id,current:draft,prior,research,frozen:frozen?.payload})
           }
+          if(!derivedSource&&draft.payload?.archivedCarry?.mode==='copy-only-envelope'){
+            const published=await getReviewedDraft(prior?.document.sourceDraftId)
+            const publishedParent=await getReviewedDraft(published?.document.sourceDraftId)
+            const base=await getReviewedDraft(publishedParent?.document.sourceDraftId)
+            const lookup=async id=>id?(await query('SELECT id,project_id AS "projectId",kind,status,payload,error FROM jobs WHERE project_id=$1 AND id=$2',[p.id,id]))[0]:null
+            const archiveJob=await lookup(published?.payload?.archivedCarry?.sourceJobId)
+            const failed=await lookup(draft.payload.archivedCarry.sourceJobId)
+            derivedSource=deriveRecoveredCopyPreview({projectId:p.id,current:draft,interim:prior,published,prior:publishedParent,base,archiveJob,failed})
+          }
           if(!derivedSource)throw fail(409,'未能核实本页仅改正文及原研究版本，原预览保留。')
         }
         if(!draft.document.sourceOnlyResearchJobId&&(!revisionSource||body.formalPair)&&!body.copyRefresh&&draft.payload?.archivedCarry?.mode==='formal-focus'){
@@ -1869,7 +1879,10 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const [archiveJob]=await query('SELECT id,project_id AS "projectId",kind,status,payload FROM jobs WHERE id=$1 AND project_id=$2',[draft.payload.archivedCarry.sourceJobId,p.id])
           derivedSource=deriveSourceOnlyPreview({projectId:p.id,current:draft,prior,base,archiveJob})
         }
-        await dossierIntegration.store.assertLayoutSourceCurrent(fresh,derivedSource?.archiveJobId??draft.jobId)
+        if(derivedSource?.copyEnvelopeProof){
+          const {sourceJobId,draftId}=derivedSource.copyEnvelopeProof
+          await dossierIntegration.store.assertLayoutSourceCurrent(fresh,sourceJobId,db,{copyEnvelope:true,copyEnvelopeHeadId:draftId})
+        }else await dossierIntegration.store.assertLayoutSourceCurrent(fresh,derivedSource?.archiveJobId??draft.jobId)
         const result=await workflows.generateProjectSourcePreview(fresh,{...body,...(revisionSource?{baseVisualId:revisionSource.sourceVisualId}:{})},derivedSource)
         await event(p.id,{type:'workflow-visuals',draftId:body.draftId})
         return result
