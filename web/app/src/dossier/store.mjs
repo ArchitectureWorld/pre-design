@@ -1,3 +1,4 @@
+import {proveArchiveCopyTaskInputs} from './archived-copy-task-inputs.mjs';
 /** PostgreSQL adapter. All new tables are additive. Sources remain in existing materials/jobs. */
 import {randomUUID} from 'node:crypto';
 import {proveScopedWriter} from './scoped-writing-continuation.mjs';
@@ -199,6 +200,35 @@ async function completedScopedWriter(c,p,request,snapshot,inputs,activeJobId){
   task:{id:proof.task_id,projectId:p.id,jobId:proof.job_id,payload:proof.archived}});
 }
 
+async function archivedCopyContext(c,p,request,snapshot,inputs,activeJobId){
+ if(!snapshot||request?.copyOnlyRevision!==true||!request.baseDraftId)return null
+ const queryDraft=async id=>id?(await rows(c,`SELECT d.id,d.version,d.project_id AS "projectId",d.job_id AS "jobId",
+  d.document,j.kind AS "jobKind",j.status AS "jobStatus",j.payload,j.result
+  FROM workflow_drafts d JOIN jobs j ON j.project_id=d.project_id AND j.id=d.job_id
+  WHERE d.project_id=$1 AND d.id=$2`,[p.id,id]))[0]:null
+ const latest=await queryDraft(request.baseDraftId)
+ if(latest?.payload?.archivedCarry?.mode!=='formal-focus')return null
+ const [head]=await rows(c,'SELECT id FROM workflow_drafts WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id])
+ if(head?.id!==latest.id)return null
+ const prior=await queryDraft(latest.document.sourceDraftId)
+ const base=await queryDraft(prior?.document.sourceDraftId)
+ if(!prior||!base)return null
+ const [archiveJob]=await rows(c,'SELECT id,project_id AS "projectId",kind,status,payload FROM jobs WHERE project_id=$1 AND id=$2',
+  [p.id,latest.payload.archivedCarry.sourceJobId])
+ if(!archiveJob)return null
+ const [priorFrozen]=await rows(c,'SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,prior.jobId])
+ const [archiveFrozen]=await rows(c,'SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,archiveJob.id])
+ const [active]=activeJobId?await rows(c,'SELECT id,project_id AS "projectId",kind,status,payload FROM jobs WHERE project_id=$1 AND id=$2',[p.id,activeJobId]):[]
+ if(activeJobId&&!active)return null
+ return proveArchiveCopyTaskInputs({projectId:p.id,request,active,latest,prior,base,archiveJob,
+  priorFrozen:priorFrozen?.payload,archiveFrozen:archiveFrozen?.payload,snapshot,inputs})
+}
+
+async function verifyArchivedCopyGrant(c,p,jobId,grant,snapshot,inputs){
+ const [row]=jobId?await rows(c,'SELECT payload FROM jobs WHERE project_id=$1 AND id=$2',[p.id,jobId]):[]
+ const result=row&&await archivedCopyContext(c,p,row.payload,snapshot,inputs,jobId)
+ return !!result&&digest(result)===digest(grant)
+}
 async function taskDossier(c,p,job){
  const snapshot=await head(c,p.id)
  if(!snapshot)return null
@@ -244,7 +274,11 @@ async function taskDossier(c,p,job){
    publishedWritingSource=binding;
   }
  }
- return {snapshot,inputs,discussionJobId,annotationIds,publishedImageSource,publishedWritingSource,stale:taskInputHash(inputs,snapshot,job.id,discussionJobId,annotationIds)!==snapshot.inputHash}
+ const normalCurrent=taskInputHash(inputs,snapshot,job.id,discussionJobId,annotationIds)===snapshot.inputHash
+ const archivedWritingSource=!normalCurrent&&!discussionJobId&&!annotationIds.length&&job.kind==='workflow'?
+  await archivedCopyContext(c,p,job.payload,snapshot,inputs,job.id):null
+ return {snapshot,inputs,discussionJobId,annotationIds,publishedImageSource,publishedWritingSource,archivedWritingSource,
+  stale:!normalCurrent&&!archivedWritingSource}
 }
 async function currentFrozenWorkflow(c,p,sourceJobId,snapshot,inputs){
  const [source]=await rows(c,'SELECT id,payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,sourceJobId])
@@ -402,7 +436,7 @@ export async function createDossierStore(db){
    if(inputFingerprint(beforeInputs)===previous.inputHash){snapshot.inputHash=inputs.inputHash;delete snapshot.snapshotHash;snapshot.snapshotHash=digest(snapshot);}
    await archiveSources(c,p.id,inputs.sources);await saveVersion(c,snapshot);return {revision:snapshot.revision,snapshotHash:snapshot.snapshotHash,oldId:old.recordId,newId:candidate.records[0].recordId};
   });},
-  async captureTask(p,body,jobId=null,discussionJobId=null,annotationIds=[],publishedImageSource=null,publishedWritingSource=null){return request(p,body.requestId,body,async c=>{
+  async captureTask(p,body,jobId=null,discussionJobId=null,annotationIds=[],publishedImageSource=null,publishedWritingSource=null,archivedWritingSource=null){return request(p,body.requestId,body,async c=>{
    const snapshot=await head(c,p.id),inputs=await readInputs(c,p);requireThat(snapshot,'NOT_READY','请先整理项目总档');
    requireThat(snapshot.revision===body.expectedDossierRevision,'STALE','总档版本已变化');
    if(publishedWritingSource){
@@ -411,9 +445,12 @@ export async function createDossierStore(db){
     requireThat(!publishedImageSource&&discussionJobId===publishedWritingSource.jobId&&now&&digest(now)===digest(publishedWritingSource),'TASK_STALE','同页改稿依据已变化，请刷新版本后重新提交。');
    }
    if(publishedImageSource)requireThat(discussionJobId===publishedImageSource.jobId&&await isPublishedImageSourceCurrent(c,p,jobId,publishedImageSource,snapshot,inputs),'TASK_STALE','配图绑定的当前汇报或原作业指令已变化。');
-   requireThat(snapshot.inputHash===taskInputHash(inputs,snapshot,jobId,discussionJobId,annotationIds),'PENDING_INPUTS','原始资料或对话有未归并变化，请先更新总档');
+   const checkedArchive=archivedWritingSource?await verifyArchivedCopyGrant(c,p,jobId,archivedWritingSource,snapshot,inputs):null
+   if(archivedWritingSource)requireThat(!discussionJobId&&!publishedImageSource&&!publishedWritingSource&&!annotationIds.length&&checkedArchive,
+    'TASK_STALE','归档正文校订的原任务或资料边界已变化。')
+   requireThat(checkedArchive||snapshot.inputHash===taskInputHash(inputs,snapshot,jobId,discussionJobId,annotationIds),'PENDING_INPUTS','原始资料或对话有未归并变化，请先更新总档');
    const query=validateQuery(body.query),selected=selectRecords(snapshot,query),taskId=randomUUID();
-   const payload={schemaVersion:'pre-design.dossier-task.web.v1',taskId,projectId:p.id,dossierRevision:snapshot.revision,snapshotHash:snapshot.snapshotHash,inputHash:snapshot.inputHash,query,...selected,pendingSources:pending(inputs,snapshot).map(({text,...s})=>s),coverage:snapshot.coverage,limitations:snapshot.limitations,...(discussionJobId?{discussionJobId}:{}),...(publishedImageSource?{publishedImageSource}:{}),...(annotationIds.length?{annotationIds}:{}),taskInstructionSourceId:jobId?`job:${jobId}`:null,createdAt:new Date().toISOString()};
+   const payload={schemaVersion:'pre-design.dossier-task.web.v1',taskId,projectId:p.id,dossierRevision:snapshot.revision,snapshotHash:snapshot.snapshotHash,inputHash:snapshot.inputHash,query,...selected,pendingSources:pending(inputs,snapshot).map(({text,...s})=>s),coverage:snapshot.coverage,limitations:snapshot.limitations,...(discussionJobId?{discussionJobId}:{}),...(publishedImageSource?{publishedImageSource}:{}),...(checkedArchive?{archivedWritingSource}:{}),...(annotationIds.length?{annotationIds}:{}),taskInstructionSourceId:jobId?`job:${jobId}`:null,createdAt:new Date().toISOString()};
    await c.query('INSERT INTO pd_dossier_tasks(id,project_id,request_id,fingerprint,job_id,query,payload) VALUES($1,$2,$3,$4,$5,$6,$7)',[taskId,p.id,body.requestId,digest(body),jobId,query,payload]);return payload;
   });},
   async task(p,taskId){return transaction(p,async c=>{
@@ -424,6 +461,12 @@ export async function createDossierStore(db){
    if(binding&&(task.payload.snapshotHash!==snapshot?.snapshotHash||task.payload.discussionJobId!==binding.jobId||
      !await isPublishedImageSourceCurrent(c,p,task.job_id,binding,snapshot,inputs,true)))
     return {payload:task.payload,status:'stale',reason:'配图绑定的当前汇报或原作业指令已变化'}
+   if(task.payload.archivedWritingSource){
+    const valid=task.payload.snapshotHash===snapshot?.snapshotHash&&
+      await verifyArchivedCopyGrant(c,p,task.job_id,task.payload.archivedWritingSource,snapshot,inputs)
+    return {payload:task.payload,status:valid?'current':'stale',
+      ...(valid?{}:{reason:'归档正文校订的原任务或资料边界已变化。'}),currentRevision:snapshot?.revision??0}
+   }
    return {payload:task.payload,...storedTaskState(task,snapshot,inputs)};
   });},
   async assertTaskCurrent(p,taskId){const task=await store.task(p,taskId);requireThat(task.status==='current','TASK_STALE',task.reason);return task;},
@@ -482,7 +525,7 @@ export async function createDossierStore(db){
    const context=await taskDossier(db,p,job);if(!context)return null;
    const {snapshot:current,discussionJobId,stale}=context;
    if(stale)return {available:false,state:'pending_inputs',dossierRevision:current.revision,message:'总档存在未归并的新输入。仅可引用已归档内容的历史版本；本轮对话须先核实，不能宣称总档为最新。'}
-   return store.captureTask(p,{requestId:`job-${job.id}`,expectedDossierRevision:current.revision,query:job.kind==='workflow'&&job.payload.blockId?{chapters:[job.payload.blockId.split('-')[1]]}:{all:true}},job.id,discussionJobId,context.annotationIds,context.publishedImageSource,context.publishedWritingSource);
+   return store.captureTask(p,{requestId:`job-${job.id}`,expectedDossierRevision:current.revision,query:job.kind==='workflow'&&job.payload.blockId?{chapters:[job.payload.blockId.split('-')[1]]}:{all:true}},job.id,discussionJobId,context.annotationIds,context.publishedImageSource,context.publishedWritingSource,context.archivedWritingSource);
   },
   async assertJobCurrent(p,context){if(context?.taskId)await store.assertTaskCurrent(p,context.taskId);},
   markdown,
