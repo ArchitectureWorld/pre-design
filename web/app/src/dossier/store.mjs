@@ -1,4 +1,4 @@
-import {proveArchiveCopyTaskInputs} from './archived-copy-task-inputs.mjs';
+import {proveArchiveCopyTaskInputs,proveArchiveCopySuccessor} from './archived-copy-task-inputs.mjs';
 /** PostgreSQL adapter. All new tables are additive. Sources remain in existing materials/jobs. */
 import {randomUUID} from 'node:crypto';
 import {proveScopedWriter} from './scoped-writing-continuation.mjs';
@@ -206,10 +206,13 @@ async function archivedCopyContext(c,p,request,snapshot,inputs,activeJobId){
   d.document,j.kind AS "jobKind",j.status AS "jobStatus",j.payload,j.result
   FROM workflow_drafts d JOIN jobs j ON j.project_id=d.project_id AND j.id=d.job_id
   WHERE d.project_id=$1 AND d.id=$2`,[p.id,id]))[0]:null
- const latest=await queryDraft(request.baseDraftId)
- if(latest?.payload?.archivedCarry?.mode!=='formal-focus')return null
+ const selected=await queryDraft(request.baseDraftId)
+ if(!selected)return null
  const [head]=await rows(c,'SELECT id FROM workflow_drafts WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id])
- if(head?.id!==latest.id)return null
+ if(head?.id!==selected.id)return null
+ const retry=selected.payload?.copyOnlyRevision===true
+ const latest=retry?await queryDraft(selected.document.sourceDraftId):selected
+ if(latest?.payload?.archivedCarry?.mode!=='formal-focus')return null
  const prior=await queryDraft(latest.document.sourceDraftId)
  const base=await queryDraft(prior?.document.sourceDraftId)
  if(!prior||!base)return null
@@ -220,6 +223,11 @@ async function archivedCopyContext(c,p,request,snapshot,inputs,activeJobId){
  const [archiveFrozen]=await rows(c,'SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,archiveJob.id])
  const [active]=activeJobId?await rows(c,'SELECT id,project_id AS "projectId",kind,status,payload FROM jobs WHERE project_id=$1 AND id=$2',[p.id,activeJobId]):[]
  if(activeJobId&&!active)return null
+ if(retry){
+  const [completed]=await rows(c,'SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,selected.jobId])
+  return proveArchiveCopySuccessor({projectId:p.id,request,active,newer:selected,older:latest,prior,base,archiveJob,
+   priorFrozen:priorFrozen?.payload,archiveFrozen:archiveFrozen?.payload,completedFrozen:completed?.payload,snapshot,inputs})
+ }
  return proveArchiveCopyTaskInputs({projectId:p.id,request,active,latest,prior,base,archiveJob,
   priorFrozen:priorFrozen?.payload,archiveFrozen:archiveFrozen?.payload,snapshot,inputs})
 }

@@ -1,3 +1,7 @@
+## 2026-12-07: One same-page correction after verified copy-only work
+
+A completed copy-only draft immediately after an audited archive recovery may receive one further edit to the exact same page. It proves the completed job receipt, stored frozen grant, intact structured fields and every input against the original snapshot; it neither treats the earlier copy as research nor admits any new project source. The same native preflight rejects other pages and broader operations. The real preflight was checked read-only; 70 local checks passed with one skip. Official manuscript and preview acceptance remain independent.
+
 ## 2026-12-07: Keep factual scope and numbers stable in copy-only edits
 
 Formal-report instructions now distinguish region-wide evidence from point measurements, historical records from current conditions, and public access from construction approvals. A strict copy-only revision may restate or omit, but cannot add/change numeric tokens, recognized units, signs or ranges in the public copy. This is a guard for editing scope, not semantic fact verification; new factual content needs its own review. The original late candidate with newly inserted quantities is rejected in the isolated replay; an earlier approved copy-only case remains valid. 73 local tests passed. No additional model call or published revision in this change.

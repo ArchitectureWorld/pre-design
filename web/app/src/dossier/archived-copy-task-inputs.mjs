@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from 'node:util'
 import {createHash} from 'node:crypto'
 import {deriveSourceOnlyPreview} from '../derived-source-preview.mjs'
 import {inputFingerprint} from './contract.mjs'
@@ -13,7 +14,7 @@ function correctFrozen(record,j,snapshot){
 }
 // A consumed instruction cannot be dropped by resemblance (same words or path).
 // The original frozen request, completed archive and snapshot must all agree.
-export function proveArchiveCopyTaskInputs({projectId,request,active,latest,prior,base,archiveJob,priorFrozen,archiveFrozen,snapshot,inputs}){
+export function proveArchiveCopyTaskInputs({projectId,request,active,completedDocument,latest,prior,base,archiveJob,priorFrozen,archiveFrozen,snapshot,inputs}){
  const grant=deriveSourceOnlyPreview({projectId,current:latest,prior,base,archiveJob})
  if(!grant||snapshot?.projectId!==projectId||inputs?.projectId!==projectId||
     !hash(snapshot.inputHash)||!hash(snapshot.snapshotHash)||!Array.isArray(snapshot.sources)||!Array.isArray(inputs.sources))return null
@@ -33,7 +34,7 @@ export function proveArchiveCopyTaskInputs({projectId,request,active,latest,prio
  const ids=consumed.map(j=>'job:'+j.jobId)
  if(active){
   const key='job:'+active.id
-  if(active.projectId!==projectId||active.kind!=='workflow'||!['queued','running'].includes(active.status)||
+  if(active.projectId!==projectId||active.kind!=='workflow'||(!['queued','running'].includes(active.status)&&!(active.status==='completed'&&completedDocument?.sourceDraftId===latest.id&&active.result?.workflowDraftId===completedDocument.id&&completedDocument.jobId===active.id&&completedDocument.changedItemId===request.itemId))||
      active.payload.copyOnlyRevision!==true||['baseDraftId','blockId','itemId','text'].some(k=>active.payload[k]!==request[k])||
      snapshot.sources.some(s=>s.sourceId===key)||!isInstruction(one(inputs.sources,key),{jobId:active.id,payload:active.payload},true))return null
   ids.push(key)
@@ -41,4 +42,53 @@ export function proveArchiveCopyTaskInputs({projectId,request,active,latest,prio
  if(inputFingerprint({...inputs,sources:inputs.sources.filter(x=>!ids.includes(x.sourceId))})!==snapshot.inputHash)return null
  return {draftId:latest.id,scopeSnapshot:snapshot.snapshotHash,archiveJobId:archive.jobId,priorWriterJobId:prior.jobId,
   originalInputHash:snapshot.inputHash,archiveCopyDigest:grant.documentDigest,blockId:request.blockId,itemId:request.itemId}
+}
+
+
+// A single correction to a completed, frozen copy-only operation can use the
+// same evidentiary boundary. The earlier result is not a research source.
+export function proveArchiveCopySuccessor({projectId,request,active,newer,older,prior,base,archiveJob,priorFrozen,archiveFrozen,completedFrozen,snapshot,inputs}){
+ const a=newer?.document,b=older?.document,j=newer?.payload
+ if(!a||!b||!j||![newer,older].every(x=>x.projectId===projectId&&x.jobKind==='workflow'&&x.jobStatus==='completed'&&
+    x.document.id===x.id&&x.document.version===x.version&&x.document.jobId===x.jobId)||
+    !noResearch(j)||!noResearch(request)||request.copyOnlyRevision!==true||j.copyOnlyRevision!==true||
+    a.sourceDraftId!==b.id||j.baseDraftId!==b.id||a.version!==b.version+1||
+    request.baseDraftId!==a.id||request.blockId!==j.blockId||request.itemId!==j.itemId||
+    a.changedBlockId!==j.blockId||a.changedItemId!==j.itemId||request.outlineVersion!==a.outlineVersion||
+    request.outlineInputHash!==a.inputHash||request.baseRevision!==j.baseRevision||
+    typeof request.text!=='string'||!request.text.trim()||
+    !sameExcept(a,b,['id','version','jobId','createdAt','sourceDraftId','changedBlockId','changedItemId','blocks'])||
+    !Array.isArray(a.blocks)||!Array.isArray(b.blocks)||a.blocks.length!==b.blocks.length)return null
+ for(const [i,oldBlock] of b.blocks.entries()){
+  const current=a.blocks[i]
+  if(current.id!==oldBlock.id)return null
+  if(oldBlock.id!==j.blockId){if(!isDeepStrictEqual(current,oldBlock))return null;continue}
+  if(!sameExcept(current,oldBlock,['items'])||current.items?.length!==oldBlock.items?.length||
+     !current.items?.some(item=>item.id===j.itemId))return null
+  for(const [n,item] of oldBlock.items.entries()){
+   const x=current.items[n]
+   if(x.id!==item.id)return null
+   if(item.id===j.itemId){if(!sameExcept(item,x,['title','paragraphs','points']))return null}
+   else if(!isDeepStrictEqual(item,x))return null
+  }
+ }
+ if(newer.result?.workflowDraftId!==a.id||!correctFrozen(completedFrozen,{jobId:newer.jobId,payload:j},snapshot)||
+    !completedFrozen.archivedWritingSource||completedFrozen.discussionJobId)return null
+ let filtered=inputs
+ if(active){
+  const key='job:'+active.id
+  if(active.kind!=='workflow'||active.projectId!==projectId||!['queued','running'].includes(active.status)||
+     active.payload?.copyOnlyRevision!==true||['baseDraftId','blockId','itemId','text'].some(k=>active.payload[k]!==request[k])||
+     snapshot.sources.some(x=>x.sourceId===key)||!isInstruction(one(inputs.sources,key),{jobId:active.id,payload:active.payload},true))return null
+  filtered={...inputs,sources:inputs.sources.filter(x=>x.sourceId!==key)}
+ }
+ const oldProof=proveArchiveCopyTaskInputs({projectId,request:j,
+  active:{id:newer.jobId,projectId,kind:'workflow',status:'completed',payload:j,result:newer.result},completedDocument:a,
+  latest:older,prior,base,archiveJob,priorFrozen,archiveFrozen,snapshot,inputs:filtered})
+ if(!oldProof||!isDeepStrictEqual(oldProof,completedFrozen.archivedWritingSource))return null
+ return {...oldProof,draftId:a.id,correctedJobId:newer.jobId,baseArchiveDraftId:b.id}
+}
+function sameExcept(a,b,skip){
+ const omit=x=>Object.fromEntries(Object.entries(x).filter(([k])=>!skip.includes(k)))
+ return isDeepStrictEqual(omit(a),omit(b))
 }
