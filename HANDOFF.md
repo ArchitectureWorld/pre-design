@@ -1,3 +1,7 @@
+## 2026-12-07: Index bounded large project-original photos for source-only figures
+
+The binary upload path now verifies supported original rasters up to 32 MiB through the ordinary full decode, single-frame, dimension and 40-million-pixel limits. Larger validations are serialized and bounded; overload returns a retryable error rather than silently misclassifying an eligible image. Existing records and source hashes are unchanged. Real source preflight decoded a 21,053,110-byte JPEG and made it figure-eligible without changing the file; this is not geo-registration, factual image interpretation, or approval to add a figure to a released deck.
+
 ## 2026-12-07: Preserve diagram reviews after copy recovery
 
 The read-only diagram endpoint now shares the exact recovered-copy proof and requires the immediately preceding review visual and current frozen dossier. No ordinary freshness check changes. Native case preflight verified three readable conditions and all existing edges, with no model call, write to the deck, or final approval.

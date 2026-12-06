@@ -51,6 +51,7 @@ import { createPlatformStore } from './platform-store.mjs'
 import { createJobScheduler } from './job-scheduler.mjs'
 import { validateResearchSelection, reportModelRoles, validateReportSnapshot, publicBusinessData } from './research-contract.mjs'
 import sharp from 'sharp'
+import {createBinaryRasterIndexer} from './binary-raster-index.mjs'
 import {createOutlineStore} from './outline-store.mjs'
 import {adjustmentPrompt} from './outline-planning.mjs'
 import {reportWebSourceRule,reportReadUrls} from './policy-evidence.mjs'
@@ -178,6 +179,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   await mkdir(projectsRoot, { recursive: true, mode: 0o700 })
   const root = await realpath(projectsRoot)
   const app = Fastify({ bodyLimit: 16 * 1024 * 1024, logger: false })
+  const inspectBinaryRaster=createBinaryRasterIndexer(inspectImage)
   app.addContentTypeParser('application/octet-stream', (req, stream, done) => done(null, stream))
   const chains = new Map()
   let closing = false
@@ -472,7 +474,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           if(previous.fingerprint!==fingerprint)throw fail(409,'请求编号已用于不同内容')
           return {id:previous.id,sha256:previous.sha256,filename:previous.filename,relativePath:previous.relative_path??previous.filename,processing:materialProcessing(previous.filename,previous.bytes,previous.image)}
         }
-        const image=binary?(stored.bytes<=10*1024*1024?await inspectImage(stored.path,body.filename).catch(()=>null):null):legacyImage
+        const image=binary?await inspectBinaryRaster(stored,body.filename):legacyImage
         await query('INSERT INTO materials(id,project_id,request_id,fingerprint,filename,path,sha256,bytes,image,relative_path) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',[id,p.id,body.requestId,fingerprint,body.filename,stored.path,stored.sha256,stored.bytes,image,relativePath])
         persisted=true
         await event(p.id,{type:'material-uploaded',id,filename:body.filename,relativePath})
