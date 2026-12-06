@@ -1,3 +1,7 @@
+## 2026-12-07: Explicit copy-only edits preserve native page objects
+
+The scoped draft endpoint accepts `copyOnlyRevision: true` for a current single page. It cannot be combined with whole-presentation or research execution. Scope is checked both in the author prompt and after normalization: only title and body copy/points may change. Tables, charts, images, diagrams, presentation, evidence indexes and metadata must match; no internal notes may be inserted. The precise loss of a native table in an actual scoped writer output was rejected by the new check, while a blind title-only control passed. 48 local tests and 2 live negative route checks passed. No previous draft or preview is overwritten; no new published result is claimed.
+
 ## 2026-12-07: Resume untouched tasks after an authenticated scope rereview
 
 A scope-format retry that actually saved a passing review may now unlock only never-attempted dependencies in the same validated lineage. It requires the original candidate and independent scope receipt, matching attempt, scope and candidate hashes, unchanged frozen policy and plan, and verified approval of every prerequisite. A scoped limited pass is carried as such; no findings or restrictions are upgraded. A read-only real-state check found three first-ready tasks and rejected three mismatched requests. Existing regressions: 30 passed, 5 skipped. Current platform acceptance stopped at the unchanged plan-identity guard because a historical test was created under a different research skill hash; no repeat run was queued or declared passing.

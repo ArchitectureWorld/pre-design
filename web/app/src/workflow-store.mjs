@@ -1,3 +1,4 @@
+import {preservesCopyOnlyPage} from './copy-only-revision.mjs'
 import {publishedSectionResearch} from './published-section-research.mjs'
 import {imageEditTargets,imageRevisionPrompt,applyImageEdits} from './workflow-image-revision.mjs'
 import {acquirePresentationWebFigure} from './layout-library/presentation-image-sources.mjs'
@@ -253,6 +254,7 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
    researchPlan:job.payload.researchPlan,sectionHandoff:job.sectionHandoff,requireSectionHandoff:job.payload.sectionAgents,
    existingResearchFindings:job.payload.inheritedResearch?.findings,existingResearchReviewed:job.payload.inheritedResearch?.reviewStatus==='approved',
    policyResearch:job.payload.policyResearch,publicResearch:job.payload.publicResearch,automaticPublicResearch:job.payload.automaticPublicResearch,deepReport:job.payload.deepReport,requireDecisionLedger:job.payload.reportSkillHash===reportSkillHash&&!!job.payload.generatePresentation,policySections:job.payload.policySections,policyRequested:job.payload.policyRequested,publicEvidence:job.payload.publicEvidence,webReads})
+  if(job.payload.copyOnlyRevision&&!preservesCopyOnlyPage(previous,normalized,blockId,itemId))throw workflowError('正文校订改变了原有表格、图件、版式、来源或备注；本轮不保存。')
   if(job.payload.approvedSourceJobId)assertProjectSourceMedia(normalized.blocks.flatMap(workflowBlockItems).map(item=>({item})),job.sourceOnlyPhotoIds)
   return normalized
  }
