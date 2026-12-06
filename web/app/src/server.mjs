@@ -1,3 +1,4 @@
+import {deriveStrictCopyPreview} from './strict-copy-preview.mjs'
 import {registerEngineeringPreview,engineeringPreviewAvailable} from './workflow-engineering-preview.mjs';
 import {registerDraftGraphRoute} from './workflow-draft-graph-route.mjs'
 import {renderDraftGraphs} from './workflow-draft-graph-render.mjs'
@@ -1834,7 +1835,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     const compareCharts=z.object({sourceVisualId:idSchema,display:z.literal('range').optional(),unitAssumed:z.literal(true).optional(),pageIds:z.array(z.string().min(1).max(150)).min(1).max(8).refine(ids=>new Set(ids).size===ids.length),bindingRevision:z.number().int().nonnegative()}).strict().refine(opts=>!opts.unitAssumed||opts.display==='range','仅区间图可声明原表单位待核。')
     const focusFigures=z.object({sourceVisualId:idSchema,pageIds:z.array(z.string().min(1).max(150)).min(1).max(4).refine(ids=>new Set(ids).size===ids.length),bindingRevision:z.number().int().nonnegative()}).strict()
     const formalPair=z.object({sourceVisualId:idSchema,pageId:z.string().min(1).max(150),bindingRevision:z.number().int().nonnegative(),expectedItemDigest:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
-    const body=base.extend({draftId:idSchema,pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional()}).strict().refine(value=>[value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
+    const body=base.extend({draftId:idSchema,pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional(),copyRefresh:formalPair.extend({fitMeasuredClaim:z.literal(true).optional()}).optional()}).strict().refine(value=>[value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair,value.copyRefresh].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
     return serial(`enqueue:${p.id}`,async()=>{
       if((await query("SELECT id FROM jobs WHERE project_id=$1 AND status IN ('queued','running','cancelling') LIMIT 1",[p.id])).length)
         throw Object.assign(fail(409,'项目任务正在执行，请结束后预览。'),{code:'WORKFLOW_BUSY'})
@@ -1847,7 +1848,17 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         if(!draft)throw fail(404,'找不到此项目的初稿。')
         const revisionSource=body.pairMedia??body.compareCharts??body.focusFigures??body.formalPair
         let derivedSource
-        if(!draft.document.sourceOnlyResearchJobId&&(!revisionSource||body.formalPair)&&draft.payload?.archivedCarry?.mode==='formal-focus'){
+        if(body.copyRefresh){
+          const prior=await getReviewedDraft(draft.document.sourceDraftId)
+          const researchId=prior?.document.sourceOnlyResearchJobId
+          if(researchId){
+            const [research]=await query('SELECT id,project_id AS "projectId",kind,status,payload FROM jobs WHERE project_id=$1 AND id=$2',[p.id,researchId])
+            const [frozen]=await query('SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,draft.jobId])
+            derivedSource=deriveStrictCopyPreview({projectId:p.id,current:draft,prior,research,frozen:frozen?.payload})
+          }
+          if(!derivedSource)throw fail(409,'未能核实本页仅改正文及原研究版本，原预览保留。')
+        }
+        if(!draft.document.sourceOnlyResearchJobId&&(!revisionSource||body.formalPair)&&!body.copyRefresh&&draft.payload?.archivedCarry?.mode==='formal-focus'){
           const prior=await getReviewedDraft(draft.document.sourceDraftId)
           const base=await getReviewedDraft(prior?.document.sourceDraftId)
           const [archiveJob]=await query('SELECT id,project_id AS "projectId",kind,status,payload FROM jobs WHERE id=$1 AND project_id=$2',[draft.payload.archivedCarry.sourceJobId,p.id])

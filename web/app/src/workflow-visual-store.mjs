@@ -1,3 +1,4 @@
+import {rebindStrictCopyPages,preservesStrictCopyPreview,fitStrictCopyClaim} from './strict-copy-preview.mjs'
 import {pairedEvidenceLayout} from './paired-evidence-preview.mjs'
 import {reflowFormalDecision,isFormalDecisionLayoutOnly} from './formal-decision-preview.mjs'
 import {focusSelectedSourceFigures} from './source-figure-focus.mjs'
@@ -120,7 +121,19 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(isRevision&&(!source||source.id!==body.baseVisualId||source.draftId!==draft.id))throw workflowError('成果或脚本版本已更新，请打开当前成果再修改。')
    if(!isRevision&&(body.pageIds||body.layout))throw workflowError('首次生成须使用整份脚本与统一版式。',400)
    let pages, bindingRevision=null,qa=null,observedBindingRevision,carry,keepExistingMedia=false,requiredVisualPageIds
-   if(body.formalPair){
+   if(body.copyRefresh){
+    if(!eligiblePreview||isRevision||!layoutLibrary||!projectPhotos||!derivedSource?.copyOnlyProof||
+       body.formalPair||body.focusFigures||body.compareCharts||body.pairMedia)
+     throw workflowError('仅可对照原项目资料复核单页正文。')
+    const cfg=await layoutLibrary.bindings(p,conn)
+    if(cfg.revision!==body.copyRefresh.bindingRevision||cfg.draftId!==null&&cfg.draftId!==draft.id)
+     throw workflowError('版式配置已变化，原预览保留。')
+    pages=rebindStrictCopyPages({source,draft,proof:derivedSource.copyOnlyProof,options:body.copyRefresh,digest:packageDigest})
+    if(!pages)throw workflowError('原成果页面、资料或结构已变化，原预览保留。')
+    assertProjectSourceMedia(pages,projectPhotos)
+    bindingRevision=cfg.revision
+    keepExistingMedia=true
+   }else if(body.formalPair){
     if(!eligiblePreview||!isRevision||!layoutLibrary||!projectPhotos||body.focusFigures||body.compareCharts||body.pairMedia)
      throw workflowError('仅可在已锁定的项目原图审阅稿上试排。')
     const cfg=await layoutLibrary.bindings(p,conn)
@@ -343,6 +356,8 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(body.applyHierarchyNumbering&&numberedPages.every((page,i)=>page.hierarchyNumber===pages[i].hierarchyNumber&&page.hierarchyChapterNumber===pages[i].hierarchyChapterNumber))
     throw workflowError('当前成果已经采用统一编号。')
    pages=numberedPages
+   if(body.copyRefresh&&!preservesStrictCopyPreview(source,pages,derivedSource.copyOnlyProof,body.copyRefresh))
+    throw workflowError('试排改变了原结构或非目标页，原预览保留。')
    if(body.formalPair&&!isFormalDecisionLayoutOnly(source.pages,pages,body.formalPair.pageId,packageDigest))
     throw workflowError('试排改变了正文或非目标页，原预览保留。')
    if(draft.clientReport?.editorial){
@@ -360,6 +375,15 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
      const qaOptions={signal,requiredVisualPageIds}
      try{qa=await verifyLayoutPages(pages,qaOptions)}
      catch(error){
+      if(body.copyRefresh){
+       const config=await layoutLibrary.bindings(p,conn)
+       if(config.revision!==body.copyRefresh.bindingRevision||config.draftId!==null&&config.draftId!==draft.id)throw error
+       const fixed=fitStrictCopyClaim(source,pages,derivedSource.copyOnlyProof,body.copyRefresh,error,config)
+       if(!fixed)throw error
+       qa=await verifyLayoutPages(fixed,qaOptions)
+       pages=fixed
+       return
+      }
       if(body.formalPair)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
