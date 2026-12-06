@@ -1,0 +1,30 @@
+--- web/worker/section-attempt-replay.mjs
++++ web/worker/section-attempt-replay.mjs
+@@ -1,3 +1,4 @@
++import {proveAbortedReview} from './aborted-review-proof.mjs'
+ import {strictFallbackProof} from './frozen-review-fallback-proof.mjs'
+ import {realpath} from 'node:fs/promises'
+ import {join,resolve} from 'node:path'
+@@ -143,6 +144,22 @@
+  }catch(error){signal?.throwIfAborted();if(error.code==='SECTION_REPLAY_UNAVAILABLE')throw error;reject('无法完整读取本项目指定尝试的原会话。')}
+ }
+ 
++export async function stoppedReviewProof(privateRoot, project, expected, policy){
++ const {attemptId,taskId,candidateHash}=expected??{}
++ if(!uuid.test(project?.id)||!uuid.test(attemptId))reject('中止审核记录的归属无效。')
++ const root=await realpath(privateRoot),sessions=join(root,project.id,'section-agents',attemptId,'dsh','sessions')
++ if(await realpath(sessions)!==sessions)reject('中止审核记录路径已变更。')
++ const route=policy?.routes?.vision
++ if(!route?.primary||!Array.isArray(route.fallbacks)||!Array.isArray(policy.models))reject('原审核模型路由不可核验。')
++ const policyRoutes=[route.primary,...route.fallbacks].map(ref=>policy.models.find(m=>m.provider===ref.provider&&m.model===ref.model))
++ if(policyRoutes.some(m=>!m))reject('原审核模型路由不可核验。')
++ const {events,transcriptHash}=await readSessionArchive(sessions,'section-review-'+attemptId,undefined,reject)
++ const raw=Buffer.from(events.map(e=>JSON.stringify(e)).join('\n'))
++ const proof=proveAbortedReview({raw,privateRoot:root,projectId:project.id,attemptId,taskId,candidateHash,policyRoutes})
++ if(!proof)reject('找不到同一候选的已中止独立审核，或存在未核验的回复。')
++ return {...proof,archiveHash:transcriptHash}
++}
++
+ export async function stoppedSectionProof(privateRoot,project,attemptId){
+  if(!uuid.test(project?.id)||!uuid.test(attemptId))reject('中止记录的归属无效。')
+  const folder=join(await realpath(privateRoot),project.id,'section-agents',attemptId,'dsh','sessions')

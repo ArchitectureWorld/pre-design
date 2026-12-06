@@ -1,0 +1,18 @@
+--- web/app/src/section-agents.mjs
++++ web/app/src/section-agents.mjs
+@@ -1863,6 +1863,15 @@
+      originalResponseHash:scoped.originalResponseHash,promptHash:digest(scopedPrompt),responseHash:digest(result.response)}}
+    }else{
+     prompt=ordinarySectionOutputProtocol(prompt,role,!!scoped,job.payload.projectSourceOnly===true&&job.payload.sectionResearchOnly===true&&!claim.outputLimitReview&&!claim.verifiedQuoteReview&&!job.payload.sectionRecovery?.authorizedReviewRevision)
++    const restart=job.payload.sectionRecovery?.stoppedReview
++    if(restart){
++      if(role!=='review'||restart.taskId!==claim.spec.id||restart.candidateHash!==claim.candidate?.candidateHash)
++        throw failure('补审必须绑定此前中止的同一候选。','SECTION_REVIEW_REPLAY_SOURCE')
++      const marker='\n任务数据：', boundary=prompt.lastIndexOf(marker)
++      if(boundary<0)throw failure('独立审核缺少原候选内容。','SECTION_REVIEW_REPLAY_SOURCE')
++      prompt=prompt.slice(0,boundary)+'\n只返回一个完整 JSON，保留完整候选证据并逐项核对。已确认项不要重述；每条异议只写最短可定位引文与一句理由。没有足够依据请明确指出，不得猜测，也不要输出长篇推理。'+prompt.slice(boundary)
++      if(digest(prompt)===restart.promptHash)throw failure('补审不得重发相同指令。','SECTION_REVIEW_REPLAY_SOURCE')
++    }
+     const amended=job.payload.sectionRecovery?.authorizedReviewRevision
+     if(role==='review'&&amended?.taskId===claim.spec.id){
+      if(amended.mode!==ARCHIVED_IDENTITY_REVISION&&amended.sourceResearchCount===1)prompt=compactOutputLimitedReview(prompt)
