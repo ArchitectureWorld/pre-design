@@ -1,9 +1,11 @@
 import {caseStudySchema} from '../report-editorial.mjs'
+import {reportResearchRefsSchema} from '../report-research-refs.mjs'
 import {resolvePageFigureAsset} from './composition-render.mjs'
 import {composeReportPage,reportTheme} from './report-layout.mjs'
 import {validateTextBlocks} from './text-blocks.mjs'
 import {tableMergeMap} from './table-structure.mjs'
 import {contrast} from './accessible-theme.mjs'
+import {layoutSelectionReceipt,pageIntentSchema} from './page-intent.mjs'
 export {contrast}
 import {createHash} from 'node:crypto'
 import {z} from 'zod'
@@ -291,8 +293,9 @@ export function resolvePage({page,globalPackage,globalOverrides,local,manual,res
   }
  }
  const layout=chooseLayout(p,item,layoutId)
+ const layoutSelection=layoutSelectionReceipt(p.designProfile,item,layout,layoutId)
  if([SCHEMA_V2,SCHEMA_V3].includes(p.schemaVersion))validateCompositionLayout(layout,theme,contrast)
- return {schemaVersion:p.schemaVersion,renderer:rendererForPackage(p),canvas:p.canvas,theme,layout,...(p.designProfile?{designProfile:p.designProfile}:{}),...(p.schemaVersion===SCHEMA_V3?Object.fromEntries(['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations','fidelityFeatures','decorativeAssets','rights'].map(k=>[k,p[k]])):{}),resourceRefs,manual:manualPatch,formats:['html'],...(platformStructuredDefault?{platformStructuredDefault:true}:{}),...(authored?{platformReportLayout:authored.type}:{})}
+ return {schemaVersion:p.schemaVersion,renderer:rendererForPackage(p),canvas:p.canvas,theme,layout,...(layoutSelection?{layoutSelection}:{}),...(p.designProfile?{designProfile:p.designProfile}:{}),...(p.schemaVersion===SCHEMA_V3?Object.fromEntries(['designSpec','compilerVersion','upstreamRevision','rendererCompatibility','validationReceipts','themeDerivations','fidelityFeatures','decorativeAssets','rights'].map(k=>[k,p[k]])):{}),resourceRefs,manual:manualPatch,formats:['html'],...(platformStructuredDefault?{platformStructuredDefault:true}:{}),...(authored?{platformReportLayout:authored.type}:{})}
 }
 export function exportReusable(page,name){
  if(!page.nativeLayout||![RENDERER,RENDERER_V2,RENDERER_V3].includes(page.nativeLayout.renderer))throw fail('请先应用原生版式后再保存为资源。',409)
@@ -314,6 +317,10 @@ export function exportReusable(page,name){
   if(!p.fidelityFeatures?.length)delete p.fidelityFeatures
   if(p.decorativeAssets?.length)p.source.limitations=['项目内容字段不复制；独立装饰资产整对象保留，裁切不是脱敏，图像内文字或业务数据不会自动清除。']
   p.designProfile.archetypes=p.designProfile.archetypes.filter(a=>a.id===p.layouts[0].archetypeId)
+  if(p.designProfile.deckPattern){
+   p.designProfile.deckPattern.archetypeOrder=p.designProfile.deckPattern.archetypeOrder.filter(id=>id===p.layouts[0].archetypeId)
+   if(!p.designProfile.deckPattern.archetypeOrder.length)delete p.designProfile.deckPattern
+  }
   const fit=p.layouts[0].contentFitRules,archetype=p.designProfile.archetypes[0]
   const reduced=archetype.capacity.images!==fit.maxImages||archetype.capacity.bodyPoints!==fit.maxBodyPoints||archetype.capacity.tableRows!==fit.maxTableRows||(archetype.capacity.textBlocks??0)!==(fit.maxTextBlocks??0)
   archetype.capacity={...(fit.maxTextBlocks!==undefined?{textBlocks:fit.maxTextBlocks}:{}),images:fit.maxImages,bodyPoints:fit.maxBodyPoints,tableRows:fit.maxTableRows}
@@ -329,7 +336,7 @@ export function exportReusable(page,name){
 }
 export function assertInstanceContent(page,{requireId=true}={}){
  if(requireId&&!page?.id||!page?.item||typeof page.item.title!=='string'||!Array.isArray(page.item.paragraphs)||!Array.isArray(page.item.points))throw fail('页面输入不完整。')
- const item=page.item,known=new Set(['id','title','paragraphs','points','evidenceIndexes','figure','figures','illustration','illustrations','table','chart','timeline','diagram','textBlocks','presentation','pageRole','caseStudy','legacy'])
+ const item=page.item,known=new Set(['id','title','paragraphs','points','evidenceIndexes','figure','figures','illustration','illustrations','table','chart','timeline','diagram','textBlocks','presentation','pageRole','pageIntent','researchRefs','caseStudy','legacy'])
  if(Object.keys(item).some(key=>!known.has(key)))throw fail('页面包含未支持的内容字段，不能在试排时静默遗漏。',409)
  if(!item.title.trim()||[...item.paragraphs,...item.points].some(t=>typeof t!=='string'||!t.trim()))throw fail('页面文字内容无效。')
  if(item.evidenceIndexes!==undefined)z.array(z.number().int().nonnegative()).max(80).parse(item.evidenceIndexes)
@@ -340,6 +347,8 @@ export function assertInstanceContent(page,{requireId=true}={}){
  if(item.illustrations!==undefined)nativeIllustrationsSchema.parse(item.illustrations)
  if(item.textBlocks!==undefined)nativeTextBlocksSchema.parse(item.textBlocks)
  if(item.caseStudy!==undefined)caseStudySchema.parse(item.caseStudy)
+ if(item.pageIntent!==undefined)pageIntentSchema.parse(item.pageIntent)
+ if(item.researchRefs!==undefined)reportResearchRefsSchema.parse(item.researchRefs)
  if(item.table!==undefined)nativeTableSchema.parse(item.table)
  if(item.chart!==undefined)nativeChartSchema.parse(item.chart)
  if(item.timeline!==undefined)nativeTimelineSchema.parse(item.timeline)

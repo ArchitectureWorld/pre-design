@@ -1,11 +1,12 @@
 import {createHash} from 'node:crypto'
 import {readFileSync} from 'node:fs'
 import {z} from 'zod'
+import {professionalMethodsVersion,professionalMethodsHash,professionalMethodCatalog,professionalResultRequirements,requiredResultAvailability,professionalMethodInstruction} from './dossier/professional-methods.mjs'
 const registrySource=readFileSync(new URL('./dossier/capability-registry.json',import.meta.url))
 const registry=JSON.parse(registrySource)
 const skill=readFileSync(new URL('./skills/professional-research/SKILL.md',import.meta.url),'utf8')
 const registryHash=createHash('sha256').update(registrySource).digest('hex')
-export const researchSkillHash=createHash('sha256').update(skill).update(registrySource).digest('hex')
+export const researchSkillHash=createHash('sha256').update(skill).update(registrySource).update(professionalMethodsHash).digest('hex')
 export const researchSectionTemplates=Object.freeze(registry.sections.map(section=>Object.freeze(section)))
 const roleNames=Object.keys(registry.roles)
 const professionalIds=new Set(registry.skills.filter(s=>s.family==='C').map(s=>s.id))
@@ -76,6 +77,16 @@ export function compileResearchPlan(outline){
     sectionBinding,depth,limitations:[...new Set([...(chapter.gaps??[]),...(chapter.cannotDo??[])])]}
   })
  })
+ for(const task of tasks){
+  const methodRefs=professionalMethodCatalog(task.skillIds).map(({skillId,version})=>({skillId,version}))
+  if(methodRefs.length)task.methodRefs=methodRefs
+  const requirements=professionalResultRequirements(task,tasks)
+  if(requirements.length)task.requiredResults=requirements
+  if(task.sectionBinding.roles){
+   const requiredSkills=new Set(requirements.map(r=>r.skillId))
+   task.optionalReferenceSkillIds=task.sectionBinding.roles.reference.filter(id=>professionalIds.has(id)&&!requiredSkills.has(id))
+  }
+ }
  const executionOrder=[],visiting=new Set(),visited=new Set(),selected=new Set(flow),externalDependencies=[]
  function visit(id){
   if(visiting.has(id))fail('研究章节依赖存在循环')
@@ -91,10 +102,18 @@ export function compileResearchPlan(outline){
  for(const id of ['01','02','06','03','04','05','07','08','09','10','11'].filter(id=>selected.has(id)))visit(id)
  const selectedSkills=new Set(tasks.flatMap(t=>[...t.skillIds,...Object.values(t.sectionBinding.roles??{}).flat()]))
  return {schemaVersion:'pre-design.research-plan.v1',skillHash:researchSkillHash,registryHash,registryVersion:registry.schemaVersion,
+  professionalMethodsVersion,methodCatalogHash:professionalMethodsHash,methodCatalog:professionalMethodCatalog([...selectedSkills]),
   outlineVersion:outline.version,reportOrder:[...flow],executionOrder,externalDependencies,tasks,
   skillCatalog:registry.skills.filter(s=>selectedSkills.has(s.id)).map(({id,name})=>({id,name})),
   feedback:flow.includes('03')&&flow.some(id=>['04','05'].includes(id))?[{from:['04','05'].filter(id=>flow.includes(id)),to:'03',action:'review_direction',requiresNewVersion:true}]:[],
   acceptance:'unreviewed',mode:'combined-research-and-writing'}
+}
+function validateRequiredResults(task,finding,available){
+ const missing=requiredResultAvailability(task,available).filter(result=>!result.available)
+ if(!missing.length||finding.status==='insufficient')return
+ if(finding.status==='supported'||!finding.gaps.length||!finding.conclusions.some(c=>['inference','proposal'].includes(c.kind)&&c.assumptions.length)){
+  fail('缺少本节必需的已审成果：'+missing.map(r=>r.title).join('、')+'。不得声明已完成有据比较或推荐；保留有据部分，定性设想须写明前提和缺口，不能回答时标记资料不足')
+ }
 }
 function validateReferencedConclusions(task,finding,available){
  const roles=task.sectionBinding?.roles
@@ -128,6 +147,7 @@ export function validateResearchFindings(input,plan,evidence,{upstreamFindings}=
   if(finding.status==='insufficient'&&!finding.gaps.length)fail('资料不足必须说明具体研究缺口')
   if(finding.status!=='insufficient'&&!finding.conclusions.some(c=>c.kind!=='internal_note'))fail('研究判断必须保留结论')
   if(task.depth==='blocked'&&finding.status!=='insufficient')fail('暂缓研究任务不得返回已支持结论')
+  validateRequiredResults(task,finding,upstreamFindings??findings)
   validateReferencedConclusions(task,finding,upstreamFindings??findings)
   for(const c of finding.conclusions){
    if(c.kind==='internal_note'){
@@ -151,4 +171,4 @@ export function verifiedResearchSource(source){
   Number.isSafeInteger(source.startLine)&&source.startLine>0&&Number.isSafeInteger(source.endLine)&&source.endLine>=source.startLine&&
   ['user_statement','user_requirement','user_preference','user_decision'].includes(source.informationClass)
 }
-export function researchPrompt(plan){return `${skill}\n按每个确认任务的 skillIds 选择本节实际使用的专业方法。sectionBinding.roles 登记主责、协同、既有成果引用、审核和下游制作分工。引用仅能使用已有成果。只有无专业主责或协同的登记节允许 skillIds 为空，缺少所需成果时写清缺口。资料服务、工具和审核的执行以各自收执为准。\n本轮研究编排（程序冻结，非业务验收结果）：${JSON.stringify(plan)}\n请先形成每个任务的 researchFindings，再据此写正文；只返回一次总JSON，不另行执行提交。`}
+export function researchPrompt(plan){return `${skill}\n按每个确认任务的 skillIds 选择本节实际使用的专业方法。sectionBinding.roles 登记主责、协同、既有成果引用、审核和下游制作分工。引用仅能使用已有成果。只有无专业主责或协同的登记节允许 skillIds 为空，缺少所需成果时写清缺口。资料服务、工具和审核的执行以各自收执为准。${plan.professionalMethodsVersion===professionalMethodsVersion?'\n'+professionalMethodInstruction:''}\n本轮研究编排（程序冻结，非业务验收结果）：${JSON.stringify(plan)}\n请先形成每个任务的 researchFindings，再据此写正文；只返回一次总JSON，不另行执行提交。`}

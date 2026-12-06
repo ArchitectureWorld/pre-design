@@ -4,7 +4,8 @@ import {bindObservationSources} from './reference-authority.mjs'
 import {deriveComponentDesignSpec} from './component-derived-spec.mjs'
 import {compileNativeDesignPackageV3} from './native-design-compiler.mjs'
 import {validateCoverageMap} from './reference-coverage.mjs'
-import {referencePageTypes,validateReferenceProfile} from './reference-profile.mjs'
+import {referencePageTypes,referenceStructures,validateReferenceProfile} from './reference-profile.mjs'
+import {referenceExpressionSchema} from './page-intent.mjs'
 
 const color=z.string().regex(/^#[0-9a-f]{6}$/i)
 const unit=z.number().finite().min(0).max(1)
@@ -17,11 +18,18 @@ const textShape=Object.fromEntries(kinds.map(kind=>[kind,z.object({kind:z.litera
 const element=z.discriminatedUnion('kind',[...Object.values(textShape),
  z.object({kind:z.literal('image'),rect}).strict(),z.object({kind:z.literal('panel'),rect,color,placement:z.enum(['background','over-image']).optional()}).strict()])
 const page=z.object({imageIndex:z.number().int().positive(),background:color,ink:color,photoColor:color.optional(),pageType:z.enum(referencePageTypes).optional(),elements:z.array(element).min(1).max(20),
+ structure:z.enum(referenceStructures).optional(),density:z.enum(['low','medium','high']).optional(),expression:referenceExpressionSchema.optional(),
  fontFamily:z.enum(['sans','serif']).optional()}).strict()
 const response=z.object({pages:z.array(page).min(1).max(6)}).strict()
 const invalid=message=>Object.assign(new Error(message),{code:'REFERENCE_PAGE_LAYOUT_INVALID',statusCode:409})
 
 export const pageLayoutContract='逐页复刻阶段。输入图像一张就是一个独立页面，每张图像必须独立返回一个 JSON 页，使用输入 imageIndex，顺序不影响绑定。只输出 {"pages":[{"imageIndex":1,"background":"#ffffff","ink":"#222222","photoColor":"#606a72","fontFamily":"sans","elements":[{"kind":"panel","rect":[0,0,0.4,1],"color":"#222222"},{"kind":"title","rect":[0.06,0.20,0.30,0.25],"size":94,"color":"#ffffff","backdrop":"#222222","lines":2},{"kind":"image","rect":[0.4,0,0.6,1]}]}。rect=[x,y,宽,高] 相对这一张参考页归一至0–1；贴边位置保留贴边，末端不能超出画布。元素 kind 只允许 title、heading、body、caption、label、image、panel。文字 size 是按当前页高度换算的 CSS 字号千分比（例如标题字体大小约为页高 10%，写 100），参考可见字形和字号比例，不能统一字号。优先保留首要标题、次级标题、说明和图注的明显大小与位置差；lines 可选，指原页约有多少行。rect 要留文字行盒的空间。可选 align 为 left|center|right，weight 为400|500|600|700；color 文字颜色，backdrop 为这个文字实际背后的色块或照片遮底。大面积色块、深浅纵栏、分区用 panel；图片用 image 声明真实位置，最多6张；photoColor 用参考摄影代表色，平台直接用纯色占位。建议每页6到14个元素，上限20个。不要输出参考原文、品牌、字词、路径、SVG、素材字节、来源哈希或额外字段。'
+
+export function pageLayoutContractFor(version){
+ if(version===undefined)return pageLayoutContract
+ if(version!==1)throw invalid('未知参考表达契约版本。')
+ return pageLayoutContract+'可选 pageType 表示本页用途；structure 为 single-column|equal-columns|asymmetric-columns|grid|hero|full-bleed|stacked，density 为 low|medium|high。可选 expression 只包含 relationships 数组（explanation|comparison|spatial|sequence|hierarchy|evidence|overview）和 visualPriority（text|image|data|balanced），记录图文怎样组织信息，看不清就省略，不能用几何数量猜测专业结论。'
+}
 
 export function decodePageLayouts(value,decode){
  try{return decode(value)}catch(error){
@@ -98,7 +106,7 @@ export function secondaryTextSize(layout,canvas){
  return sizes[Math.floor(sizes.length/2)]
 }
 
-export function buildPageLayouts({name,plans,inventory,preserveTypography=false,observedPlans=plans}){
+export function buildPageLayouts({name,plans,inventory,preserveTypography=false,observedPlans=plans,deckDesign}){
  if(!plans.length||plans.length>24||inventory.files.length!==1)throw invalid('逐页复刻每次仅处理一份最多24页的参考。')
  const source=inventory.files[0]
  if(plans.length!==source.pages.length||source.pages.some(p=>!plans.some(r=>sameSource(r,{pageNumber:p.pageNumber,fileSha256:source.sha256}))))throw invalid('逐页结果与已核验的参考页清单不一致。')
@@ -116,26 +124,40 @@ export function buildPageLayouts({name,plans,inventory,preserveTypography=false,
  const canvas={width:preserveTypography?Math.round(height*ratio):1600,height}
  const generated=sorted.map((plan,index)=>prototypeFor(plan,canvas,index)),prototypes=generated.map(p=>p.layout)
  const evidence=[],rules=[],archetypes=[],pages=[]
+ const familyIds=new Map((deckDesign?.families??[]).map((family,index)=>[family.id,'family-'+(index+1)]))
  for(const [index,plan] of sorted.entries()){
   const n=index+1,layout=prototypes[index],observed=observedPlans.find(source=>sameSource(source,plan))
   if(!observed)throw invalid('候选版式必须绑定真实的原页观察。')
   const facts=[{id:'page-fact-'+n,property:'background',value:observed.background}]
   if(observed.photoColor)facts.push({id:'photo-fact-'+n,property:'media-palette',value:{dominant:observed.photoColor}})
+  if(observed.expression)facts.push({id:'expression-fact-'+n,property:'expression',value:observed.expression})
   for(const f of facts){
    const eid='evidence-'+f.id
    evidence.push({id:eid,provenance:'observed',fileSha256:plan.fileSha256,pageNumber:plan.pageNumber,factId:f.id})
    if(f.property==='media-palette')rules.push({id:'rule-'+f.id,property:f.property,value:f.value,provenance:'observed',evidenceIds:[eid]})
   }
-  const type=plan.pageType??(layout.contentFitRules.maxImages?'mixed':'text'),structure='asymmetric-columns'
-  pages.push({fileSha256:plan.fileSha256,pageNumber:plan.pageNumber,pageType:type,structure,density:'medium',facts})
-  archetypes.push({id:layout.archetypeId,pageType:type,structure,density:'medium',roles:[...new Set(layout.slots.map(s=>s.role))],
+  const type=observed.pageType??(layout.contentFitRules.maxImages?'mixed':'text'),structure=observed.structure??'asymmetric-columns',density=observed.density??'medium'
+  const family=deckDesign?.families.find(f=>f.id===deckDesign.roster.find(r=>r.pageNumber===plan.pageNumber)?.familyId)
+  const expression=observed.expression??family?.expression
+  const linkedExpression=family?{...expression,familyId:familyIds.get(family.id)}:expression
+  const evidenceIds=facts.map(f=>'evidence-'+f.id)
+  if(family){
+   const familyEvidence={id:'family-expression-'+n,provenance:'inferred',dependsOn:family.sourcePages.map(page=>{
+    const sourceIndex=sorted.findIndex(p=>p.pageNumber===page)
+    if(sourceIndex<0)throw invalid('整册页面家族引用了未观察的原页。')
+    return 'evidence-page-fact-'+(sourceIndex+1)
+   })}
+   evidence.push(familyEvidence);evidenceIds.push(familyEvidence.id)
+  }
+  pages.push({fileSha256:plan.fileSha256,pageNumber:plan.pageNumber,pageType:type,structure,density,facts})
+  archetypes.push({id:layout.archetypeId,pageType:type,structure,density,...(linkedExpression?{expression:linkedExpression}:{}),roles:[...new Set(layout.slots.map(s=>s.role))],
    regions:layout.slots.map(({role,rect})=>({role,rect})),capacity:{images:layout.contentFitRules.maxImages,textBlocks:layout.contentFitRules.maxTextBlocks,bodyPoints:0,tableRows:0},
-   evidenceIds:facts.map(f=>'evidence-'+f.id)})
+   evidenceIds})
  }
  const observations=[{batchId:'page-layouts',pages}],ctx={inventory,observations}
  const profile=validateReferenceProfile({schemaVersion:'pre-design.reference-profile.v2',intent:'structure',
   designSystem:{canvas,colors:{background:first.background,ink:first.ink,accent:first.ink,muted:first.ink},typography:{fontFamily:first.fontFamily??'sans',titleSize:56,bodySize:28,captionSize:18,lineHeight:1.35},
-  spacing:{margin:.035,gutter:.025},evidenceIds:[evidence[0].id]},archetypes,evidence,rules,limitations:[{code:'approximate-measurement',evidenceIds:[]},{code:'font-substitution',evidenceIds:[]}]},ctx)
+  spacing:{margin:.035,gutter:.025},evidenceIds:[evidence[0].id]},archetypes,...(deckDesign?{deckPattern:{archetypeOrder:archetypes.map(a=>a.id)}}:{}),evidence,rules,limitations:[{code:'approximate-measurement',evidenceIds:[]},{code:'font-substitution',evidenceIds:[]}]},ctx)
  const coverageMap=validateCoverageMap({pages:pages.map((p,index)=>({fileSha256:p.fileSha256,pageNumber:p.pageNumber,archetypeId:archetypes[index].id,factIds:p.facts.map(f=>f.id)}))},profile,observations)
  const designSpec=deriveComponentDesignSpec({profile,scope:'deck',fidelity:'fidelity',context:ctx})
  const pkg=compileNativeDesignPackageV3({name,designSpec,prototypes,inventory,observations,rights:{basis:'unknown',shareAllowed:false,note:'私有参考的逐页版式候选'}})

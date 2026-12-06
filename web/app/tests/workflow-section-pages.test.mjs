@@ -192,7 +192,7 @@ test('关联研究卡以外的真实资料只能触发返修，不能绑定到�
  wrong.items[0].evidenceIndexes=[1]
  const existingResearchFindings=[{taskId:'outline-01-1',status:'supported',conclusions:[{evidenceIndexes:[0]}]}]
  const write=block=>parseWorkflowResult(JSON.stringify({reportTitle:'少潭河水库概况',blocks:[first(),block]}),context,undefined,{...options,existingResearchFindings})
- assert.throws(()=>write(wrong),error=>error.editorialFeedback?.some(row=>row.target==='outline-01-2'&&row.field==='研究依据'&&row.direction.includes('编号 0')))
+ assert.throws(()=>write(wrong),error=>error.editorialFeedback?.some(row=>row.target==='outline-01-2-item-1'&&row.field==='研究依据'&&row.direction.includes('编号 0')))
  assert.deepEqual(write(second()).blocks[1].items[0].evidenceIndexes,[0])
 })
 

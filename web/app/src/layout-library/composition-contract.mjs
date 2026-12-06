@@ -1,5 +1,6 @@
 import {z} from 'zod'
 import {nativeFigures,assertCompositionCoverage} from './composition-render.mjs'
+import {rankLayoutsByPageIntent} from './page-intent.mjs'
 export {nativeFigures,assertCompositionCoverage}
 
 export const SCHEMA_V2='pre-design.layout-package.v2'
@@ -82,5 +83,10 @@ export function chooseCompositionLayout(pkg,item,id){
  const matches=pkg.layouts.filter(layout=>{try{assertCompositionCoverage(layout,item);return true}catch{return false}})
  if(!matches.length)throw invalid('资源没有完整覆盖本页内容的适合版式，请调整分页或选择其他资源。')
  const requested=item.presentation?.archetypeId
- return matches.find(l=>l.archetypeId===requested)??matches[0]
+ if(requested){
+  const layout=matches.find(l=>l.archetypeId===requested)
+  if(!layout)throw invalid('指定页面原型无法完整承载本页内容，请调整分页或明确选择其他原型。')
+  return layout
+ }
+ return rankLayoutsByPageIntent(matches,pkg.designProfile,item.pageIntent)[0]
 }

@@ -1,6 +1,7 @@
 import {readFile} from 'node:fs/promises'
 import {z} from 'zod'
 import {acceptPageLayouts} from './reference-page-layouts.mjs'
+import {referenceExpressionSchema} from './page-intent.mjs'
 
 const upstream=new URL('./vendor/ppt_master/upstream/',import.meta.url)
 const read=path=>readFile(new URL(path,upstream),'utf8')
@@ -24,6 +25,11 @@ export const deckLearningContract=[
  deckLearningGuide,
  '只返回一个 JSON 对象：{"palette":["#ffffff","#222222"],"rhythm":"用短句描述本套页与页的密度、衔接和留白节奏","families":[{"id":"cover","composition":"图片、标题和各区的锚点关系","whitespace":"内容区外边距与需保留的空带","typography":"标题、正文和图注的相对大小、对齐与字重","imageTreatment":"本类图片的比例、贴边、裁切及纯色色值建议","sourcePages":[1]}],"roster":[{"pageNumber":1,"familyId":"cover"}]}。palette 只列 1–8 个有用途的主要颜色，按常用程度排序。所有输入原页逐一列入 roster，同类允许复用 familyId，但各页不合并；family 必须关联其实际提供的来源页；设计规律具体到本套原稿，避免泛泛称现代、简约。不要复述原文、品牌、网址、原始照片或私有路径。',
 ].join('\n\n')
+export function deckLearningContractFor(version){
+ if(version===undefined)return deckLearningContract
+ if(version!==1)throw invalid('未知参考表达契约版本。')
+ return deckLearningContract+'\n\n'+'本阶段附带真实参考图像，visualReferences 给出图像序号与原页号。未列入 visualReferences 的页仅有前序观察，不能声称本阶段重新看过原图。可在 family.expression 中记录受限的表达模式：relationships 为 explanation|comparison|spatial|sequence|hierarchy|evidence|overview 的数组，visualPriority 为 text|image|data|balanced；只表达有依据的关系，不复述原文，不确定则省略。'
+}
 export const templateDesignerContract=[
  '你是 Pre-design V14 的 Template Designer。应用已学到的整套设计规范和本批逐页观察，生成可编辑版式。参考图与观察共同决定每页构图。把观察中的文字墨迹框转换为完整可编辑区域，校准对齐和行盒，保留图与文字的依附关系；可复用规则与原页具体差异同时保留。',
  templateDesignGuide,
@@ -34,7 +40,7 @@ export const templateDesignerContract=[
 const id=z.string().regex(/^[a-z][a-z0-9-]{0,39}$/)
 const note=z.string().trim().min(2).max(370)
 const pageNumber=z.number().int().positive()
-const family=z.object({id,composition:note,whitespace:note,typography:note,imageTreatment:note,sourcePages:z.array(pageNumber).min(1).max(24)}).strict()
+const family=z.object({id,composition:note,whitespace:note,typography:note,imageTreatment:note,expression:referenceExpressionSchema.optional(),sourcePages:z.array(pageNumber).min(1).max(24)}).strict()
 const deck=z.object({palette:z.array(z.string().regex(/^#[0-9a-f]{6}$/i)).min(1).max(8),rhythm:note,
  families:z.array(family).min(1).max(24),roster:z.array(z.object({pageNumber,familyId:id}).strict()).min(1).max(24)}).strict()
 const invalid=message=>Object.assign(new Error(message),{statusCode:409,code:'REFERENCE_DECK_DESIGN_INVALID'})
@@ -49,6 +55,31 @@ export function acceptDeckDesign(raw,plans){
  for(const f of families.values())if(new Set(f.sourcePages).size!==f.sourcePages.length||f.sourcePages.some(n=>!pages.has(n)||!value.roster.some(r=>r.pageNumber===n&&r.familyId===f.id)))
   throw invalid('版式组缺少与自己的原页相符的来源。')
  return value
+}
+
+/** Keep real images in the learning phase without exceeding the existing six
+ * image budget. Shape diversity is a bounded heuristic, never a claim that
+ * every source page was directly re-viewed by the deck learner. */
+export function selectDeckLearningImages(images,plans,limit=6){
+ if(!Number.isInteger(limit)||limit<1||limit>6)throw invalid('整册学习图像预算须在1至6页之间。')
+ if(images.length<=limit)return [...images]
+ const byPage=new Map(plans.map(plan=>[plan.pageNumber,plan])),selected=new Set(),signatures=new Set()
+ for(const [index,image]of images.entries()){
+  const plan=byPage.get(image.page??1),elements=plan?.elements??[],figures=elements.filter(e=>e.kind==='image')
+  const lead=figures.reduce((a,b)=>!a||b.rect[2]*b.rect[3]>a.rect[2]*a.rect[3]?b:a,undefined)
+  const signature=JSON.stringify([plan?.pageType??'unknown',figures.length,Math.min(3,Math.floor(elements.filter(e=>e.kind!=='image'&&e.kind!=='panel').length/3)),lead?Math.round(lead.rect[2]*lead.rect[3]*3):0])
+  if(!signatures.has(signature)){selected.add(index);signatures.add(signature)}
+  if(selected.size===limit)break
+ }
+ while(selected.size<limit){
+  let next=-1,distance=-1
+  for(let i=0;i<images.length;i++)if(!selected.has(i)){
+   const nearest=Math.min(...[...selected].map(index=>Math.abs(index-i)))
+   if(nearest>distance){distance=nearest;next=i}
+  }
+  selected.add(next)
+ }
+ return [...selected].sort((a,b)=>a-b).map(index=>images[index])
 }
 
 const rgb=z.string().regex(/^#[0-9a-f]{6}$/i)

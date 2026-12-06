@@ -15,7 +15,7 @@ import {unavailableLayoutMedia} from './workflow-visual-media.mjs'
 import {groupedCases} from './report-editorial.mjs'
 import {assertSiteViewLineage} from './workflow-site-design.mjs'
 import sharp from 'sharp'
-import {pageVisualIssue} from './presentation-page-policy.mjs'
+import {pageVisualIssue,isTextLedPresentationPage} from './presentation-page-policy.mjs'
 import {hasLogicGraphic,hasVisualMedia,nativeFigures,illustrationKey,effectiveDiagramApproach,pendingWorkflowGraphics,resolvePageFigureAsset} from './layout-library/composition-render.mjs'
 import {randomUUID,createHash} from 'node:crypto'
 import {taskProgress} from './task-progress.mjs'
@@ -223,7 +223,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(draft.visualPolicy==='linked-visual-per-page-v1'){
     const invalid=pages.map(page=>({number:page.number,issue:pageVisualIssue(page.item)})).filter(page=>page.issue)
     if(invalid.length)throw workflowError('图文页存在未满足配图要求的内容：'+invalid.slice(0,6).map(p=>`第${p.number}页：${p.issue}`).join(' '))
-    requiredVisualPageIds=pages.filter(page=>page.item.presentation?.visualException!=='calculation').map(page=>page.id)
+    requiredVisualPageIds=pages.filter(page=>page.item.presentation?.visualException!=='calculation'&&!isTextLedPresentationPage(page.item)).map(page=>page.id)
    }
 
    if(body.diagramApproaches){
@@ -345,7 +345,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    report?.({stage:'checking_presentation'})
    if(bindingRevision!==null){
     await layout(async()=>{
-     const qaOptions={signal,requiredVisualPageIds}
+     const qaOptions={signal,requiredVisualPageIds:requiredVisualPageIds?.filter(id=>!isTextLedPresentationPage(pages.find(page=>page.id===id)?.item))}
      try{qa=await verifyLayoutPages(pages,qaOptions)}
      catch(error){
       if(eligiblePreview){
