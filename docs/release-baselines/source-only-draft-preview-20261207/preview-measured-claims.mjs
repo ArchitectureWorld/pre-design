@@ -1,0 +1,55 @@
+const LEGACY='pre-design-native-html-v1.0';
+const EPS=1e-5;
+const isRect=r=>r&&['x','y','w','h'].every(k=>Number.isFinite(r[k]))&&r.w>0&&r.h>0&&r.x>=0&&r.y>=0&&r.x+r.w<=1+EPS&&r.y+r.h<=1+EPS;
+const clear=c=>c&&typeof c==='object'&&Object.keys(c).length===0;
+export function measuredPreviewClaimFit(page, issue, config) {
+ const {nativeLayout:l,item}=page;
+ if(l?.renderer!==LEGACY||l.layout?.kind!=='table'||!Array.isArray(item?.table?.rows)||item.table.rows.length<2||
+    item.table.merges?.length||item.table.headerMerges?.length||item.caseStudy||item.figure||item.figures?.length||item.illustration||item.illustrations?.length||item.timeline||item.diagram||item.chart||
+    l.resourceRefs?.length||!clear(l.manual??{})&&!(Object.keys(l.manual??{}).length===1&&clear(l.manual.theme))||
+    config.global||!clear(config.globalOverrides??{})||config.local?.[page.id]||config.manual?.[page.id]||config.contentMappings?.[page.id]||
+    page.protectedLayout||page.contentMappingSource||page.illustrationPlan||Object.keys(page.nativeAssets??{}).length||
+    issue.pageId!==page.id||issue.code!=='overflow'||issue.slot!=='claim'||issue.slotId||issue.binding||
+    ![issue.clientHeight,issue.scrollHeight,issue.clientWidth,issue.scrollWidth].every(Number.isFinite)||
+    issue.clientHeight<=0||issue.clientWidth<=0||issue.scrollHeight<=issue.clientHeight+2||issue.scrollWidth>issue.clientWidth+2)return null;
+ const slots=l.layout.slots, roles=['title','claim','body','table','source'];
+ if(!Array.isArray(slots)||slots.length!==roles.length||slots.some((s,i)=>s.role!==roles[i]||!isRect(s.rect)||
+   s.binding||Math.abs(s.rect.x-slots[0].rect.x)>EPS||Math.abs(s.rect.w-slots[0].rect.w)>EPS||
+   (i>0&&s.rect.y<slots[i-1].rect.y+slots[i-1].rect.h-EPS)))return null;
+ const gain=slots[1].rect.h*(issue.scrollHeight-issue.clientHeight+6)/issue.clientHeight;
+ if(gain>.13||slots[1].rect.h+gain>.24||slots[3].rect.h-gain<.30)return null;
+ const resized=slots.map((s,i)=>i===1?{...s,rect:{...s.rect,h:s.rect.h+gain}}:
+  i===2?{...s,rect:{...s.rect,y:s.rect.y+gain}}:i===3?{...s,rect:{...s.rect,y:s.rect.y+gain,h:s.rect.h-gain}}:s);
+ if(!resized.every(s=>isRect(s.rect)))return null;
+ return {...page,nativeLayout:{...l,layout:{...l.layout,slots:resized}}};
+}
+
+// Carry fitting evidence in a private per-attempt set, never in stored authored pages.
+export async function fitMixedSourcePreview(initial,error,config,compile,verify,splitTables) {
+ let pages=initial;
+ const fitted=new Set();
+ let lastFingerprint=null;
+ for(let round=0;round<4;round++){
+  const issues=error?.pageIssues;
+  if(error?.code!=='LAYOUT_PAGE_UNFIT'||!Array.isArray(issues)||!issues.length||
+    issues.some(i=>i.code!=='overflow'||!['claim','table'].includes(i.slot)))throw error;
+  const index=new Map(pages.map(p=>[p.id,p]));
+  if(index.size!==pages.length||issues.some(i=>!index.has(i.pageId)))throw error;
+  const unique=new Set(issues.map(i=>i.pageId+'\0'+i.slot));if(unique.size!==issues.length)throw error;
+  const key=JSON.stringify(issues.map(i=>[i.pageId,i.slot,i.clientHeight,i.scrollHeight,i.clientWidth,i.scrollWidth]).sort());
+  if(key===lastFingerprint)throw error;lastFingerprint=key;
+  const tableOnly=issues.filter(i=>i.slot==='table');
+  // For a page with both issues split the table first, then measure the new lead page again.
+  const splitIds=new Set(tableOnly.map(i=>i.pageId));
+  const replacements=new Map();
+  for(const i of issues.filter(i=>i.slot==='claim'&&!splitIds.has(i.pageId))){
+   const page=measuredPreviewClaimFit(index.get(i.pageId),i,config);
+   if(!page)throw error;
+   replacements.set(i.pageId,page);fitted.add(i.pageId);
+  }
+  if(replacements.size)pages=pages.map(p=>replacements.get(p.id)??p);
+  if(tableOnly.length)pages=splitTables(pages,{code:error.code,pageIssues:tableOnly,message:error.message},config,compile,fitted);
+  try{return {pages,qa:await verify(pages)}}catch(next){error=next}
+ }
+ throw error;
+}

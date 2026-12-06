@@ -1,0 +1,20 @@
+--- a/web/app/src/workflow-visual-store.mjs
++++ b/web/app/src/workflow-visual-store.mjs
+@@ -1,6 +1,7 @@
+ import {pairedEvidenceLayout} from './paired-evidence-preview.mjs'
+ import {focusSelectedSourceFigures} from './source-figure-focus.mjs'
+-import {compilePreviewTables,verifySplitPreviewTables} from './preview-table-pagination.mjs'
++import {compilePreviewTables,splitMeasuredPreviewTables} from './preview-table-pagination.mjs'
++import {fitMixedSourcePreview} from './preview-measured-claims.mjs'
+ import {assertProjectSourceMedia,sourceOnlyPreviewOk,sourceProjectPhotoIds} from './media-gate.mjs'
+ import {fitExistingLogicPages} from './workflow-visual-fit-revision.mjs'
+ import {repairMeasuredPresentation} from './workflow-mixed-table-fit.mjs'
+@@ -347,7 +348,7 @@
+      catch(error){
+       if(eligiblePreview){
+        const config=await layoutLibrary.bindings(p,conn)
+-       const updated=await verifySplitPreviewTables(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions))
++       const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions),splitMeasuredPreviewTables)
+        pages=updated.pages
+        qa=updated.qa
+        return

@@ -1,0 +1,3 @@
+# Source-only draft and preview release witnesses
+
+Targeted patches for a compatible runtime, not a deployment or Git-based test run. Apply with exact base identities: server.mjs `ed435ac5cc68a7ce66500b38e14b8c029b85744c`; preview-table-pagination.mjs `2aa63f6f2753e486144e1ee747ae747db62642de`; workflow-visual-store.mjs `cf917a5ed21ed50fc2415f0d873bdd3a7b16d2f5`. Pure modules belong beside the runtime files. Tests are synthetic and assume an exact vendor-independent assembly. Archive recovery still runs the full draft parser; preview still verifies every rendered page. Both require original evidence and reject uncertain or externally sourced assets. No sample data or configuration is included.

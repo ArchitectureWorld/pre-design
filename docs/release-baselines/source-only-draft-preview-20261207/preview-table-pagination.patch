@@ -1,0 +1,20 @@
+--- a/web/app/src/preview-table-pagination.mjs
++++ b/web/app/src/preview-table-pagination.mjs
+@@ -53,7 +53,7 @@
+  })
+ }
+ 
+-export function splitMeasuredPreviewTables(pages,error,config,compile){
++export function splitMeasuredPreviewTables(pages,error,config,compile,fittedLegacyIds=new Set()){
+  const issues=error?.pageIssues
+  if(error?.code!=='LAYOUT_PAGE_UNFIT'||!issues?.length||
+   issues.some(i=>i.code!=='overflow'||i.slot!=='table'||i.slotId||i.binding||
+@@ -64,7 +64,7 @@
+  const changed=pages.flatMap(page=>{
+   if(!ids.has(page.id))return [page]
+   const layout=page.nativeLayout
+-  if(!hasValidPartition(pages,page)||!standalone(page.item)||bound(page,config)||!layout?.platformStructuredDefault||
++  if(!hasValidPartition(pages,page)||!standalone(page.item)||bound(page,config)||(!layout?.platformStructuredDefault&&!(fittedLegacyIds.has(page.id)&&layout?.renderer==='pre-design-native-html-v1.0'))||
+    layout.resourceRefs?.length||layout.manual?.layoutId||Object.keys(layout.manual?.theme??{}).length||
+    Object.keys(page.nativeAssets??{}).length)throw error
+   return compile(splitTable(page,pages,error),config)

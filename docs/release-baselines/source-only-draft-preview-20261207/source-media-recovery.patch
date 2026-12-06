@@ -1,0 +1,106 @@
+--- a/web/app/src/server.mjs
++++ b/web/app/src/server.mjs
+@@ -62,10 +62,11 @@
+ import {sectionContractHash,previousGapOnlyReviewContractHash,buildSectionTasks,sectionInputHash,sectionHandoff} from './section-agents.mjs'
+ import {allowsMixedFrozenSectionAmendment} from './section-source-amendment.mjs'
+ import {runSectionAgents} from './agent-activity-sections.mjs'
+-import {sourceProjectPhotoIds} from './media-gate.mjs'
++import {assertProjectSourceMedia,sourceProjectPhotoIds} from './media-gate.mjs'
+ import {readProjectSourceHandoff} from './native-handoff.mjs'
+ import {makeCopyPlan,applyCopyPlan} from './source-only-copy.mjs'
+ import {scopedEditorialPlan,applyScopedEditorial} from './source-only-editorial.mjs'
++import {planSourceOnlyMediaCheck} from './source-only-media-preflight.mjs'
+ import {createWorkflowVisualMedia} from './workflow-visual-media.mjs'
+ import {stoppedReviewSource} from './section-recovery-source.mjs'
+ import {readFrozenReviewFrame,proveFrozenReviewArchive} from './frozen-checkpoint-review.mjs'
+@@ -917,7 +918,27 @@
+               incumbent=applyScopedEditorial(scopedEditorialPlan(incumbent,feedback),priorRepair.response)
+               feedback=await check(incumbent)
+             }
+-            if(!feedback?.length)result={...archived,response:incumbent,eventCount:0}
++            if(job.payload.restoreEditorialMediaJobId){
++              if(!feedback?.length)throw fail(409,'媒体恢复需要原定点返修指令。')
++              const finished=await workers.replayWorkflow(p,job.payload.restoreEditorialMediaJobId,controller.signal)
++              if(finished.webReads?.length)throw fail(409,'原收尾稿并非只用项目资料。')
++              const plan=scopedEditorialPlan(incumbent,feedback)
++              if(plan.ids.length>6||feedback.length>16)throw fail(409,'剩余问题超出一次局部收尾的范围。')
++              const merged=applyScopedEditorial(plan,finished.response)
++              const mergedDoc=JSON.parse(merged)
++              const opts={draft:mergedDoc,photoIds:job.sourceOnlyPhotoIds,validatePage:assertProjectSourceMedia,
++                originForBlock:id=>plan.ids.includes(id)?'closing-edit':'retained'}
++              const before=planSourceOnlyMediaCheck(opts)
++              const after=planSourceOnlyMediaCheck({...opts,convertChronology:true})
++              if(before.findings.length!==1||after.findings.length||after.conversions.length!==1||
++                 before.findings[0].blockId!==after.conversions[0].blockId||
++                 before.findings[0].pagePosition!==after.conversions[0].pagePosition)
++                throw fail(409,'只恢复可逐字段验证的单页时间记录，其它素材问题仍需审查。')
++              const response=JSON.stringify(after.draft)
++              const remaining=await check(response)
++              if(remaining?.length)throw Object.assign(fail(409,'恢复后仍需公开文案审核，未保存。'),{code:'SOURCE_ONLY_EDITORIAL',editorialFeedback:remaining})
++              result={response,eventCount:0,modelCalls:0}
++            }else if(!feedback?.length)result={...archived,response:incumbent,eventCount:0}
+             else{
+               const plan=scopedEditorialPlan(incumbent,feedback)
+               if(job.payload.resumeEditorialJobId&&(plan.ids.length>6||feedback.length>16))
+@@ -1181,7 +1202,7 @@
+           }
+           if(job.kind==='workflow'){
+             workflowResponse=result.response
+-            result={eventCount:result.eventCount,...(job.payload.resumeReportJobId?{replayedFromJobId:job.payload.resumeReportJobId}:{})}
++            result={eventCount:result.eventCount,...(job.payload.restoreEditorialMediaJobId?{modelCalls:0,replayedFromJobId:job.payload.restoreEditorialMediaJobId}:{}),...(job.payload.resumeReportJobId?{replayedFromJobId:job.payload.resumeReportJobId}:{})}
+           }
+           delete result.materialReads
+           delete result.webReads
+@@ -1544,7 +1565,15 @@
+         const readiness = await workers.call(p, { operation: 'report-preflight', selection: reportSelection })
+         if (!readiness.ready) throw fail(409, readiness.blockers?.map(row => row.message).join('；') || '请先完成本章的前置步骤')
+       }
+-      const paid = kind !== 'confirm' && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
++      if(body.restoreEditorialMediaJobId){
++        requireAdmin(req)
++        const [source]=await query('SELECT policy_snapshot FROM jobs WHERE id=$1 AND project_id=$2 AND status=$3',
++          [body.restoreEditorialMediaJobId,current.id,'failed'])
++        if(!source?.policy_snapshot||source.policy_snapshot.revision!==(await platform.getPolicy()).revision)
++          throw fail(409,'原稿或当前模型策略版本不同，不能恢复。')
++        sourcePolicy=source.policy_snapshot
++      }
++      const paid = kind !== 'confirm' && !body.restoreEditorialMediaJobId && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
+       const required = kind==='workflow'&&body.sectionAgents ? (body.sectionResearchOnly?['text','vision']:['parent','text','vision']) : kind === 'page-image-design'||kind==='workflow'&&body.sitePlan?.some(point=>point.references?.length&&!point.observation) ? ['parent','vision'] : kind === 'research' ? ['parent', 'text', 'web'] : kind === 'report' ? reportModelRoles(reportSelection) : ['parent']
+       const policy = paid ? await platform.snapshotPolicy(required) : sourcePolicy??null
+       if((sourceOnlyGapRepair||body.sectionRecovery?.scopeFormatRetry||body.sectionRecovery?.archiveIdentityReplay||body.sectionRecovery?.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION||body.sectionRecovery?.frozenReview||body.sectionRecovery?.stoppedReview||body.sectionRecovery?.outputLimitReview||body.sectionRecovery?.technicalReviewRetry||body.continueUntouchedDependencies||body.sectionRecovery?.publicEvidenceRetry)&&!isDeepStrictEqual(policy,sourcePolicy))
+@@ -1626,6 +1655,20 @@
+                  y.baseDraftId!==body.baseDraftId||Number(repair.revision)!==policy.revision)
+                 throw Object.assign(fail(409,'只能复用同一原稿、同一资料的首次返修。'),{code:'SOURCE_ONLY_EDITORIAL'})
+               await dossierIntegration.store.assertLayoutSourceCurrent(current,body.resumeEditorialJobId,conn)
++              if(body.restoreEditorialMediaJobId){
++                const [last]=await query(`SELECT j.payload,j.policy_snapshot,j.error FROM jobs j WHERE j.id=$1 AND j.project_id=$2
++                  AND j.kind='workflow' AND j.status='failed' AND NOT EXISTS(SELECT 1 FROM workflow_drafts d WHERE d.job_id=j.id)`,
++                  [body.restoreEditorialMediaJobId,current.id],conn)
++                const z=last?.payload
++                if(z?.projectSourceOnly!==true||z.approvedSourceJobId!==body.approvedSourceJobId||
++                  z.repairSourceDraftJobId!==body.repairSourceDraftJobId||z.resumeEditorialJobId!==body.resumeEditorialJobId||
++                  z.inputFingerprint!==body.inputFingerprint||z.outlineVersion!==body.outlineVersion||
++                  z.baseDraftId!==body.baseDraftId||z.baseRevision!==body.baseRevision||z.generatePresentation||
++                  z.restoreEditorialMediaJobId||!isDeepStrictEqual(last.policy_snapshot,policy)||
++                  last.error!=='此版只使用同一项目已核验图片与原生数据图，不执行外部取图或生图。')
++                  throw fail(409,'原收尾稿不是同一项目的可验证媒体退回。')
++                await dossierIntegration.store.assertLayoutSourceCurrent(current,body.restoreEditorialMediaJobId,conn)
++              }
+             }
+           }
+         }
+@@ -1708,6 +1751,14 @@
+     const {sourceJobId,responseHash,...body}=base.extend({sourceJobId:idSchema,responseHash:z.string().regex(/^[0-9a-f]{64}$/u)}).strict().parse(req.body)
+     return enqueue(req,'workflow',{...body,archivedCarry:{sourceJobId,responseHash}})
+   })
++  app.post('/api/projects/:id/workflow/source-only-media-recovery',req=>{
++    requireAdmin(req)
++    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,
++      repairSourceDraftJobId:idSchema,resumeEditorialJobId:idSchema,restoreEditorialMediaJobId:idSchema}).strict().parse(req.body)
++    if(new Set([body.approvedSourceJobId,body.repairSourceDraftJobId,body.resumeEditorialJobId,body.restoreEditorialMediaJobId]).size!==4)
++      throw fail(409,'研究、原稿、首次修订、收尾须为不同回执。')
++    return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
++  })
+   app.post('/api/projects/:id/workflow/source-only-draft',req=>{
+     const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,repairSourceDraftJobId:idSchema.optional(),resumeEditorialJobId:idSchema.optional(),proofreadDraftId:idSchema.optional(),decisionLanguage:z.literal(true).optional(),internalReferenceCodes:z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{2,48}$/u)).max(16).optional(),writingBrief:z.string().trim().max(16000).optional()}).strict().refine(b=>!b.resumeEditorialJobId||!!b.repairSourceDraftJobId,'阶段续稿必须指定首次返修的原稿。').refine(b=>!(b.proofreadDraftId&&b.repairSourceDraftJobId)&&(!b.internalReferenceCodes?.length||!!b.proofreadDraftId)&&(!b.decisionLanguage||!!b.proofreadDraftId),'只能选择一个写稿来源，条件表述检查须从当前稿校对。').parse(req.body)
+     return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
