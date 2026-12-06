@@ -1,3 +1,7 @@
+## 2026-12-07: Source-only preview after formal prose recovery
+
+A current single-page prose draft can use the existing source-only review preview only after the backend proves the two direct predecessors, original reviewed research, identical evidence and unchanged non-target pages/media, and the exact zero-model archive job. The grant exists only during rendering. It does not change the saved draft, bypass permission or workflow-current checks, or approve a deck. Existing media guards still run. The official 4320 preview succeeded; 10 focused and 51 isolated workflow/renderer regressions passed. No live project details or media are committed.
+
 ## 2026-12-07: Canonical source on `main`
 
 The deployed 4320 Web source and the verified release history are consolidated here. The deployment host's local database, media, credentials, transcripts, temporary worktrees and private scenario ledger are deliberately not part of Git. The original release pointers remain recoverable in commit history. Keep verified development on `main`; record target site configuration locally and sync the code, not a live project export.

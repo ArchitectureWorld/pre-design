@@ -10,6 +10,7 @@ import {verifyPages as verifyRelationPages} from './layout-library/validation.mj
 import {frozenCitationAmendment} from './inline-citation-source.mjs'
 import {recoverCarriedSectionFormatting} from './archived-carry-revision.mjs'
 import {focusArchiveFailure,proveFocusArchive} from './archive-focus-proof.mjs'
+import {deriveSourceOnlyPreview} from './derived-source-preview.mjs'
 import {citationRepairMode} from './inline-citation-authority.mjs'
 import {readOutputLimitedReview} from './section-output-limit-retry.mjs'
 import {maxSectionRoleAttempts} from './section-research-lineage.mjs'
@@ -1834,11 +1835,21 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         throw Object.assign(fail(409,'项目任务正在执行，请结束后预览。'),{code:'WORKFLOW_BUSY'})
       return serial(p.id,async()=>{
         const [fresh]=await query('SELECT * FROM projects WHERE id=$1',[p.id]);revision(fresh,body.baseRevision)
-        const [draft]=await query('SELECT job_id FROM workflow_drafts WHERE id=$1 AND project_id=$2',[body.draftId,p.id])
+        const getReviewedDraft=async id=>id?(await query(
+          'SELECT d.id,d.version,d.project_id AS "projectId",d.job_id AS "jobId",d.document,j.kind AS "jobKind",j.status AS "jobStatus",j.payload,j.result FROM workflow_drafts d JOIN jobs j ON j.project_id=d.project_id AND j.id=d.job_id WHERE d.id=$1 AND d.project_id=$2',
+          [id,p.id]))[0]:null
+        const draft=await getReviewedDraft(body.draftId)
         if(!draft)throw fail(404,'找不到此项目的初稿。')
-        await dossierIntegration.store.assertLayoutSourceCurrent(fresh,draft.job_id)
         const revisionSource=body.pairMedia??body.compareCharts??body.focusFigures
-        const result=await workflows.generateProjectSourcePreview(fresh,{...body,...(revisionSource?{baseVisualId:revisionSource.sourceVisualId}:{})})
+        let derivedSource
+        if(!draft.document.sourceOnlyResearchJobId&&!revisionSource&&draft.payload?.archivedCarry?.mode==='formal-focus'){
+          const prior=await getReviewedDraft(draft.document.sourceDraftId)
+          const base=await getReviewedDraft(prior?.document.sourceDraftId)
+          const [archiveJob]=await query('SELECT id,project_id AS "projectId",kind,status,payload FROM jobs WHERE id=$1 AND project_id=$2',[draft.payload.archivedCarry.sourceJobId,p.id])
+          derivedSource=deriveSourceOnlyPreview({projectId:p.id,current:draft,prior,base,archiveJob})
+        }
+        await dossierIntegration.store.assertLayoutSourceCurrent(fresh,derivedSource?.archiveJobId??draft.jobId)
+        const result=await workflows.generateProjectSourcePreview(fresh,{...body,...(revisionSource?{baseVisualId:revisionSource.sourceVisualId}:{})},derivedSource)
         await event(p.id,{type:'workflow-visuals',draftId:body.draftId})
         return result
       })

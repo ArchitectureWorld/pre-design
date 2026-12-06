@@ -3,6 +3,7 @@ import {focusSelectedSourceFigures} from './source-figure-focus.mjs'
 import {compilePreviewTables,splitMeasuredPreviewTables} from './preview-table-pagination.mjs'
 import {fitMixedSourcePreview} from './preview-measured-claims.mjs'
 import {assertProjectSourceMedia,sourceOnlyPreviewOk,sourceProjectPhotoIds} from './media-gate.mjs'
+import {applyDerivedPreview} from './derived-source-preview.mjs'
 import {fitExistingLogicPages} from './workflow-visual-fit-revision.mjs'
 import {repairMeasuredPresentation} from './workflow-mixed-table-fit.mjs'
 import {reflowVisualWeights,requiredVisualsForWeightRevision} from './structured-weight.mjs'
@@ -61,7 +62,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
   return generatePages(p,body,options)
  }
 
- async function generatePages(p,body,{job,draft:pendingDraft,previous:sourceDraft,signal,report,beforeSave,assertCurrent,jobResult,reuseMediaOnly=false,resumePendingVisualMedia=false,projectSourcePreview=false}={}){
+ async function generatePages(p,body,{job,draft:pendingDraft,previous:sourceDraft,signal,report,beforeSave,assertCurrent,jobResult,reuseMediaOnly=false,resumePendingVisualMedia=false,projectSourcePreview=false,derivedSource}={}){
   const selected=job?.payload.imageEdits
   const pageId=selected?.length===1?'visual-page-'+selected[0].itemId:null
   const layoutTarget=pageId?{kind:'page',id:pageId,pageId,version:job.payload.sourceVisualId,title:selected[0].title}:undefined
@@ -80,7 +81,8 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    const prior=(await conn.query('SELECT fingerprint,result FROM workflow_visual_requests WHERE project_id=$1 AND request_id=$2',[p.id,body.requestId])).rows[0]
    if(prior){if(prior.fingerprint!==hash)throw workflowError('请求编号已用于其他成果操作。');if(transaction)await conn.query('COMMIT');return prior.result}
    if(!job&&(await conn.query("SELECT id FROM jobs WHERE project_id=$1 AND status IN ('queued','running','cancelling') LIMIT 1",[p.id])).rows.length)throw workflowError('项目任务正在执行，请结束后生成成果。')
-   const draft=job?pendingDraft:await currentDraft(p)
+   const sourceDraftNow=job?pendingDraft:await currentDraft(p)
+   const draft=projectSourcePreview&&!job?applyDerivedPreview(sourceDraftNow,derivedSource):sourceDraftNow
    const sourceJobId=job?.payload.resumeLayoutJobId
    if(sourceJobId&&!reuseMediaOnly&&!resumePendingVisualMedia)throw workflowError('续排须使用原稿已保存的图片。')
    const reuseStoredWebAssets=reuseMediaOnly||resumePendingVisualMedia
