@@ -1,4 +1,5 @@
 import {pairedEvidenceLayout} from './paired-evidence-preview.mjs'
+import {reflowFormalDecision,isFormalDecisionLayoutOnly} from './formal-decision-preview.mjs'
 import {focusSelectedSourceFigures} from './source-figure-focus.mjs'
 import {compilePreviewTables,splitMeasuredPreviewTables} from './preview-table-pagination.mjs'
 import {fitMixedSourcePreview} from './preview-measured-claims.mjs'
@@ -101,7 +102,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    signal?.throwIfAborted()
    const previous=(await conn.query('SELECT * FROM workflow_visuals WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id])).rows[0]
    const source=hydrate(previous),isRevision=!!body.baseVisualId
-   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures)throw workflowError('此稿已有排版，未创建重复预览。')
+   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures&&!body.formalPair)throw workflowError('此稿已有排版，未创建重复预览。')
    if(job?.payload.sourceVisualId&&source?.id!==job.payload.sourceVisualId)throw workflowError('批注对应的汇报版本已更新，请重新定位。')
    const noteTargets=new Map(job?.payload.noteTargets?.map(target=>[target.blockId,target]))
    const untouched=new Map(),edited=new Map(),changedMasters=new Set(),oldDays=new Map()
@@ -119,7 +120,16 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(isRevision&&(!source||source.id!==body.baseVisualId||source.draftId!==draft.id))throw workflowError('成果或脚本版本已更新，请打开当前成果再修改。')
    if(!isRevision&&(body.pageIds||body.layout))throw workflowError('首次生成须使用整份脚本与统一版式。',400)
    let pages, bindingRevision=null,qa=null,observedBindingRevision,carry,keepExistingMedia=false,requiredVisualPageIds
-   if(body.focusFigures){
+   if(body.formalPair){
+    if(!eligiblePreview||!isRevision||!layoutLibrary||!projectPhotos||body.focusFigures||body.compareCharts||body.pairMedia)
+     throw workflowError('仅可在已锁定的项目原图审阅稿上试排。')
+    const cfg=await layoutLibrary.bindings(p,conn)
+    pages=reflowFormalDecision(source,draft,cfg,body.formalPair,{digest:packageDigest,resolve:resolvePage})
+    if(!pages)throw workflowError('页面内容、版式或版本已变更；原预览保留。')
+    assertProjectSourceMedia(pages.filter(page=>page.id===body.formalPair.pageId),projectPhotos)
+    bindingRevision=cfg.revision
+    keepExistingMedia=true
+   }else if(body.focusFigures){
     if(!eligiblePreview||!isRevision||source?.reviewPreview!==true||!layoutLibrary||!source.pages?.length||body.pairMedia||body.compareCharts)
      throw workflowError('仅能调整当前待审预览中的项目原图。')
     const opts=body.focusFigures,cfg=await layoutLibrary.bindings(p,conn)
@@ -333,6 +343,8 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(body.applyHierarchyNumbering&&numberedPages.every((page,i)=>page.hierarchyNumber===pages[i].hierarchyNumber&&page.hierarchyChapterNumber===pages[i].hierarchyChapterNumber))
     throw workflowError('当前成果已经采用统一编号。')
    pages=numberedPages
+   if(body.formalPair&&!isFormalDecisionLayoutOnly(source.pages,pages,body.formalPair.pageId,packageDigest))
+    throw workflowError('试排改变了正文或非目标页，原预览保留。')
    if(draft.clientReport?.editorial){
     const byItem=new Map(pages.map(page=>[page.itemId,page]))
     for(const group of groupedCases(draft.blocks)){
@@ -348,6 +360,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
      const qaOptions={signal,requiredVisualPageIds}
      try{qa=await verifyLayoutPages(pages,qaOptions)}
      catch(error){
+      if(body.formalPair)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
        const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions),splitMeasuredPreviewTables)

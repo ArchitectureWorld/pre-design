@@ -1829,7 +1829,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     const pairMedia=z.object({sourceVisualId:idSchema,pageId:z.string().min(1).max(150),bindingRevision:z.number().int().nonnegative()}).strict()
     const compareCharts=z.object({sourceVisualId:idSchema,display:z.literal('range').optional(),unitAssumed:z.literal(true).optional(),pageIds:z.array(z.string().min(1).max(150)).min(1).max(8).refine(ids=>new Set(ids).size===ids.length),bindingRevision:z.number().int().nonnegative()}).strict().refine(opts=>!opts.unitAssumed||opts.display==='range','仅区间图可声明原表单位待核。')
     const focusFigures=z.object({sourceVisualId:idSchema,pageIds:z.array(z.string().min(1).max(150)).min(1).max(4).refine(ids=>new Set(ids).size===ids.length),bindingRevision:z.number().int().nonnegative()}).strict()
-    const body=base.extend({draftId:idSchema,pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional()}).strict().refine(value=>[value.pairMedia,value.compareCharts,value.focusFigures].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
+    const formalPair=z.object({sourceVisualId:idSchema,pageId:z.string().min(1).max(150),bindingRevision:z.number().int().nonnegative(),expectedItemDigest:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
+    const body=base.extend({draftId:idSchema,pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional()}).strict().refine(value=>[value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
     return serial(`enqueue:${p.id}`,async()=>{
       if((await query("SELECT id FROM jobs WHERE project_id=$1 AND status IN ('queued','running','cancelling') LIMIT 1",[p.id])).length)
         throw Object.assign(fail(409,'项目任务正在执行，请结束后预览。'),{code:'WORKFLOW_BUSY'})
@@ -1840,9 +1841,9 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           [id,p.id]))[0]:null
         const draft=await getReviewedDraft(body.draftId)
         if(!draft)throw fail(404,'找不到此项目的初稿。')
-        const revisionSource=body.pairMedia??body.compareCharts??body.focusFigures
+        const revisionSource=body.pairMedia??body.compareCharts??body.focusFigures??body.formalPair
         let derivedSource
-        if(!draft.document.sourceOnlyResearchJobId&&!revisionSource&&draft.payload?.archivedCarry?.mode==='formal-focus'){
+        if(!draft.document.sourceOnlyResearchJobId&&(!revisionSource||body.formalPair)&&draft.payload?.archivedCarry?.mode==='formal-focus'){
           const prior=await getReviewedDraft(draft.document.sourceDraftId)
           const base=await getReviewedDraft(prior?.document.sourceDraftId)
           const [archiveJob]=await query('SELECT id,project_id AS "projectId",kind,status,payload FROM jobs WHERE id=$1 AND project_id=$2',[draft.payload.archivedCarry.sourceJobId,p.id])

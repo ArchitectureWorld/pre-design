@@ -1,3 +1,7 @@
+## 2026-12-07: Strict single-page decision comparison preview
+
+A source-only review preview can explicitly reflow one two-paragraph focus page as a decision comparison. It must target the current review preview, draft, layout binding and exact item digest. Text, source links, other pages and media are unchanged; scope, authorization and native render QA remain required. The renderer emphasizes eligible existing lead clauses without inserting labels or changing any wording. Invalid or stale requests fail without replacing the old preview; geometry overflow does not trigger automatic collateral reflow. Local tests: 21 focused and 30 existing regressions. Official 4320 acceptance verified one negative and one successful 82-page review preview with 79 untouched content pages. No new DSH call, project data or formal delivery approval.
+
 ## 2026-12-07: Source-only preview after formal prose recovery
 
 A current single-page prose draft can use the existing source-only review preview only after the backend proves the two direct predecessors, original reviewed research, identical evidence and unchanged non-target pages/media, and the exact zero-model archive job. The grant exists only during rendering. It does not change the saved draft, bypass permission or workflow-current checks, or approve a deck. Existing media guards still run. The official 4320 preview succeeded; 10 focused and 51 isolated workflow/renderer regressions passed. No live project details or media are committed.
