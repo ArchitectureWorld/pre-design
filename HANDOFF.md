@@ -1,3 +1,7 @@
+## 2026-12-07: Keep factual scope and numbers stable in copy-only edits
+
+Formal-report instructions now distinguish region-wide evidence from point measurements, historical records from current conditions, and public access from construction approvals. A strict copy-only revision may restate or omit, but cannot add/change numeric tokens, recognized units, signs or ranges in the public copy. This is a guard for editing scope, not semantic fact verification; new factual content needs its own review. The original late candidate with newly inserted quantities is rejected in the isolated replay; an earlier approved copy-only case remains valid. 73 local tests passed. No additional model call or published revision in this change.
+
 ## 2026-12-07: Same-snapshot copy-only continuation after archived recovery
 
 An explicit single-page copy-only operation may continue after a verified archived formal-focus recovery. It re-proves the exact earlier two task-local instructions, their snapshots and adopted archive, and restores the full original input fingerprint without changing the live dossier. Any genuine new input, changed material, broader operation, wrong target or unproven history still blocks. The same proof is checked at queueing, task capture and before manuscript persistence. The archived draft and review remain intact. Verified native preflight against a real existing lineage (old blocked vs new narrowly accepted), five changed-input controls, and 65 local tests passed with one skip. New manuscript and preview acceptance are distinct.
