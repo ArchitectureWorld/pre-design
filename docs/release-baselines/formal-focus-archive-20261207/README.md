@@ -1,0 +1,5 @@
+# Verified single-page formal-focus archive recovery · 2026-12-07
+
+Adds a bounded mode to the existing administrator-only archive route. It accepts only the exact terminal format failure, latest same page and draft, frozen input and outline, byte-identical fully completed worker response, no web reads, no media change and no citation changes. Both ordinary content validation and the latest-draft write gate still run. No model call or billing reservation for the archive replay.
+
+Stage against the exact runtime server checksum in the patch generator; retain prior native recovery mode without modification. Add the verification module beside the server file. Stock application API regressions 27 passed; payload proof tests 10 passed. Verified one actual archived response restored one page with zero model calls and the same evidence/approved findings. This produces a review draft, not an approved deck or public preview. No live project key, text, media, secret or CI workflow is in this directory.
