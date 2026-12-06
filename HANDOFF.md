@@ -1,3 +1,7 @@
+## 2026-12-07: Archive recovery for a strict copy-only reply
+
+A dedicated administrator-only selector can recover exactly one completed, digest-verified fenced JSON reply when a copy-only job failed on its transport wrapper. It re-proves the frozen same-page inputs, rejects alternate or added sources and validates through the normal writing and copy-only gates. One conservative, explicitly matched editorial alias keeps a stated two-candidate relationship and replaces a slide-meta subject; the receipt records it. Official acceptance: wrong digest declined, the valid response created one new draft with exact evidence, untouched non-target items and no new model calls or reservations. 76 local tests passed, one skipped. No new publication approval.
+
 ## 2026-12-07: One same-page correction after verified copy-only work
 
 A completed copy-only draft immediately after an audited archive recovery may receive one further edit to the exact same page. It proves the completed job receipt, stored frozen grant, intact structured fields and every input against the original snapshot; it neither treats the earlier copy as research nor admits any new project source. The same native preflight rejects other pages and broader operations. The real preflight was checked read-only; 70 local checks passed with one skip. Official manuscript and preview acceptance remain independent.

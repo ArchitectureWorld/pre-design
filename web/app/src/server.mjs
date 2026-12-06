@@ -1,3 +1,4 @@
+import {extractCopyOnlyEnvelope} from './archived-copy-only-envelope.mjs'
 import {deriveStrictCopyPreview} from './strict-copy-preview.mjs'
 import {registerEngineeringPreview,engineeringPreviewAvailable} from './workflow-engineering-preview.mjs';
 import {registerDraftGraphRoute} from './workflow-draft-graph-route.mjs'
@@ -604,18 +605,19 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     review:'review',
   }
   async function carriedArchiveSource(p,selector,c=db){
-    const focus=selector.mode==='formal-focus'
+    const copy=selector.mode==='copy-only-envelope',focus=selector.mode==='formal-focus'||copy
     const [old]=await query(`SELECT j.id,j.payload,j.policy_snapshot,base.document base_draft
       FROM jobs j JOIN workflow_drafts base ON base.project_id=j.project_id AND base.id::text=j.payload->>'baseDraftId'
       WHERE j.project_id=$1 AND j.id=$2 AND j.kind='workflow' AND j.status='failed'
        AND j.error=$3
        AND NOT EXISTS(SELECT 1 FROM workflow_drafts d WHERE d.project_id=j.project_id AND d.job_id=j.id)
-       AND (NOT $4::boolean OR base.version=(SELECT max(current.version) FROM workflow_drafts current WHERE current.project_id=j.project_id))`,[p.id,selector.sourceJobId,focus?focusArchiveFailure:'模型未返回有效的阶段稿结构；原稿保留，请重试。',focus],c)
+       AND (NOT $4::boolean OR base.version=(SELECT max(current.version) FROM workflow_drafts current WHERE current.project_id=j.project_id))`,[p.id,selector.sourceJobId,focus&&!copy?focusArchiveFailure:'模型未返回有效的阶段稿结构；原稿保留，请重试。',focus],c)
     const x=old?.payload
     if(!x||(focus?(!x.itemId||!x.deepReport||!x.sectionPages||x.carryConfirmedOutline||x.noteTargets||x.imageEdits||x.allowAssumptions||x.policyResearch||x.approvedSourceJobId):(!x.carryConfirmedOutline||!x.carryOutlineEvidence||x.itemId))||!x.blockId||!x.baseDraftId||x.sectionAgents||
       x.researchMatrix||x.publicResearch||x.generatePresentation||x.archivedCarry||typeof x.text!=='string'||!x.text.trim())
       throw Object.assign(fail(409,'未找到可无损恢复的原节修订。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
-    await dossierIntegration.store.assertLayoutSourceCurrent(p,old.id,c)
+    if(copy&&x.copyOnlyRevision!==true)throw fail(409,'原回执不是仅正文校订。')
+    await dossierIntegration.store.assertLayoutSourceCurrent(p,old.id,c,{copyEnvelope:copy})
     return old
   }
   async function readCarriedArchiveResponse(p,selector,old,signal){
@@ -624,6 +626,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
        !Array.isArray(archived.webReads)||archived.webReads.length)
       throw Object.assign(fail(409,'原节回执或来源范围已发生变化。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
     const block=old.base_draft.blocks.find(b=>b.id===old.payload.blockId)
+    if(selector.mode==='copy-only-envelope')return extractCopyOnlyEnvelope({response:archived.response,expectedHash:selector.responseHash,blockId:old.payload.blockId,itemId:old.payload.itemId})
     if(selector.mode==='formal-focus')return proveFocusArchive({readResult:archived,expectedHash:selector.responseHash,originalBlock:block,blockId:old.payload.blockId,itemId:old.payload.itemId})
     return recoverCarriedSectionFormatting(archived.response,block)
   }
@@ -677,26 +680,28 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         activity.report({stage:'preparing'})
         if(job.kind==='workflow'&&job.payload.archivedCarry){
           const selector=job.payload.archivedCarry,old=await carriedArchiveSource(p,selector)
+          const copy=selector.mode==='copy-only-envelope'
           revision(p,job.payload.baseRevision)
           if(old.payload.inputFingerprint!==job.payload.inputFingerprint||
              !isDeepStrictEqual(old.payload.carryOutlineEvidence,job.payload.carryOutlineEvidence)||
-             selector.mode==='formal-focus'&&(job.payload.itemId!==old.payload.itemId||job.payload.blockId!==old.payload.blockId||job.payload.baseDraftId!==old.payload.baseDraftId))
+             (copy||selector.mode==='formal-focus')&&(job.payload.itemId!==old.payload.itemId||job.payload.blockId!==old.payload.blockId||job.payload.baseDraftId!==old.payload.baseDraftId))
             throw Object.assign(fail(409,'原节修订或当前大纲已变化。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
-          const response=await readCarriedArchiveResponse(p,selector,old,controller.signal)
+          const receipt=await readCarriedArchiveResponse(p,selector,old,controller.signal)
+          const response=copy?receipt.response:receipt
           await event(p.id,{type:'task-running',id:job.id})
           activity.report({stage:'finalizing'})
           await activity.close()
           await serial(`workflow-finalize:${job.id}`,()=>serial(`dossier-finalize:${p.id}`,async()=>{
             controller.signal.throwIfAborted()
-            await dossierIntegration.store.assertLayoutSourceCurrent(p,old.id)
+            await dossierIntegration.store.assertLayoutSourceCurrent(p,old.id,db,{copyEnvelope:copy})
             const outline=await outlines.current(p)
-            if(selector.mode==='formal-focus'){
+            if(copy||selector.mode==='formal-focus'){
               if(outline.status!=='confirmed'||workflowFingerprint(outline)!==old.payload.inputFingerprint||
                  (await workflows.checkWriting(p,outline,job,response,[],{signal:controller.signal}))?.length)
                 throw Object.assign(fail(409,'回读样页仍未达到普通写稿检查。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
             }
             const saved=await workflows.save(p,outline,job,response,[])
-            const result={response:'已无损承接原节修订，当前稿仍待审阅。',workflowDraftId:saved.id,workflowVersion:saved.version,archivedCarrySourceJobId:old.id,archiveResponseHash:selector.responseHash,modelCalls:0}
+            const result={response:'已无损承接原节修订，当前稿仍待审阅。',workflowDraftId:saved.id,workflowVersion:saved.version,archivedCarrySourceJobId:old.id,archiveResponseHash:selector.responseHash,modelCalls:0,...(copy?{archiveEditorialEdits:receipt.edits}:{})}
             await query("UPDATE jobs SET status='completed',result=$2,finished_at=now(),progress=$3 WHERE id=$1 AND status='running'",
              [job.id,result,taskProgress('completed')])
           }))
@@ -1439,14 +1444,14 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const source=await carriedArchiveSource(current,body.archivedCarry), orig=source.payload
           if(orig.baseRevision!==body.baseRevision||orig.outlineVersion!==outline.version||orig.inputFingerprint!==workflowFingerprint(outline))
             throw Object.assign(fail(409,'原节回执不属于当前确认范围。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
-          const focus=body.archivedCarry.mode==='formal-focus'
-          const scoped={baseDraftId:orig.baseDraftId,blockId:orig.blockId,text:orig.text,outlineVersion:orig.outlineVersion,...(focus?{itemId:orig.itemId}:{carryConfirmedOutline:true})}
+          const copy=body.archivedCarry.mode==='copy-only-envelope',focus=body.archivedCarry.mode==='formal-focus'||copy
+          const scoped={baseDraftId:orig.baseDraftId,blockId:orig.blockId,text:orig.text,outlineVersion:orig.outlineVersion,...(focus?{itemId:orig.itemId,...(copy?{copyOnlyRevision:true}:{})}:{carryConfirmedOutline:true})}
           const prepared=await workflows.prepare(current,outline,scoped)
           if(!isDeepStrictEqual(prepared.carryOutlineEvidence,orig.carryOutlineEvidence)||
              prepared.reportSkillHash!==orig.reportSkillHash||!isDeepStrictEqual(prepared.publicEvidence,orig.publicEvidence))
             throw Object.assign(fail(409,'原节回执与当前证据或写稿要求不一致。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
           await readCarriedArchiveResponse(current,body.archivedCarry,source)
-          body={...body,...prepared,blockId:orig.blockId,outlineVersion:orig.outlineVersion,...(focus?{itemId:orig.itemId}:{carryConfirmedOutline:true})}
+          body={...body,...prepared,blockId:orig.blockId,outlineVersion:orig.outlineVersion,...(focus?{itemId:orig.itemId,...(copy?{copyOnlyRevision:true}:{})}:{carryConfirmedOutline:true})}
           sourcePolicy=source.policy_snapshot
         }else body={...body,...await workflows.prepare(current,outline,body),...(outline.planning?.source?{planningSource:outline.planning.source}:{})}
         if(body.sectionAgents)body.sectionContractHash=sectionContractHash
@@ -1689,7 +1694,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             }
           }
         }
-        else if(body.archivedCarry||body.resumeLayoutJobId||body.sectionRecovery)await dossierIntegration.store.assertLayoutSourceCurrent(current,body.archivedCarry?.sourceJobId??body.resumeLayoutJobId??body.sectionRecovery.jobId,conn)
+        else if(body.archivedCarry||body.resumeLayoutJobId||body.sectionRecovery)await dossierIntegration.store.assertLayoutSourceCurrent(current,body.archivedCarry?.sourceJobId??body.resumeLayoutJobId??body.sectionRecovery.jobId,conn,{copyEnvelope:body.archivedCarry?.mode==='copy-only-envelope'})
         else if(kind==='workflow'){
           const retry=await dossierIntegration.store.assertWorkflowInputsCurrent(current,body,conn,
             ()=>matchingSectionInstructionRetry(conn,current.id,body,policy))
@@ -1765,7 +1770,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   })
   app.post('/api/projects/:id/workflow/draft/recover-carry',req=>{
     requireAdmin(req)
-    const {sourceJobId,responseHash,mode,...body}=base.extend({sourceJobId:idSchema,mode:z.literal('formal-focus').optional(),responseHash:z.string().regex(/^[0-9a-f]{64}$/u)}).strict().parse(req.body)
+    const {sourceJobId,responseHash,mode,...body}=base.extend({sourceJobId:idSchema,mode:z.enum(['formal-focus','copy-only-envelope']).optional(),responseHash:z.string().regex(/^[0-9a-f]{64}$/u)}).strict().parse(req.body)
     return enqueue(req,'workflow',{...body,archivedCarry:{sourceJobId,responseHash,...(mode?{mode}:{})}})
   })
   app.post('/api/projects/:id/workflow/source-only-media-recovery',req=>{

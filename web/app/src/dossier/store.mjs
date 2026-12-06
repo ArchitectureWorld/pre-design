@@ -200,7 +200,7 @@ async function completedScopedWriter(c,p,request,snapshot,inputs,activeJobId){
   task:{id:proof.task_id,projectId:p.id,jobId:proof.job_id,payload:proof.archived}});
 }
 
-async function archivedCopyContext(c,p,request,snapshot,inputs,activeJobId){
+async function archivedCopyContext(c,p,request,snapshot,inputs,activeJobId,allowFailedArchive=false){
  if(!snapshot||request?.copyOnlyRevision!==true||!request.baseDraftId)return null
  const queryDraft=async id=>id?(await rows(c,`SELECT d.id,d.version,d.project_id AS "projectId",d.job_id AS "jobId",
   d.document,j.kind AS "jobKind",j.status AS "jobStatus",j.payload,j.result
@@ -221,20 +221,20 @@ async function archivedCopyContext(c,p,request,snapshot,inputs,activeJobId){
  if(!archiveJob)return null
  const [priorFrozen]=await rows(c,'SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,prior.jobId])
  const [archiveFrozen]=await rows(c,'SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,archiveJob.id])
- const [active]=activeJobId?await rows(c,'SELECT id,project_id AS "projectId",kind,status,payload FROM jobs WHERE project_id=$1 AND id=$2',[p.id,activeJobId]):[]
+ const [active]=activeJobId?await rows(c,'SELECT id,project_id AS "projectId",kind,status,payload,error FROM jobs WHERE project_id=$1 AND id=$2',[p.id,activeJobId]):[]
  if(activeJobId&&!active)return null
  if(retry){
   const [completed]=await rows(c,'SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,selected.jobId])
   return proveArchiveCopySuccessor({projectId:p.id,request,active,newer:selected,older:latest,prior,base,archiveJob,
-   priorFrozen:priorFrozen?.payload,archiveFrozen:archiveFrozen?.payload,completedFrozen:completed?.payload,snapshot,inputs})
+   priorFrozen:priorFrozen?.payload,archiveFrozen:archiveFrozen?.payload,completedFrozen:completed?.payload,snapshot,inputs,allowFailedArchive})
  }
  return proveArchiveCopyTaskInputs({projectId:p.id,request,active,latest,prior,base,archiveJob,
   priorFrozen:priorFrozen?.payload,archiveFrozen:archiveFrozen?.payload,snapshot,inputs})
 }
 
-async function verifyArchivedCopyGrant(c,p,jobId,grant,snapshot,inputs){
+async function verifyArchivedCopyGrant(c,p,jobId,grant,snapshot,inputs,allowFailedArchive=false){
  const [row]=jobId?await rows(c,'SELECT payload FROM jobs WHERE project_id=$1 AND id=$2',[p.id,jobId]):[]
- const result=row&&await archivedCopyContext(c,p,row.payload,snapshot,inputs,jobId)
+ const result=row&&await archivedCopyContext(c,p,row.payload,snapshot,inputs,jobId,allowFailedArchive)
  return !!result&&digest(result)===digest(grant)
 }
 async function taskDossier(c,p,job){
@@ -507,8 +507,16 @@ export async function createDossierStore(db){
    }
    throw problem('PENDING_INPUTS',workflowPendingMessage)
   },
-  async assertLayoutSourceCurrent(p,sourceJobId,c=db){
-   await currentFrozenWorkflow(c,p,sourceJobId,await head(c,p.id))
+  async assertLayoutSourceCurrent(p,sourceJobId,c=db,{copyEnvelope=false}={}){
+   const snapshot=await head(c,p.id)
+   if(copyEnvelope){
+    const [frozen]=await rows(c,'SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,sourceJobId])
+    const inputs=await readInputs(c,p)
+    requireThat(frozen?.payload?.archivedWritingSource&&await verifyArchivedCopyGrant(c,p,sourceJobId,frozen.payload.archivedWritingSource,snapshot,inputs,true),
+      'TASK_STALE','原校订的冻结资料、任务或稿件已变化。')
+    return
+   }
+   await currentFrozenWorkflow(c,p,sourceJobId,snapshot)
   },
   async freezeForJob(p,job){
    if(!['chat','outline','workflow'].includes(job.kind))return null;

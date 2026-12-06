@@ -47,7 +47,7 @@ export function proveArchiveCopyTaskInputs({projectId,request,active,completedDo
 
 // A single correction to a completed, frozen copy-only operation can use the
 // same evidentiary boundary. The earlier result is not a research source.
-export function proveArchiveCopySuccessor({projectId,request,active,newer,older,prior,base,archiveJob,priorFrozen,archiveFrozen,completedFrozen,snapshot,inputs}){
+export function proveArchiveCopySuccessor({projectId,request,active,newer,older,prior,base,archiveJob,priorFrozen,archiveFrozen,completedFrozen,snapshot,inputs,allowFailedArchive=false}){
  const a=newer?.document,b=older?.document,j=newer?.payload
  if(!a||!b||!j||![newer,older].every(x=>x.projectId===projectId&&x.jobKind==='workflow'&&x.jobStatus==='completed'&&
     x.document.id===x.id&&x.document.version===x.version&&x.document.jobId===x.jobId)||
@@ -77,7 +77,7 @@ export function proveArchiveCopySuccessor({projectId,request,active,newer,older,
  let filtered=inputs
  if(active){
   const key='job:'+active.id
-  if(active.kind!=='workflow'||active.projectId!==projectId||!['queued','running'].includes(active.status)||
+  if(active.kind!=='workflow'||active.projectId!==projectId||(!['queued','running'].includes(active.status)&&!(allowFailedArchive&&active.status==='failed'&&active.error==='模型未返回有效的阶段稿结构；原稿保留，请重试。'))||
      active.payload?.copyOnlyRevision!==true||['baseDraftId','blockId','itemId','text'].some(k=>active.payload[k]!==request[k])||
      snapshot.sources.some(x=>x.sourceId===key)||!isInstruction(one(inputs.sources,key),{jobId:active.id,payload:active.payload},true))return null
   filtered={...inputs,sources:inputs.sources.filter(x=>x.sourceId!==key)}
