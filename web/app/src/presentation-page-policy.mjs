@@ -1,4 +1,6 @@
 import {nativeFigures,workflowIllustrations,visibleCaption} from './layout-library/composition-render.mjs'
+import {isQualitativePresentationTable} from './layout-library/table-structure.mjs'
+export {isQualitativePresentationTable}
 
 const clean=value=>String(value??'').normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu,'').toLowerCase()
 const generic=new Set(['方案','规划','分析','研究','项目','空间','图示','示意图','效果图','现状','可视化','场地'])
@@ -38,19 +40,6 @@ export function isTextLedPresentationPage(item){
  if(item.figure||item.illustration||item.chart||item.diagram||item.timeline||item.table||item.figures?.length||item.illustrations?.length)return false
  return [...(item.paragraphs??[]),...(item.points??[]),...(item.textBlocks??[]).map(block=>block.text)]
   .some(text=>typeof text==='string'&&text.trim())
-}
-
-// Source authority is checked by resolveQualitativeReportVisual before saving.
-// Downstream visual consumers share this shape check and the frozen refs; a
-// model flag alone is never sufficient to make an arbitrary table eligible.
-export function isQualitativePresentationTable(item){
- const basis=item?.presentation?.qualitativeBasis,refs=item?.researchRefs,table=item?.table
- return !!(basis?.version===1&&basis.kind==='comparison'&&item.pageRole!=='transition'
-  &&!item.figure&&!item.figures?.length&&!item.chart&&!item.timeline&&!item.diagram
-  &&Array.isArray(refs)&&refs.length&&refs.every(ref=>/^[a-f0-9]{64}$/u.test(ref.findingHash??'')&&Array.isArray(ref.conclusionIndexes)&&ref.conclusionIndexes.length)
-  &&table?.columns?.length===2&&table.columns[0]==='拟议方向与条件判断'&&table.columns[1]==='成立前提'
-  &&Array.isArray(table.rows)&&table.rows.length>=2&&table.rows.length===refs.reduce((count,ref)=>count+ref.conclusionIndexes.length,0)
-  &&table.rows.every(row=>Array.isArray(row)&&row.length===2&&row.every(cell=>typeof cell==='string'&&cell.trim())))
 }
 
 // Only enforce this editorial rule on incoming designs. Archived assets still open.

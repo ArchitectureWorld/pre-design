@@ -329,7 +329,12 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
     const id=itemId??(pageIds?item.id:undefined)??`${target.id}-item-${index+1}`
     const itemResearchRefs=resolveReportResearchRefs(item.researchRefs,referenceContext)
     if(itemResearchRefs)item={...item,researchRefs:itemResearchRefs}
-    item=resolveQualitativeReportVisual(item,referenceContext)
+    try{item=resolveQualitativeReportVisual(item,referenceContext)}catch(error){
+     if(error.code!=='WORKFLOW_INVALID')throw error
+     editorialFeedback.push({target:id,field:'定性图件',category:'page-visual',instruction:error.message+
+      ' 根据已审结论修正图件选择或对应结构；若不适合图件，移除 qualitativeBasis 及对应 table/diagram，改用完整正文、适合的文字版式和 pageIntent.visualPriority:"text"。保留全部成立前提，不自动缩写、删改结论或新增数值。'})
+     return {...item,id,evidenceIndexes:unique(item.evidenceIndexes)}
+    }
     if(requirePageVisuals){
      item=normalizeCoveredCalculationException(item)
      const issue=pageVisualIssue(item)??(item.diagram?.visualApproach==='illustrated'

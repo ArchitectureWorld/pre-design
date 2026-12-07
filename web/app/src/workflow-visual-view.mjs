@@ -3,6 +3,7 @@ import {renderWorkflowItem,conciseChapterHeading} from './workflow-content.mjs'
 import {generatedDiagram,pendingWorkflowGraphics} from './layout-library/composition-render.mjs'
 import {publicSurfaceText,projectPublicVisualPage} from './workflow-public-copy.mjs'
 import {researchScopeNote} from './workflow-research-delivery.mjs'
+import {isQualitativePresentationTable} from './layout-library/table-structure.mjs'
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 export const PUBLIC_COPY_VERSION='report-public-copy-v1'
 function usesPublicCopy(version){return version===PUBLIC_COPY_VERSION}
@@ -22,6 +23,13 @@ function hasLegacyBodySvg(html){
  return /<svg\b|<img\b[^>]*\bsrc\s*=\s*["']?data:image\/svg\+xml/i.test(body)
 }
 export const OPENING_LAYOUT_VERSION='balanced-contents-v1'
+function currentQualitativeTableCache(deck){
+ const ids=deck.pages.filter(page=>isQualitativePresentationTable(page.item)).map(page=>page.id)
+ if(!ids.length)return true
+ const html=deck.renderedHtml??'',matches=[...html.matchAll(/\bdata-visual-page="([^"]+)"/g)]
+ const fragments=new Map(matches.map((match,index)=>[match[1],html.slice(match.index,matches[index+1]?.index)]))
+ return ids.every(id=>/<table\b[^>]*\bdata-qualitative-table-version="1"/.test(fragments.get(id)??''))
+}
 function contentsBatchSizes(entries,version){
  const compact=version===OPENING_LAYOUT_VERSION&&entries.every(({title})=>/^[\p{Script=Han}A-Za-z0-9 、，·（）—-]{1,13}$/u.test(title))
  const cap=compact?10:8, total=entries.length
@@ -51,7 +59,7 @@ export function reportOpeningPages(deck){
 export function renderVisualDeck(deck){
  const scopeNote=researchScopeNote(deck.researchScope),deliveryLabel=scopeNote?'阶段成果':'汇报成果'
  const unverifiedGraphics=deck.pages.some(pendingWorkflowGraphics)
- if(deck.renderedHtml?.includes('data-visual-presentation="'+VISUAL_CONTENT_VERSION+'"')&&!unverifiedGraphics&&!/data-verified-(?:edge|node)=|data-timeline-event=|ln-evidence-backdrop/.test(deck.renderedHtml)&&!hasLegacyBodySvg(deck.renderedHtml))return deck.renderedHtml
+ if(deck.renderedHtml?.includes('data-visual-presentation="'+VISUAL_CONTENT_VERSION+'"')&&!unverifiedGraphics&&currentQualitativeTableCache(deck)&&!/data-verified-(?:edge|node)=|data-timeline-event=|ln-evidence-backdrop/.test(deck.renderedHtml)&&!hasLegacyBodySvg(deck.renderedHtml))return deck.renderedHtml
  if(deck.pages.every(p=>p.nativeLayout))return renderNativeDocument([...reportOpeningPages(deck),...(usesPublicCopy(deck.publicCopyVersion)?deck.pages.map(projectPublicVisualPage):deck.pages)],{title:reportTitle(deck.editorial?.title??deck.projectName+" · "+deliveryLabel+" V"+deck.version,deck.publicCopyVersion),visualOutput:true})
  const counts=new Map();for(const page of deck.pages)counts.set(page.blockId,(counts.get(page.blockId)??0)+1)
  const pages=deck.pages.map(page=>({...page,itemCount:counts.get(page.blockId)}))

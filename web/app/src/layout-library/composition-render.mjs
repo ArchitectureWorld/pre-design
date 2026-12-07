@@ -1,5 +1,5 @@
 import {validateTextBlocks,renderTextBlock} from './text-blocks.mjs'
-import {renderStructuredTable,renderPresentationTable,renderReadingGroups} from './table-structure.mjs'
+import {renderStructuredTable,renderPresentationTable,renderReadingGroups,isQualitativePresentationTable} from './table-structure.mjs'
 import {figureAssetKey,acceptEmbeddedFigure} from './figure-source.mjs'
 // Browser-safe rendering of declarative V2 content. No resource text becomes markup or CSS.
 export const RENDERER_V2='pre-design-native-html-v2.0'
@@ -527,7 +527,7 @@ export function renderCompositionPage(page,spec){
   if(slot.role==='claim')content=select(item.paragraphs,slot).map(text=>`<p>${page.finalVisual?alignedCopy(text,item):esc(text)}</p>`).join('')
   if(slot.role==='body')content=s.bodyPresentationVersion===1&&s.bodyPresentation==='labeled-paragraph'?select(item.points,slot).map(editorialBody).join(''):`<ul${s.columns?` style="columns:${number(s.columns,1,3)};column-gap:1.2em"`:''}>${select(item.points,slot).map(text=>`<li>${page.finalVisual?alignedCopy(text,item):esc(text)}</li>`).join('')}</ul>`
   if(slot.role==='image')content=renderFigureContent(page,slot,spec)
-  if(slot.role==='table')content=item.table?(page.finalVisual?renderPresentationTable:renderStructuredTable)(item.table,{className:[s.tableDensity==='compact'?'ln-table-compact':'',s.tableGrid?'ln-table-grid':''].filter(Boolean).join(' '),columnWidths:s.tableColumnWidths,continuationCards:page.visualWeight==='composition-continuation-cards-v1'}):'<div class="ln-missing">缺少表格内容</div>'
+  if(slot.role==='table')content=item.table?(page.finalVisual?renderPresentationTable:renderStructuredTable)(item.table,{className:[s.tableDensity==='compact'?'ln-table-compact':'',s.tableGrid?'ln-table-grid':''].filter(Boolean).join(' '),columnWidths:s.tableColumnWidths,continuationCards:page.visualWeight==='composition-continuation-cards-v1',preserveStructure:isQualitativePresentationTable(item)}):'<div class="ln-missing">缺少表格内容</div>'
   if(slot.role==='chart')content=item.chart?(page.chartPresentation===CHART_COMPARISON?printableComparisonChart(page,spec):page.chartPresentation===CHART_RANGE?renderRangeChart(page,spec):null)??chartContent(item.chart,page.finalVisual,spec.platformStructuredDefault):'<div class="ln-missing">缺少图表内容</div>'
   if(slot.role==='timeline')content=item.timeline?(page.finalVisual?(page.visualWeight==='composition-weight-v1'?structuredTimelineMarkup(item.timeline):null)??generatedDiagram(page,'timeline'):timelineContent(item.timeline)):'<div class="ln-missing">缺少时间轴内容</div>'
   if(slot.role==='diagram')content=item.diagram?(page.finalVisual?generatedDiagram(page,'diagram'):diagramContent(item.diagram)):'<div class="ln-missing">缺少关系图内容</div>'

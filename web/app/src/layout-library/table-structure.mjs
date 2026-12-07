@@ -46,6 +46,19 @@ export function expandedTableRows(table){
 
 const escapeReading=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[char])
 
+// Source authority is checked by resolveQualitativeReportVisual before saving.
+// Renderers and visual consumers share the frozen-ref/shape check here so a
+// comparison does not silently become unrelated reading cards at final export.
+export function isQualitativePresentationTable(item){
+ const basis=item?.presentation?.qualitativeBasis,refs=item?.researchRefs,table=item?.table
+ return !!(basis?.version===1&&basis.kind==='comparison'&&item.pageRole!=='transition'
+  &&!item.figure&&!item.figures?.length&&!item.chart&&!item.timeline&&!item.diagram
+  &&Array.isArray(refs)&&refs.length&&refs.every(ref=>/^[a-f0-9]{64}$/u.test(ref.findingHash??'')&&Array.isArray(ref.conclusionIndexes)&&ref.conclusionIndexes.length)
+  &&table?.columns?.length===2&&table.columns[0]==='拟议方向与条件判断'&&table.columns[1]==='成立前提'
+  &&Array.isArray(table.rows)&&table.rows.length>=2&&table.rows.length===refs.reduce((count,ref)=>count+ref.conclusionIndexes.length,0)
+  &&table.rows.every(row=>Array.isArray(row)&&row.length===2&&row.every(cell=>typeof cell==='string'&&cell.trim())))
+}
+
 export function renderReadingGroups(rows,columns,{numeric=false,continuationCards=false}={}){
  const compact=rows.length>8
  const count=rows.length===3||rows.length>=6?3:rows.length>1?2:1
@@ -63,6 +76,7 @@ export function renderPresentationTable(table,options){
  const columns=indices.map(i=>labels[i])
  const rows=expandedTableRows(table).map(row=>indices.map(i=>row[i]))
  const dense=rows.length>=4&&rows.every(row=>row.slice(1).filter(value=>value.trim()&&!/^[-—–]+$/.test(value.trim())).length>3)
- if(!dense)return renderReadingGroups(rows,columns,{continuationCards:options?.continuationCards===true})
- return columns.length===labels.length?renderStructuredTable(table,options):renderStructuredTable({columns,rows})
+ if(!dense&&options?.preserveStructure!==true)return renderReadingGroups(rows,columns,{continuationCards:options?.continuationCards===true})
+ const markup=columns.length===labels.length?renderStructuredTable(table,options):renderStructuredTable({columns,rows})
+ return options?.preserveStructure===true?markup.replace('<table','<table data-qualitative-table-version="1"'):markup
 }

@@ -5,10 +5,18 @@ import {parseWorkflowResult,workflowPrompt} from '../src/workflow-contract.mjs'
 import {compileResearchPlan} from '../src/research-matrix.mjs'
 import {researchFindingHash} from '../src/report-research-refs.mjs'
 import {isQualitativePresentationTable,pageVisualIssue} from '../src/presentation-page-policy.mjs'
-import {resolvePage} from '../src/layout-library/contract.mjs'
+import {createPackage,resolvePage} from '../src/layout-library/contract.mjs'
 import {renderNativePage} from '../src/layout-library/render.mjs'
+import {compileNativeDesignPackageV3} from '../src/layout-library/native-design-compiler.mjs'
+import {renderWorkflowItem} from '../src/workflow-content.mjs'
+import {clientReportHtml} from '../src/client-report.mjs'
+import {reportOpeningPages,renderVisualDeck} from '../src/workflow-visual-view.mjs'
+import {inspectMarkup} from '../../../scripts/scenario-publication.mjs'
 import {draft} from './fixtures/outline.mjs'
 import {compositionPackage} from './fixtures/composition.mjs'
+import {nativeDesignInput} from './fixtures/native-design-v3-fixture.mjs'
+
+const projectionFeedback=pattern=>error=>error.editorialFeedback?.some(issue=>issue.field==='定性图件'&&issue.category==='page-visual'&&pattern.test(issue.instruction))
 
 function fixture(kind='comparison'){
  const data=draft('e8221326-e03b-4b7e-8a69-2fcd23216924')
@@ -81,7 +89,7 @@ test('一个有效引用不能为任意单元格、反向关系或删掉条件�
   assert.doesNotThrow(()=>parse(manual),'复制既有受控图件仍可修订')
   if(kind==='comparison')manual.blocks[0].items[0].table.rows[0][1]='现场已经具备运营条件。'
   else [manual.blocks[0].items[0].diagram.edges[0].from,manual.blocks[0].items[0].diagram.edges[0].to]=[manual.blocks[0].items[0].diagram.edges[0].to,manual.blocks[0].items[0].diagram.edges[0].from]
-  assert.throws(()=>parse(manual),/单元格、节点和连线/u)
+  assert.throws(()=>parse(manual),projectionFeedback(/单元格、节点和连线/u))
  }
 })
 
@@ -109,14 +117,14 @@ test('事实、未审、错误版本、内部项和未知来源不能以定性�
 test('定性例外不解锁数值、真实照片、图表或时间轴，普通事实表仍须真实引文',()=>{
  for(const text of ['预计接待120人。','拟容纳两百人。','投资约五万元。','预计提升百分之十。']){
   const f=fixture();f.findings[0].conclusions[0].text=text
-  assert.throws(()=>f.parse(),/数量、比例/u)
+  assert.throws(()=>f.parse(),projectionFeedback(/数量、比例/u))
  }
  const visuals=[
   {chart:{type:'bar',categories:['驻点','活动'],series:[{name:'客流',values:[120,220]}]}},
   {timeline:{events:[{label:'启动'},{label:'开放'}]}},
   {figure:{materialId:'00000000-0000-4000-8000-000000000001',caption:'入口服务现场'}},
  ]
- for(const media of visuals){const f=fixture();Object.assign(f.first.items[0],media);assert.throws(()=>f.parse(),/真实图片、数据图表或时间轴/u)}
+ for(const media of visuals){const f=fixture();Object.assign(f.first.items[0],media);assert.throws(()=>f.parse(),projectionFeedback(/真实图片、数据图表或时间轴/u))}
  const f=fixture();delete f.first.items[0].presentation.qualitativeBasis
  f.first.items[0].table={columns:['设施','数量'],rows:[['服务点','120']]}
  assert.throws(()=>f.parse(),/实际来源依据/u)
@@ -129,5 +137,62 @@ test('写稿输入明确受控投影及容量边界，模型不重复制作图�
  assert.match(prompt,/不必重复填写图件/u)
  assert.match(prompt,/数字、比例、日期、照片/u)
  const f=fixture();f.findings[0].conclusions[0].text='拟采用入口驻点组织'.repeat(60)
- assert.throws(()=>f.parse(),/容量|结构/u)
+ assert.throws(()=>f.parse(),projectionFeedback(/容量|结构/u))
+})
+
+test('最终V1、默认V2、编译V3和文字报告均保留定性表的共同表头与逐行前提',async()=>{
+ const {parse,findings}=fixture(),item=parse().blocks[0].items[0]
+ const expected=findings.map(finding=>[finding.conclusions[0].text,finding.conclusions[0].assumptions[0]])
+ const page={id:'visual-page-qualitative-final',itemId:item.id,blockId:'outline-07-1',chapterId:'07',number:1,chapterTitle:'服务组织',sectionTitle:'入口服务组织',item}
+ const v1=resolvePage({page,globalPackage:createPackage()}),v2=resolvePage({page})
+ const input=nativeDesignInput(),prototype=input.prototypes[0],archetype=input.designSpec.profile.archetypes[0]
+ prototype.slots=structuredClone(v2.layout.slots)
+ Object.assign(prototype.contentFitRules,{maxImages:0,maxBodyPoints:0,maxTableRows:2,maxTableColumns:2})
+ archetype.roles=['title','claim','table','source'];archetype.capacity={images:0,bodyPoints:0,tableRows:2}
+ const v3=resolvePage({page,globalPackage:await compileNativeDesignPackageV3(input)})
+ assert.equal(v1.renderer,'pre-design-native-html-v1.0')
+ assert.equal(v2.renderer,'pre-design-native-html-v2.0')
+ assert.equal(v3.renderer,'pre-design-native-html-v3.0')
+ const assertTable=html=>{
+  const dom=new JSDOM(html),doc=dom.window.document
+  assert.equal(doc.querySelectorAll('table[data-qualitative-table-version="1"]').length,1)
+  assert.deepEqual([...doc.querySelectorAll('table thead th')].map(cell=>cell.textContent),item.table.columns)
+  assert.deepEqual([...doc.querySelectorAll('table tbody tr')].map(row=>[...row.querySelectorAll('td')].map(cell=>cell.textContent)),expected)
+  assert.equal(doc.querySelectorAll('[data-content-presentation="reading-groups"]').length,0)
+  dom.window.close()
+ }
+ for(const spec of [v1,v2,v3]){
+  assertTable(renderNativePage({...page,finalVisual:true},spec))
+  const deck={version:1,projectName:'入口服务',pages:[{...page,nativeLayout:spec}],evidence:[]},html=renderVisualDeck(deck)
+  assertTable(html)
+  const ids=[...reportOpeningPages(deck).map(opening=>opening.id),page.id]
+  assert.deepEqual(inspectMarkup(Buffer.from(html),deck,ids).missingVisuals,[])
+  const removed=html.replace(/<table\b[\s\S]*?<\/table>/gu,'')
+  assert.deepEqual(inspectMarkup(Buffer.from(removed),deck,ids).missingVisuals,[page.id],'有批准元数据但实际表格缺失时仍拒收')
+ }
+ assertTable(renderWorkflowItem(item,null,{visualOutput:true}))
+ assertTable(clientReportHtml({clientReport:{title:'入口服务方案'},flow:['07'],chapters:[{id:'07',title:'服务组织'}],createdAt:'2026-12-07',evidence:[],
+  blocks:[{id:page.blockId,chapterId:'07',title:'入口服务',items:[item],internalNotes:[],limitations:[]}]}))
+ const generic=structuredClone(item);delete generic.presentation.qualitativeBasis
+ for(const html of [renderNativePage({...page,item:generic,finalVisual:true},v1),renderNativePage({...page,item:generic,finalVisual:true},v2),renderWorkflowItem(generic,null,{visualOutput:true})]){
+  assert.doesNotMatch(html,/<table\b/u)
+  assert.match(html,/data-content-presentation="reading-groups"/u)
+ }
+})
+
+test('定性图件超容量进入定向返修，完整正文修复可通过且不缩写已审前提',()=>{
+ const f=fixture('dependencies'),longCondition='以入口服务与场地日常运行能够持续协调为前提。'.repeat(7)
+ f.findings[0].conclusions[0].assumptions=[longCondition]
+ assert.throws(()=>f.parse(),error=>projectionFeedback(/容量/u)(error)&&error.editorialFeedback.some(issue=>issue.target==='outline-07-1-item-1'))
+ const repaired=structuredClone(f.response),item=repaired.blocks[0].items[0]
+ delete item.presentation.qualitativeBasis
+ item.presentation={layout:'focus',note:'完整保留判断与成立条件。'}
+ item.pageIntent={purpose:'说明方案成立的完整条件',relationship:'explanation',visualPriority:'text'}
+ item.paragraphs=f.findings.flatMap(finding=>[finding.conclusions[0].text,...finding.conclusions[0].assumptions])
+ repaired.editorial.chapters[0].lead=item.paragraphs[0]
+ const saved=f.parse(repaired).blocks[0].items[0]
+ assert.ok(saved.paragraphs.includes(longCondition))
+ assert.equal(saved.table,undefined);assert.equal(saved.diagram,undefined)
+ const invalid=fixture();invalid.first.items[0].researchRefs[0].findingHash='f'.repeat(64)
+ assert.throws(()=>invalid.parse(),error=>/版本/u.test(error.message)&&!error.editorialFeedback,'来源身份错误仍是原硬边界')
 })

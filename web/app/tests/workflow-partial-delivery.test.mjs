@@ -64,3 +64,18 @@ test('workspace shows reviewed/deferred counts and does not treat a deferred tas
  assert.match(document.querySelector('[data-workflow-summary]').textContent,/已审 1 项 · 暂缓 1 项/)
  assert.doesNotMatch(document.querySelector('[data-workflow-summary]').textContent,/整套成果/)
 })
+
+test('qualitative table cache checks every actual page while unrelated archived presentations keep their cached output',()=>{
+ const base=makeDeck(),qualitative={...item,researchRefs:[{taskId:'outline-03-1',conclusionIndexes:[0,1],findingHash:'a'.repeat(64)}],
+  table:{columns:['拟议方向与条件判断','成立前提'],rows:[['拟集中服务节点。','以服务团队驻场为前提。'],['拟保持开放活动。','以日常通行相容为前提。']]},
+  presentation:{layout:'table',note:'方向及条件对照',qualitativeBasis:{version:1,kind:'comparison'}}}
+ const pages=[1,2].map(index=>{const page={...base.pages[0],id:'qualitative-cache-'+index,item:{...qualitative,id:'qualitative-item-'+index}};page.nativeLayout=resolvePage({page});return page})
+ const deck={...base,pages},html=renderVisualDeck(deck)
+ assert.equal((html.match(/<table\b[^>]*data-qualitative-table-version="1"/g)??[]).length,2)
+ const stale=html.replace(/<table\b[\s\S]*?<\/table>/,'<div class="ln-reading-groups">STALE_QUALITATIVE_CARD</div>')
+ const regenerated=renderVisualDeck({...deck,renderedHtml:stale})
+ assert.equal(regenerated,html,'a current table in another page cannot validate the stale page')
+ assert.equal(renderVisualDeck({...deck,renderedHtml:html}),html)
+ const old=renderVisualDeck(base).replace('</main>','<!-- preserved legacy cache --></main>')
+ assert.equal(renderVisualDeck({...base,renderedHtml:old}),old)
+})

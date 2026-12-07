@@ -1,5 +1,5 @@
 import {validateTextBlocks,renderTextBlock} from './layout-library/text-blocks.mjs'
-import {renderStructuredTable,renderPresentationTable,expandedTableRows,expandedTableColumns} from './layout-library/table-structure.mjs'
+import {renderStructuredTable,renderPresentationTable,expandedTableRows,expandedTableColumns,isQualitativePresentationTable} from './layout-library/table-structure.mjs'
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char])
@@ -88,7 +88,7 @@ export function renderWorkflowItem(item, headingLevel = 3, {visualOutput=false} 
   const paragraphs = item.paragraphs.map(paragraph => `<p>${lines(paragraph)}</p>`).join('')
   const points = item.points.length ? `<ul>${item.points.map(point => `<li>${lines(point)}</li>`).join('')}</ul>` : ''
   const textBlocks=validateTextBlocks(item.textBlocks??[]).map(b=>`<p data-text-block="${escape(b.key)}">${renderTextBlock(b)}</p>`).join('')
-  const table=item.table?(visualOutput?renderPresentationTable:renderStructuredTable)(item.table,{className:'workflow-script-table'}):''
+  const table=item.table?(visualOutput?renderPresentationTable:renderStructuredTable)(item.table,{className:'workflow-script-table',preserveStructure:isQualitativePresentationTable(item)}):''
   const figure=visualOutput?'':itemFigures(item).map(f=>`<p class="workflow-script-figure">图像：${escape((f.caption||f.description))}（资料ID：${escape(f.materialId)}；输出前核验原件）</p>`).join('')
   const chart=item.chart?`<section class="workflow-script-chart"><strong>图表：${escape(item.chart.title??(item.chart.type==='line'?'折线图':'条形图'))}${item.chart.unit?' · 单位：'+escape(item.chart.unit):''}</strong><table class="workflow-script-table">${chartRows(item.chart).map((row,i)=>`<tr>${row.map(value=>i?`<td>${escape(value)}</td>`:`<th>${escape(value)}</th>`).join('')}</tr>`).join('')}</table></section>`:''
   const timeline=!visualOutput&&item.timeline?`<section class="workflow-script-timeline"><strong>时间轴${item.timeline.title?'：'+escape(item.timeline.title):''}</strong><ol>${item.timeline.events.map(e=>`<li>${escape(e.label)}${e.description?'：'+escape(e.description):''}</li>`).join('')}</ol></section>`:''
