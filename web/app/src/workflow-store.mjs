@@ -298,12 +298,12 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
    throw Object.assign(workflowError('原稿无法逐字段还原，不能安全局部校对。'),{code:'SOURCE_COPY_SCOPE'})
  }
  async function checkWriting(p,outline,job,response,webReads,{signal}={}){
-  if(!job.payload.deepReport&&!job.payload.generatePresentation&&!job.payload.repairReportFields)return
   const previous=(job.payload.blockId||job.payload.noteTargets||job.payload.sitePlan)?(await query('SELECT document FROM workflow_drafts WHERE project_id=$1 AND id=$2',[p.id,job.payload.baseDraftId]))[0]?.document:undefined
   let parsed
   try{parsed=readResponse(response,outline,job,previous,webReads)}
   catch(error){if(error.editorialFeedback)return error.editorialFeedback;throw error}
   if(job.payload.imageEdits)return
+  if(!job.payload.generatePresentation&&!job.payload.repairReportFields)return
   if(!job.payload.deepReport)return
   if(!job.checkedWebFigures){
    const previousAssets=job.payload.noteTargets||job.payload.blockId?await query(
