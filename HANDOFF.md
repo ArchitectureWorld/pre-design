@@ -435,3 +435,7 @@ Workspace plan: docs/superpowers/plans/2026-09-04-pre-v2.0.0-workspace-root-and-
 - After a completed native uncertainty synchronization, accept a separate final closure only if the newest signed independent review explicitly asks to omit one unique unsupported parenthetical example inside a separately grounded and retained deferral sentence. Existing chronology, conclusions, evidence, five pending issues and original text outside that exact gap stay unchanged.
 - Verify the complete prior chain and both candidate identities before any deterministic edit. No paid research is dispatched. Exactly one new independent review can check the corrected candidate; the automatic path cannot authorize another closure or silently approve a failed one.
 - 61 regression checks passed, including exact candidate/receipt, replay refusal limit and Chromium native layout; read-only validation against Shaotan current inputs succeeded. V6 is unchanged and the controlled official live verification remains separate.
+
+### R33 archive-only admission
+
+The admin-only batched archive path obtains the same current policy snapshot as the existing condition-archive replay. This is a metadata read, not a model request or quota reservation. It retains the original policy revision, source, and archive lineage checks. The admission fixture confirms that an invalid lineage still fails before job creation or model dispatch. This change alone does not prove a production draft was saved.

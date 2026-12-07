@@ -1906,7 +1906,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           throw fail(409,'原稿或当前模型策略版本不同，不能恢复。')
         sourcePolicy=source.policy_snapshot
       }
-      if(body.replayConditionArchiveJobId){
+      if(body.replayConditionArchiveJobId||body.stageBatchArchiveAfterJobId){
         requireAdmin(req)
         sourcePolicy=await platform.snapshotPolicy(['parent','text','vision'])
       }

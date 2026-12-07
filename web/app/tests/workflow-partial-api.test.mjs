@@ -779,3 +779,23 @@ test('residual recovery reuses only the archived valid slot and rechecks further
  assert.equal(s.workflow.current.approval,null);assert.equal(s.workflow.visuals.current,null)
  assert.equal((await f.request('POST',target,{...residual,requestId:randomUUID()},f.admin)).statusCode,409)
 })
+
+test('batched archive admission loads current policy without dispatching when lineage is invalid',{
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t,{asAdmin:true}),base={baseRevision:0,outlineVersion:1}
+ const research=await f.request('POST',f.base+'/workflow/section-research',{...base,requestId:randomUUID(),projectSourceOnly:true})
+ assert.equal(research.statusCode,200,research.body);await f.app.waitForJobs()
+ const before=await f.state(),writes=f.trace.writing.length,attempts=f.trace.attempts.length
+ const payload={...base,requestId:randomUUID(),approvedSourceJobId:research.json().id,
+  repairSourceDraftJobId:randomUUID(),stageBatchAfterJobId:randomUUID(),stageBatchResidualAfterJobId:randomUUID(),
+  stageBatchReframeAfterJobId:randomUUID(),stageBatchEvidenceAfterJobId:randomUUID(),stageBatchArchiveAfterJobId:randomUUID()}
+ const target=f.base+'/workflow/source-only-batched-editorial'
+ assert.equal((await f.request('POST',target,payload,f.owner)).statusCode,403)
+ const response=await f.request('POST',target,payload,f.admin)
+ assert.equal(response.statusCode,409,response.body)
+ assert.equal(response.json().code,'SOURCE_ONLY_EDITORIAL',response.body)
+ assert.deepEqual((await f.state()).jobs.map(j=>j.id),before.jobs.map(j=>j.id))
+ assert.equal(f.trace.writing.length,writes)
+ assert.equal(f.trace.attempts.length,attempts)
+})
