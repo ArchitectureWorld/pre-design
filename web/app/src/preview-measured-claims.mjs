@@ -44,6 +44,36 @@ function measuredCompactClaimFit(page,issue,config){
  }catch{return null}
 }
 
+// Only the platform's unbound, native composition may reallocate unused table
+// capacity to a title. No content, typography or source slot changes.
+export function measuredPreviewTitleFit(page,issue,config){
+ const {item,nativeLayout:l}=page;
+ if(l?.renderer!=='pre-design-native-html-v2.0'||l.platformStructuredDefault!==true||
+    l.layout?.kind!=='composition'||l.canvas?.height!==900||
+    !Array.isArray(item?.table?.rows)||item.table.rows.length<2||
+    item.table.merges?.length||item.table.headerMerges?.length||
+    item.caseStudy||item.figure||item.figures?.length||item.illustration||item.illustrations?.length||item.timeline||item.diagram||item.chart||
+    l.resourceRefs?.length||Object.keys(l.manual??{}).some(k=>k!=='theme')||!clear(l.manual?.theme??{})||
+    config.global||!clear(config.globalOverrides??{})||config.local?.[page.id]||config.manual?.[page.id]||
+    config.contentMappings?.[page.id]||config.mediaStyle||page.protectedLayout||page.contentMappingSource||
+    page.illustrationPlan||page.tablePart||Object.keys(page.nativeAssets??{}).length||
+    issue.pageId!==page.id||issue.code!=='overflow'||issue.slot!=='title'||issue.slotId||issue.binding||
+    ![issue.clientHeight,issue.scrollHeight,issue.clientWidth,issue.scrollWidth].every(Number.isFinite)||
+    issue.clientHeight<=0||issue.clientWidth<=0||issue.scrollHeight<=issue.clientHeight+2||issue.scrollWidth>issue.clientWidth+2)return null;
+ const rows=l.layout.slots,t=rows?.[0],table=rows?.at(-2),source=rows?.at(-1);
+ if(!Array.isArray(rows)||rows.length<3||t?.role!=='title'||table?.role!=='table'||source?.role!=='source'||
+    rows.slice(1,-2).some(s=>!['claim','body','text'].includes(s.role))||
+    rows.some((s,i)=>!isRect(s.rect)||Math.abs(s.rect.x-t.rect.x)>EPS||Math.abs(s.rect.w-t.rect.w)>EPS||
+     (i>0&&s.rect.y<rows[i-1].rect.y+rows[i-1].rect.h-EPS))||
+    Math.abs(issue.clientHeight-t.rect.h*l.canvas.height)>3)return null;
+ const gain=(issue.scrollHeight-issue.clientHeight+8)/l.canvas.height;
+ if(gain>.07||t.rect.h+gain>.18||table.rect.h-gain<.30)return null;
+ const slots=rows.map((s,i)=>s===source?s:i===0?{...s,rect:{...s.rect,h:s.rect.h+gain}}:
+  {...s,rect:{...s.rect,y:s.rect.y+gain,h:s.rect.h-(s===table?gain:0)}});
+ if(!slots.every(s=>isRect(s.rect)))return null;
+ return {...page,nativeLayout:{...l,layout:{...l.layout,slots}}};
+}
+
 // Carry fitting evidence in a private per-attempt set, never in stored authored pages.
 export async function fitMixedSourcePreview(initial,error,config,compile,verify,splitTables) {
  let pages=initial;
@@ -52,7 +82,7 @@ export async function fitMixedSourcePreview(initial,error,config,compile,verify,
  for(let round=0;round<4;round++){
   const issues=error?.pageIssues;
   if(error?.code!=='LAYOUT_PAGE_UNFIT'||!Array.isArray(issues)||!issues.length||
-    issues.some(i=>i.code!=='overflow'||!['claim','table'].includes(i.slot)))throw error;
+    issues.some(i=>i.code!=='overflow'||!['claim','table','title'].includes(i.slot)))throw error;
   const index=new Map(pages.map(p=>[p.id,p]));
   if(index.size!==pages.length||issues.some(i=>!index.has(i.pageId)))throw error;
   const unique=new Set(issues.map(i=>i.pageId+'\0'+i.slot));if(unique.size!==issues.length)throw error;
@@ -62,6 +92,12 @@ export async function fitMixedSourcePreview(initial,error,config,compile,verify,
   // For a page with both issues split the table first, then measure the new lead page again.
   const splitIds=new Set(tableOnly.map(i=>i.pageId));
   const replacements=new Map();
+  for(const i of issues.filter(i=>i.slot==='title')){
+   if(issues.some(other=>other.pageId===i.pageId&&other!==i))throw error;
+   const page=measuredPreviewTitleFit(index.get(i.pageId),i,config);
+   if(!page)throw error;
+   replacements.set(i.pageId,page);
+  }
   // A legacy table with simultaneous claim and grid overflow cannot use the
   // structured table splitter yet. First try the existing capacity-preserving
   // compact claim layout; let the browser remeasure its table before splitting.
