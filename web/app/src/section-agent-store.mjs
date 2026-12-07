@@ -1,3 +1,4 @@
+import {conditionalCitationKind,lockedConditionalCitation} from './conditional-reviewed-citation-source.mjs'
 import {lockedConditionalOptions} from './conditional-options-source.mjs'
 import {conditionalOptionsCardIsScoped} from './conditional-option-frontier.mjs'
 import {directoryFollowupKind,lockedDirectoryGapFollowup} from './directory-gap-followup-proof.mjs'
@@ -98,6 +99,13 @@ const runSchema = z.object({
       sourceCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),sourceRevision:z.number().int().nonnegative(),
       sourceResearchCount:z.literal(4),sourceReviewCount:z.union([z.literal(4),z.literal(5)]),projectionKind:z.literal('deferred-aside').optional(),normalizedReviewHash:z.string().regex(/^[a-f0-9]{64}$/),
       correctedCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),authorizedBy:nonempty}).strict(),
+    z.object({mode:z.literal(gapProjectionMode),projectionKind:z.literal(conditionalCitationKind),taskId:nonempty,
+      reviewAttemptId:z.uuid(),sourceCandidateId:z.uuid(),sourceCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),
+      sourceRevision:z.literal(0),sourceResearchCount:z.literal(2),sourceReviewCount:z.literal(1),
+      normalizedReviewHash:z.string().regex(/^[a-f0-9]{64}$/),correctedCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),
+      reviewArchiveHash:z.string().regex(/^[a-f0-9]{64}$/),priorGrantHash:z.string().regex(/^[a-f0-9]{64}$/),
+      evidenceReceiptHash:z.string().regex(/^[a-f0-9]{64}$/),proposalHash:z.string().regex(/^[a-f0-9]{64}$/),
+      materialIds:z.array(z.uuid()).min(1).max(200),authorizedBy:nonempty}).strict(),
     z.object({mode:z.literal(gapProjectionMode),projectionKind:z.literal(directoryFollowupKind),taskId:nonempty,
       reviewAttemptId:z.uuid(),sourceCandidateId:z.uuid(),sourceCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),
       sourceRevision:z.literal(3),sourceResearchCount:z.literal(3),sourceReviewCount:z.literal(4),
@@ -751,6 +759,14 @@ async function verifyAuthorizedRevision(c,run,task,attemptId,value,receipt,faile
    const mismatch=()=>error('RECEIPT_MISMATCH','待核清单修正的原候选、审核或冻结收执不相符。')
    if(task.role!=='research'){
     if(receipt?.scope==='gap-projection-editorial'||trace)throw mismatch()
+    if(grant?.projectionKind===conditionalCitationKind){
+      const pinned=await lockedConditionalCitation(c,run.project_id,run.resume_from,task.task_id,run.job_id,grant)
+      const [candidate]=await rows(c,"SELECT result FROM pd_section_agent_attempts WHERE id=$1 AND job_id=$2 AND task_id=$3 AND role='research' AND state='saved'",[task.candidate_id,run.job_id,task.task_id])
+      const native=receipt?.execution??receipt
+      if(!pinned||task.revision!==1||task.research_count!==2||task.review_count!==2||!isDeepStrictEqual(candidate?.result,pinned.value)||
+         !failed&&(native?.scope!=='section-agent'||native.role!=='review'||native.attemptId!==attemptId||native.outcome!=='completed'))
+        throw mismatch()
+    }
     if(grant?.projectionKind===directoryFollowupKind){
       const pinned=await lockedDirectoryGapFollowup(c,run.project_id,run.resume_from,task.task_id,run.job_id,grant)
       const [candidate]=await rows(c,"SELECT result FROM pd_section_agent_attempts WHERE id=$1 AND job_id=$2 AND task_id=$3 AND role='research' AND state='saved'",[task.candidate_id,run.job_id,task.task_id])
@@ -768,7 +784,8 @@ async function verifyAuthorizedRevision(c,run,task,attemptId,value,receipt,faile
       (grant.sourceReviewCount===5)!==(grant.projectionKind==='deferred-aside')||
       receipt.reviewAttemptId!==grant.reviewAttemptId||receipt.sourceCandidateHash!==grant.sourceCandidateHash||
       receipt.correctedCandidateHash!==grant.correctedCandidateHash||receipt.normalizedReviewHash!==grant.normalizedReviewHash)throw mismatch()
-   const frozen=grant.projectionKind===directoryFollowupKind?
+   const frozen=grant.projectionKind===conditionalCitationKind?
+    await lockedConditionalCitation(c,run.project_id,run.resume_from,task.task_id,run.job_id,grant):grant.projectionKind===directoryFollowupKind?
     await lockedDirectoryGapFollowup(c,run.project_id,run.resume_from,task.task_id,run.job_id,grant):grant.projectionKind===gapReferentKind?
     await lockedGapReferentRecovery(c,run.project_id,run.resume_from,task.task_id,run.job_id,grant):
     await frozenGapProjection(c,run.project_id,run.resume_from,task.task_id,run.job_id)
@@ -1114,7 +1131,10 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
             throw error('REVIEW_REVISION_SOURCE','待核清单修正只能使用本项目原件。')
           if((grant.projectionKind===directoryFollowupKind)!==(parent.payload.closeDirectoryGap===true))
             throw error('REVIEW_REVISION_SOURCE','待核名录收束须对应同一个独立审核及提交范围。')
-          const verified=gap?(grant.projectionKind===directoryFollowupKind?
+          if((grant.projectionKind===conditionalCitationKind)!==(parent.payload.repairConditionalCitation===true))
+            throw error('REVIEW_REVISION_SOURCE','补引必须绑定原审核与同一候选。')
+          const verified=gap?(grant.projectionKind===conditionalCitationKind?
+            (await lockedConditionalCitation(c,projectId,resumeFromJobId,grant.taskId,jobId,grant))?.binding:grant.projectionKind===directoryFollowupKind?
             (await lockedDirectoryGapFollowup(c,projectId,resumeFromJobId,grant.taskId,jobId,grant))?.binding:grant.projectionKind===gapReferentKind?
             (await lockedGapReferentRecovery(c,projectId,resumeFromJobId,grant.taskId,jobId,grant))?.binding:
             (await frozenGapProjection(c,projectId,resumeFromJobId,grant.taskId,jobId))?.binding):inline?(await frozenCitationAmendment(c,projectId,resumeFromJobId,grant.taskId))?.binding:
@@ -1219,7 +1239,21 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
         if(opened.rowCount!==1)throw error('RESUME_MISMATCH','待独立补审的同一冻结候选已变化。')
       }else if(technicalReview)await copyArchivedReviewCheckpoint(c,resumeFromJobId,jobId,{...technicalReview,originalAttemptId:null})
       else if(archivedReview)await copyArchivedReviewCheckpoint(c,resumeFromJobId,jobId,archivedReview)
-      else if(grant)await copyAuthorizedReviewCheckpoint(c,resumeFromJobId,jobId,grant)
+      else if(grant?.projectionKind===conditionalCitationKind){
+        await copyRestoredReviewCheckpoint(c,resumeFromJobId,jobId)
+        const {rowCount}=await c.query(`UPDATE pd_section_agent_tasks SET state='pending',block_reason=NULL,revision=1,authorized_review_revision=$3::jsonb
+         WHERE job_id=$1 AND task_id=$2 AND state='blocked' AND block_reason='review' AND revision=0 AND research_count=2 AND review_count=1
+         AND authorized_review_revision IS NULL AND candidate_id=$4 AND review_id=$5`,[jobId,grant.taskId,JSON.stringify(grant),grant.sourceCandidateId,grant.reviewAttemptId])
+        if(rowCount!==1)throw error('RESUME_MISMATCH','补引只能重新打开同一个原节。')
+        const {rows:drift}=await c.query(`WITH a AS (SELECT * FROM pd_section_agent_tasks WHERE job_id=$1),
+          b AS (SELECT * FROM pd_section_agent_tasks WHERE job_id=$2)
+          SELECT 1 FROM a FULL JOIN b USING(task_id) WHERE a.task_id IS NULL OR b.task_id IS NULL OR
+          (to_jsonb(b)-'job_id'-'created_at'-'updated_at') IS DISTINCT FROM
+          ((to_jsonb(a)-'job_id'-'created_at'-'updated_at') ||
+           CASE WHEN a.task_id=$3 THEN jsonb_build_object('state','pending','block_reason',NULL,'revision',1,'authorized_review_revision',$4::jsonb)
+           ELSE '{}'::jsonb END) LIMIT 1`,[resumeFromJobId,jobId,grant.taskId,JSON.stringify(grant)])
+        if(drift.length)throw error('RESUME_MISMATCH','补引不得改变其他章节或清除原有记录。')
+      }else if(grant)await copyAuthorizedReviewCheckpoint(c,resumeFromJobId,jobId,grant)
       else if(parent.payload?.sectionRecovery?.stoppedReview){
         const f=parent.payload.sectionRecovery.stoppedReview
         await c.query(`INSERT INTO pd_section_agent_tasks(job_id,task_id,position,spec,dependencies,state,research_count,review_count,
@@ -1307,6 +1341,12 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
           throw error('RESUME_MISMATCH','原审核超时接续只能复审同一候选一次。')
       }
       const fixedGap=run.continuation_payload?.sectionRecovery?.authorizedReviewRevision
+      if(fixedGap?.projectionKind===conditionalCitationKind){
+        const proof=await lockedConditionalCitation(c,run.project_id,run.resume_from,fixedGap.taskId,jobId,fixedGap)
+        if(!proof||task.task_id!==fixedGap.taskId||task.revision!==1||task.research_count!==2||task.review_count!==1||
+           task.candidate?.candidateHash!==(role==='research'?fixedGap.sourceCandidateHash:fixedGap.correctedCandidateHash))
+          throw error('RESUME_MISMATCH','只能修正一次编号并独立复核同一候选。')
+      }
       if(fixedGap?.projectionKind===directoryFollowupKind){
         const proof=await lockedDirectoryGapFollowup(c,run.project_id,run.resume_from,fixedGap.taskId,jobId,fixedGap)
         if(!proof||task.task_id!==fixedGap.taskId||task.revision!==4||task.research_count!==3||task.review_count!==4||
@@ -1708,7 +1748,7 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
         if(receipt?.scope==='archived-research-envelope-replay')await c.query("UPDATE pd_section_agent_runs SET status='partial' WHERE job_id=$1 AND status='running'",[jobId])
         return
       } else {
-        const next = (conditional||run.archived_review||run.technical_review||run.saved_technical_review||run.output_limit_review||receipt?.archiveNormalization||run.continuation_payload?.sectionRecovery?.stoppedReview?.inheritanceHash||[citationRepairMode,ARCHIVED_IDENTITY_REVISION].includes(task.authorized_review_revision?.mode))&&value.decision==='revise'?{state:'blocked',reason:'review'}:reviewerOutcome(value, task)
+        const next = (conditional||task.authorized_review_revision?.projectionKind===conditionalCitationKind||run.archived_review||run.technical_review||run.saved_technical_review||run.output_limit_review||receipt?.archiveNormalization||run.continuation_payload?.sectionRecovery?.stoppedReview?.inheritanceHash||[citationRepairMode,ARCHIVED_IDENTITY_REVISION].includes(task.authorized_review_revision?.mode))&&value.decision==='revise'?{state:'blocked',reason:'review'}:reviewerOutcome(value, task)
         const askScopeReview=!conditional&&!run.archived_review&&!run.technical_review&&!run.saved_technical_review&&!run.output_limit_review&&canReplayReview&&!task.authorized_review_revision&&next.reason==='scope_conflict'&&value.modelDecision==='pass'&&value.modelIssues?.length===0&&
           !task.scope_review_attempt_id&&task.review_count<MAX_ROLE_ATTEMPTS&&execution?.scope==='section-agent'&&
           execution.attemptId===attemptId&&execution.outcome==='completed'&&execution.sessionId&&

@@ -1,3 +1,4 @@
+import {verifyConditionalCitation} from './conditional-reviewed-citation-source.mjs'
 import {readConditionalOptionsSource,readConditionalOptionsRetry} from './conditional-options-source.mjs'
 import {verifyDirectoryGapFollowup} from './directory-gap-followup-proof.mjs'
 import {prepareArchivedPhotoRevision} from './archived-photo-inputs.mjs'
@@ -1783,8 +1784,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const scopeFormat=body.retryScopeFormatTask?await readScopeFormatRetry(db,p.id,body.recoverSectionRunJobId,body.retryScopeFormatTask,maxSectionRoleAttempts):null
           if(body.retryScopeFormatTask&&!scopeFormat)throw Object.assign(fail(409,'原范围复核格式错误、证据或剩余审核次数已变化。'),{code:'SECTION_RECOVERY_MISMATCH'})
           if(scopeFormat)scopeFormatOriginal=scopeFormat.payload
-          if(body.closeDirectoryGap)requireAdmin(req)
-          const gapProjected=body.closeDirectoryGap?await verifyDirectoryGapFollowup({db,workers,project:p,
+          if(body.closeDirectoryGap||body.repairConditionalCitation)requireAdmin(req)
+          const gapProjected=body.repairConditionalCitation?await verifyConditionalCitation({db,workers,project:p,headId:body.recoverSectionRunJobId,taskId:body.authorizeReviewRevision}):body.closeDirectoryGap?await verifyDirectoryGapFollowup({db,workers,project:p,
             headId:body.recoverSectionRunJobId,taskId:body.authorizeReviewRevision,
             normalizeReview:(raw,input,row)=>sectionReview(raw,row.spec,row.candidate,sectionReviewEvidence(row.candidate,[]),
               sectionReviewEcho(row.candidate,[],input.feedback??[],row.originalPayload.researchContinuationVersion))}):body.repairGapConsistency?(
@@ -2248,9 +2249,12 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/section-research',req=>enqueue(req,'workflow',{
-    ...base.extend({outlineVersion:z.number().int().positive(),projectSourceOnly:z.literal(true).optional(),continueUntouchedDependencies:z.literal(true).optional(),authorizeReviewRevision:workflowBlockId.optional(),consistencyRevision:z.literal(true).optional(),repairGapConsistency:z.literal(true).optional(),closeDirectoryGap:z.literal(true).optional(),repairInlineCitations:z.literal(true).optional(),retryOutputLimitedReviewTask:workflowBlockId.optional(),resumeSectionRunJobId:idSchema.optional(),recoverSectionRunJobId:idSchema.optional(),recoverArchivedReviewTask:z.string().trim().min(1).max(100).optional(),recoverSavedTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),recoverArchivedResearchTask:workflowBlockId.optional(),reviewRestoredResearchTask:workflowBlockId.optional(),retryTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),
+    ...base.extend({outlineVersion:z.number().int().positive(),projectSourceOnly:z.literal(true).optional(),continueUntouchedDependencies:z.literal(true).optional(),authorizeReviewRevision:workflowBlockId.optional(),consistencyRevision:z.literal(true).optional(),repairGapConsistency:z.literal(true).optional(),closeDirectoryGap:z.literal(true).optional(),repairConditionalCitation:z.literal(true).optional(),repairInlineCitations:z.literal(true).optional(),retryOutputLimitedReviewTask:workflowBlockId.optional(),resumeSectionRunJobId:idSchema.optional(),recoverSectionRunJobId:idSchema.optional(),recoverArchivedReviewTask:z.string().trim().min(1).max(100).optional(),recoverSavedTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),recoverArchivedResearchTask:workflowBlockId.optional(),reviewRestoredResearchTask:workflowBlockId.optional(),retryTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),
       publishedReview:z.object({draftId:idSchema,blockIds:z.array(workflowBlockId).min(1).max(12)}).strict().optional()
-    }).refine(b=>!b.closeDirectoryGap||b.repairGapConsistency===true,'待核名录收束须使用同一限定返修。').refine(b=>!b.repairGapConsistency||b.projectSourceOnly===true&&!!b.authorizeReviewRevision&&!!b.recoverSectionRunJobId&&
+     }).refine(b=>!b.repairConditionalCitation||b.repairGapConsistency===true&&!b.closeDirectoryGap&&
+      !b.resumeSectionRunJobId&&!b.publishedReview&&!b.reviewRestoredResearchTask&&!b.recoverSavedTechnicalReviewTask&&
+      !b.recoverArchivedReviewTask&&!b.recoverArchivedResearchTask&&!b.retryTechnicalReviewTask,
+      '补引只允许绑定同一审核的单节原件引用。').refine(b=>!b.closeDirectoryGap||b.repairGapConsistency===true,'待核名录收束须使用同一限定返修。').refine(b=>!b.repairGapConsistency||b.projectSourceOnly===true&&!!b.authorizeReviewRevision&&!!b.recoverSectionRunJobId&&
       !b.repairInlineCitations&&!b.consistencyRevision&&!b.continueUntouchedDependencies&&!b.retryOutputLimitedReviewTask,
       '待核清单修正只允许精确承接同一项目的章节和原独立审核').refine(b=>!b.consistencyRevision||b.projectSourceOnly===true&&!!b.authorizeReviewRevision&&!!b.recoverSectionRunJobId&&!b.repairInlineCitations,'限定答句返修须绑定同一项目和原审核').refine(b=>!b.continueUntouchedDependencies||b.projectSourceOnly===true&&!!b.recoverSectionRunJobId&&
       !b.authorizeReviewRevision&&!b.repairInlineCitations&&!b.retryOutputLimitedReviewTask&&!b.resumeSectionRunJobId&&!b.publishedReview&&

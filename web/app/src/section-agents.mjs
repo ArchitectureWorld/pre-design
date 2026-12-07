@@ -1,3 +1,5 @@
+import {conditionalCitationKind} from './conditional-reviewed-citation-source.mjs'
+import {projectConditionalCitation} from './conditional-reviewed-citation.mjs'
 import {conditionalOptionsCardIsScoped,conditionalOptionsInstruction,conditionalOptionsResearchPrompt} from './conditional-option-frontier.mjs'
 import {directoryFollowupKind} from './directory-gap-followup-proof.mjs'
 import {clarifyDirectoryGap,literalWhitespaceReviewConflict} from './section-review-literal-check.mjs'
@@ -1612,6 +1614,20 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
     const freshBody=strictReviewEnvelope(result.response,claim.spec.id,claim.candidate.candidateHash)
     if(!freshBody||freshBody!==result.response.trim())throw failure('逐节模型须返回完整 JSON。')
     accepted=sectionReview(freshBody,claim.spec,claim.candidate,sectionReviewEvidence(claim.candidate,claim.dependencies),sectionReviewEcho(claim.candidate,claim.dependencies,claim.feedback,job.payload.researchContinuationVersion))
+   }else if(claim.authorizedReviewRevision?.projectionKind===conditionalCitationKind){
+    const grant=claim.authorizedReviewRevision
+    if(role!=='research'||grant.mode!==gapProjectionMode||grant.taskId!==claim.taskId||
+       job.payload.repairConditionalCitation!==true||!isOriginalMaterialsLane(job.payload))
+      throw failure('原件补引只能修正同一候选的已审核证据编号。','SECTION_REVIEW_REVISION_SOURCE')
+    const projection=projectConditionalCitation({candidate:claim.candidate,review:grant.review,
+      reviewEvidence:sectionReviewEvidence(claim.candidate,claim.dependencies),materialIds:grant.materialIds,digest})
+    if(!projection)throw failure('原审核或原件引用已经变化。','SECTION_REVIEW_REVISION_SOURCE')
+    const {value,...proof}=projection
+    if(digest(proof)!==grant.proposalHash||value.candidateHash!==grant.correctedCandidateHash)
+      throw failure('引用修正超出限定范围。','SECTION_REVIEW_REVISION_SOURCE')
+    accepted=value
+    execution={scope:'gap-projection-editorial',role:'research',reviewAttemptId:grant.reviewAttemptId,
+       sourceCandidateHash:grant.sourceCandidateHash,correctedCandidateHash:value.candidateHash,normalizedReviewHash:grant.normalizedReviewHash}
    }else if(claim.authorizedReviewRevision?.mode===gapProjectionMode){
     const grant=claim.authorizedReviewRevision
     if(role!=='research'||grant.taskId!==claim.taskId||job.payload.repairGapConsistency!==true||
@@ -2000,6 +2016,12 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
     }
     const answerReview=role==='review'&&(amended?.answerSentences===true||amended?.mode===gapProjectionMode)&&amended.taskId===claim.spec.id
     if(answerReview){
+      if(amended.projectionKind===conditionalCitationKind){
+        const marker='\n任务数据：',i=prompt.lastIndexOf(marker)
+        if(i<0||claim.candidate?.candidateHash!==amended.correctedCandidateHash)
+          throw failure('补引复审必须对应已绑定的新候选。','SECTION_REVIEW_REVISION_SOURCE')
+        prompt=prompt.slice(0,i)+'\n本轮仅为原方案补上一条可核对的原件引用。检查候选中实际绑定的原文、页码、时点和语义，逐项完整独立审核，不因补引自动通过。区分可研究的条件性备选与尚未取得证据的实施许可。'+prompt.slice(i)
+      }
       if(amended.projectionKind==='deferred-aside'){
         const marker='\n任务数据：',i=prompt.lastIndexOf(marker)
         if(i<0||claim.candidate?.candidateHash!==amended.correctedCandidateHash)
