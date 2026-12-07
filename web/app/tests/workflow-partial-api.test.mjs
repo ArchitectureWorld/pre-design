@@ -559,3 +559,53 @@ test('PostgreSQL selected original-photo review is idempotent, preserves vetted 
  assert.equal(same.statusCode,200,same.body)
  assert.equal((await f.state()).workflow.visuals.current.id,after.id)
 })
+
+test('condition archive verify-only uses 4320 workflow guards and no model, and preserves current preview',{
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t,{asAdmin:true,withPhoto:true})
+ const frame={baseRevision:0,outlineVersion:1}
+ const post=(url,body,user)=>f.request('POST',f.base+'/workflow/'+url,body,user)
+ const research=await post('section-research',{...frame,requestId:randomUUID(),projectSourceOnly:true})
+ assert.equal(research.statusCode,200,research.body);await f.app.waitForJobs()
+ const approvedSourceJobId=research.json().id
+ const interim=await post('source-only-draft',{...frame,requestId:randomUUID(),approvedSourceJobId,allowStageDraft:true})
+ assert.equal(interim.statusCode,200,interim.body);await f.app.waitForJobs()
+ const priorDraft=(await f.state()).workflow.current
+ const preview=await post('source-only-preview',{requestId:randomUUID(),baseRevision:0,draftId:priorDraft.id})
+ assert.equal(preview.statusCode,200,preview.body)
+ const pinned=(await f.state()).workflow.visuals.current
+ // This is an already-dispatched, previously rejected archive checkpoint under the older copy gate.
+ // The fixture app uses the new copy gate, so install only archived status/metadata for this case.
+ const archiveId=randomUUID()
+ const {rows:[prior]}=await f.db.query("SELECT payload,policy_snapshot FROM jobs WHERE id=$1",[interim.json().id])
+ const p={...prior.payload,baseDraftId:priorDraft.id}
+ await f.db.query(`INSERT INTO jobs(id,project_id,request_id,fingerprint,kind,payload,status,policy_snapshot,error)
+   VALUES($1,$2,$3,'archived-condition-fixture','workflow',$4,'failed',$5,$6)`,[archiveId,f.p.id,randomUUID(),p,prior.policy_snapshot,
+   '图文交付检查退回 1 处。章节目录 03 的第1节。调研安排。把调查安排留在内部。'])
+ const {rows:[frozen]}=await f.db.query("SELECT payload FROM pd_dossier_tasks WHERE job_id=$1",[interim.json().id])
+ // For precise time/version binding, reuse the case-local frozen dossier with only the job identifier changed.
+ if(frozen)await f.db.query(`INSERT INTO pd_dossier_tasks(id,project_id,request_id,fingerprint,job_id,query,payload)
+   SELECT $1,project_id,$2,fingerprint,$3,query,payload FROM pd_dossier_tasks WHERE project_id=$4 AND job_id=$5`,
+   [randomUUID(),randomUUID(),archiveId,f.p.id,interim.json().id])
+ const archived=photoWriting()
+ archived.blocks[0].sectionText+='后续利用方向应以水质维持和污染截流为前提。'
+ f.trace.archiveById={[archiveId]:archived}
+ const priorWrites=f.trace.writing.length,priorPhotos=f.trace.photoCalls
+ const payload={...frame,requestId:randomUUID(),approvedSourceJobId,replayConditionArchiveJobId:archiveId,verifyOnly:true}
+ const forbidden=await post('source-only-condition-replay',payload,f.owner)
+ assert.equal(forbidden.statusCode,403,forbidden.body)
+ const returned=await post('source-only-condition-replay',payload)
+ assert.equal(returned.statusCode,200,returned.body);await f.app.waitForJobs()
+ const status=await f.state(), result=status.jobs.find(j=>j.id===returned.json().id)
+ assert.equal(result.status,'completed',JSON.stringify(result))
+ assert.equal(result.result.verifiedOnly,true)
+ assert.equal(result.result.modelCalls,0)
+ assert.equal(result.result.replayedFromJobId,archiveId)
+ assert.equal(status.workflow.current.id,priorDraft.id)
+ assert.equal(status.workflow.visuals.current.id,pinned.id)
+ assert.equal(f.trace.writing.length,priorWrites)
+ assert.equal(f.trace.photoCalls,priorPhotos)
+ const duplicate=await post('source-only-condition-replay',payload)
+ assert.equal(duplicate.statusCode,200);assert.equal(duplicate.json().id,returned.json().id)
+})

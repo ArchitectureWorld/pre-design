@@ -6,6 +6,20 @@ const producerOnlyIssue={
  direction:'把工作指令、提纲、制作说明、内部讨论或设计备注留到内部；公开正文只写已有支持的事实、分析判断、策略和实质约束，未核实的事实保持未知。',
 }
 
+// A timing word and recommendation do not, by themselves, make a
+// substantive project operating condition an internal research instruction.
+const physicalCondition=/^后续(?:利用方向|开发利用|项目实施|分期实施|建设|运行|运营|开放|改造|布局|施工|利用)(?:应当|应|须|需|宜)以([^。！？；，、\n]{4,85})为(?:必要|实施|建设|运营|基本)?前提(?:[。！？；\n]|$)/u
+const workingCondition=/调查|调研|查证|查验|查阅|核查|核对|核验|复核|核实|论证|踏勘|补证|取证|搜集|收集|资料|材料|台账|附件|文件|会议|讨论|排程|安排|备忘|提供|提报|问询|请示/u
+const futureWorkDirective={
+ test(text){
+  for(const m of text.matchAll(/(?:后续|下一步|下一轮).{0,5}(?:需|应|宜|请)/gu)){
+   const condition=physicalCondition.exec(text.slice(m.index))
+   if(!condition||workingCondition.test(condition[1]))return true
+  }
+  return false
+ },
+}
+
 const editorialRules=[
  {
   category:'会议共识',
@@ -49,7 +63,7 @@ const editorialRules=[
    /(?:下一轮|下一步|随后|接下来).{0,12}(?:研究|调研|查证|取证|现场核查|核对|踏勘)|(?:提供了?|作为|作为后续).{0,18}(?:研究|核对|查证)线索|为研究.{0,60}提供了?线索|研究范围.{0,24}待(?:划定|确定|落实|明确|划分)|建议.{0,16}(?:组织研究|并行研究|继续研究|课题并列|安排课题|列入调查)/u,
    /(?:列为|作为|列入|进入)(?:优先|优先的|后续|首要|重点|本轮|待办)?(?:调查|调研|核查|补证|进一步论证)(?:对象|方向|事项|内容|范围|环节|清单|工作|名单|[:：。；，；]|$)|(?:优先|先行)(?:调查|调研|补证|核查)(?:对象|方向|计划|方式|安排|工作|范围|[：:。；，]|$)|(?:用于|开展|安排|提出|继续)(?:后续|下一阶段|本轮|下一轮|补充|进一步)?(?:资源调查|需求调研|桌面研究|内部研究|材料收集|现场取证|具体事项核查)|(?:资源调查|权属调查|材料收集|资料核查|研究任务|取证|现场复核)(?:优先表|重点与先后次序|排程|安排表|待办表|工作清单|任务清单|记录模板)|(?:是否|能否).{0,12}(?:确认|补充|提供)(?:原件|图件|材料|证明|文件|报告|记录)/u,
    /后续判断宜|不能据此|不可据此|不能(?:由|从).{0,14}推(?:定|出|断)|(?:建议|宜|应当|应)先(?:向|核实|验证|核验|厘清|补充|收集|讨论|确认|调查|了解|对照)/u,
-   /(?:后续|下一步|下一轮).{0,5}(?:需|应|宜|请)|(?:待|需)(?:由委托方|向用户|用户确认|补充资料)|需(?:核实|核对|确认).{0,28}(?:是否|资料|原件|现场)/u,
+   futureWorkDirective, /(?:待|需)(?:由委托方|向用户|用户确认|补充资料)|需(?:核实|核对|确认).{0,28}(?:是否|资料|原件|现场)/u,
    /^(?:待|尚需)(?:核实|核对|查证|考证|确认)(?:事项|清单|任务)?(?:[：:\s]|$)/u,
    /(?:提交|填报|登记|补报)记录(?:对应|记录)(?:实际|送交|报送|提交|申报).{0,10}(?:版本|内容|时间)|^[\p{L}]{2,18}(?:核对点|核查点|核对清单)$/u,
    /(?:核查|核对)先.{0,12}再.{0,18}(?:最后|最终)|^(?:[一二三四五六七八九十0-9]+步)?(?:核查|核对)(?:顺序|流程|与其回答的问题)$/u,
@@ -185,4 +199,10 @@ export function publicCopyIssue(text,{strict=true,transition=false}={}){
  if(!strict)return null
  const matched=editorialRules.find(rule=>rule.patterns.some(pattern=>pattern.test(text.trim())))
  return matched?{category:matched.category,direction:matched.direction}:null
+}
+
+// Eligibility for archive replay after the specific future-work false-positive fix.
+export function hadFutureConditionFalsePositive(text){
+ return typeof text==='string'&&/(?:后续|下一步|下一轮).{0,5}(?:需|应|宜|请)/u.test(text)&&
+  !futureWorkDirective.test(text)&&publicCopyIssue(text)===null
 }
