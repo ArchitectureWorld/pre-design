@@ -7,6 +7,7 @@ import {caseStudyIssues} from './report-editorial.mjs'
 import {freezeSiteDesign,siteDesignPrompt,readSiteDesign,compileSiteSections,reuseSiteScript,SITE_DESIGN_SKILLS} from './workflow-site-design.mjs'
 import {bindExistingVisualAnchors} from './presentation-page-policy.mjs'
 import {compileResearchPlan,researchSkillHash} from './research-matrix.mjs'
+import {sealedParallelEvidence,validParallelEvidence} from './dossier/parallel-evidence-readiness.mjs'
 import {isDeepStrictEqual} from 'node:util'
 import {assertProjectSourceMedia} from './media-gate.mjs'
 import {randomUUID,createHash} from 'node:crypto'
@@ -202,6 +203,20 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
   const revision=body.blockId||body.noteTargets
   const inheritedContinuation=revision&&previous?.document.research?.researchContinuationVersion===1?previous.document.research:undefined
   const researchPlan=body.researchMatrix?compileResearchPlan(outline):inheritedContinuation?.plan
+  if(body.researchMatrix){
+   const predecessorId=body.approvedSourceJobId??body.recoverSectionRunJobId??body.resumeSectionRunJobId??body.frozenReviewSelector?.sourceJobId
+   if(body.parallelEvidenceInventory===true){
+    if(predecessorId||body.projectSourceOnly!==true||body.sectionResearchOnly!==true||body.generatePresentation||body.publicResearch||body.policyResearch)
+      throw workflowError('独立盘点仅用于新建的项目原资料研究。')
+    researchPlan.parallelEvidence={...sealedParallelEvidence}
+   }else if(predecessorId){
+    const [original]=await query("SELECT payload->'researchPlan'->'parallelEvidence' AS pilot FROM jobs WHERE id=$1 AND project_id=$2",[predecessorId,p.id])
+    if(original?.pilot){
+     if(!validParallelEvidence(original.pilot))throw workflowError('原独立盘点规则版本不同。')
+     researchPlan.parallelEvidence=original.pilot
+    }
+   }
+  }
   let resumedContinuationVersion
   if(body.resumeSectionRunJobId){
    const [source]=await query("SELECT payload FROM jobs WHERE id=$1 AND project_id=$2 AND kind='workflow'",[body.resumeSectionRunJobId,p.id])

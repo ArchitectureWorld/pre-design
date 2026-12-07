@@ -50,3 +50,20 @@ test('new layout or collateral page changes are disallowed',()=>{
  assert.equal(exactly(source,[{...pages[0],layout:'unset'},pages[1]],proof,options),false)
  assert.equal(exactly(source,[pages[0],{...pages[1],number:42}],proof,options),false)
 })
+
+test('verified partial copy refresh retains the same two scope sets, source and partial status',()=>{
+ const s=structuredClone(seed)
+ Object.assign(s.research,{status:'partial'});s.research.payload.researchContinuationVersion=1
+ const continued={researchContinuationVersion:1,completion:'partial',deferredTasks:[{taskId:'pending'}],sourceVersions:[{taskId:'known',candidateHash:scope}]}
+ for(const r of [s.current,s.prior]){r.jobStatus='partial';Object.assign(r.document.research,continued)}
+ const grant=derive(s)
+ assert.equal(grant?.researchJobId,root)
+ const updated=rebind({source,draft:s.current.document,proof:grant.copyOnlyProof,options,digest})
+ assert.ok(exactly(source,updated,grant.copyOnlyProof,options))
+ assert.equal(updated[1],second)
+ for(const mutate of [
+  x=>{x.current.jobStatus='completed'},x=>{x.current.document.research.completion='completed'},
+  x=>{x.current.document.research.deferredTasks=[]},x=>{x.prior.document.research.sourceVersions=[{taskId:'different'}]},
+  x=>{delete x.research.payload.researchContinuationVersion},
+ ]){const x=structuredClone(s);mutate(x);assert.equal(derive(x),null)}
+})

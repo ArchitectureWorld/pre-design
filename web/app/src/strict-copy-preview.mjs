@@ -31,7 +31,12 @@ function itemsEqualApartFromCopy(current,prior,blockId,itemId){
 export function deriveStrictCopyPreview({projectId,current,prior,research,frozen}){
  if(!uuid(projectId)||![current,prior,research,frozen].every(x=>x?.projectId===projectId))return null
  const a=current.document,b=prior.document,x=current.payload
- if(![current,prior].every(r=>r.jobKind==='workflow'&&r.jobStatus==='completed'&&r.id===r.document?.id&&r.jobId===r.document?.jobId&&r.version===r.document?.version&&r.document?.formatVersion===2))return null
+ const partial=b?.research?.researchContinuationVersion===1&&b.research.completion==='partial'
+ const expectedStatus=partial?'partial':'completed'
+ if(partial&&(!Array.isArray(b.research.findings)||!b.research.findings.length||
+    !Array.isArray(b.research.deferredTasks)||!b.research.deferredTasks.length||
+    research.payload?.researchContinuationVersion!==1))return null
+ if(![current,prior].every(r=>r.jobKind==='workflow'&&r.jobStatus===expectedStatus&&r.id===r.document?.id&&r.jobId===r.document?.jobId&&r.version===r.document?.version&&r.document?.formatVersion===2))return null
  if(x?.copyOnlyRevision!==true||x.baseDraftId!==b.id||current.result?.workflowDraftId!==a.id||
     x.generatePresentation||x.publicResearch||x.policyResearch||x.sectionAgents||x.researchMatrix||x.imageEdits||x.archivedCarry||
     !uuid(b.sourceOnlyResearchJobId)||a.sourceOnlyResearchJobId&&a.sourceOnlyResearchJobId!==b.sourceOnlyResearchJobId||
@@ -40,7 +45,7 @@ export function deriveStrictCopyPreview({projectId,current,prior,research,frozen
  if(a.research?.reviewStatus!=='approved'||a.research?.writingOnlyRevision!==true||
     a.research.jobId!==b.sourceOnlyResearchJobId||b.research?.jobId!==research.id||research.id!==b.sourceOnlyResearchJobId||
     !same(omit(a.research,['writingOnlyRevision']),omit(b.research,['writingOnlyRevision']))||
-    research.kind!=='workflow'||research.status!=='completed'||research.payload?.projectSourceOnly!==true||
+    research.kind!=='workflow'||research.status!==expectedStatus||research.payload?.projectSourceOnly!==true||
     research.payload?.sectionResearchOnly!==true||research.payload?.publicResearch||research.payload?.policyResearch||
     research.payload?.automaticPublicResearch||research.payload?.publicEvidence?.length)return null
  if(!hash(frozen.snapshotHash)||!hash(frozen.inputHash)||frozen.taskInstructionSourceId!=='job:'+current.jobId||

@@ -313,7 +313,7 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
    if(target.policyTopic&&!value.sectionEvidenceIndexes.some(i=>evidence[i]?.kind==='official_policy'||evidence[i]?.kind==='content'&&evidence[i]?.quote))throw workflowError('政策背景须引用实际读取的政策原文。')
    checkPublicText(value.sectionText,target.id,'节正文')
    if(target.chapterId==='01'&&/(?:本轮|本阶段|本次会议).{0,16}(?:决策重点|机会摸底为目标|问题筛选|先选择)|(?:内容包括|资料基础为).{0,30}(?:位置摘录|行政位置和河流)/u.test(value.sectionText))throw workflowError('项目基本情况正文应直接陈述已知属性，把资料与会议说明放入内部备注。')
-   if(!revision&&parsed.blocks.some(b=>b.id!==value.id&&b.id.split('-')[1]===target.chapterId&&(b.heading===value.heading||b.sectionText===value.sectionText)))throw workflowError('同章各节须有不同的项目标题与正文，不能重复。')
+   if(!revision&&[...rows.values()].some(b=>b.id!==value.id&&b.id.split('-')[1]===target.chapterId&&(b.heading===value.heading||b.sectionText===value.sectionText)))throw workflowError('同章各节须有不同的项目标题与正文，不能重复。')
   }
   let items
   if(value.items){

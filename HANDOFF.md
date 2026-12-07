@@ -1,3 +1,11 @@
+## 2026-12-07: Outcome trial branch, cold-start research and report integrity
+
+This checkpoint belongs to the existing outcome-report trial branch; it does not merge into main. The normal research path is unchanged. An explicit pilot allows registered, unchanged direct-source inventory sections to start without unrelated review dependencies. Quantitative, legal, implementation and comparative work still needs the required reviewed upstream results.
+
+Copy-only revisions now preserve full numeric claims, including their units, subject/date ties and multiplicity. A verified copy-only revision can refresh a partial preview without changing its reviewed scope or evidence pins. The photo receipt distinguishes no original raster, no eligible page, a vision decision, and rendering fit. None of these checks imply that a real case produced a useful image.
+
+The matched local suite passed 103 tests with no skips. A clean 4320 case using only original materials has started intake through configured local DSH. End-to-end research, visual output and image relevance remain unverified as of this checkpoint. No project data, output or runtime secrets are included.
+
 ## 2026-12-07: Source-only preview after formal prose recovery
 
 A current single-page prose draft can use the existing source-only review preview only after the backend proves the two direct predecessors, original reviewed research, identical evidence and unchanged non-target pages/media, and the exact zero-model archive job. The grant exists only during rendering. It does not change the saved draft, bypass permission or workflow-current checks, or approve a deck. Existing media guards still run. The official 4320 preview succeeded; 10 focused and 51 isolated workflow/renderer regressions passed. No live project details or media are committed.

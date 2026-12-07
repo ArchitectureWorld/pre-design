@@ -25,6 +25,9 @@ import {IDENTITY_REVISE_ONLY,recheckDirectIdentityBody} from './direct-identity-
 import {exactArchivedReviewEnvelope,strictReviewEnvelope,recoverSourceOnlyReviewArchive,savedReviewEnvelope,savedReviewDecision} from './exact-review-envelope.mjs'
 import {calculationAllowed,calculationContext,verifyCalculationSources} from './section-calculation.mjs'
 import {researchContinuationEnabled,deferredResearchTasks,validateResearchContinuationHandoff,researchGapContinuationInstruction} from './section-research-continuation.mjs'
+// BEGIN parallel-inventory-pilot
+import {applyParallelEvidenceReadiness,legacySectionContractText} from './dossier/parallel-evidence-readiness.mjs'
+// END parallel-inventory-pilot
 
 const methods=readFileSync(new URL('./skills/professional-research/SKILL.md',import.meta.url),'utf8')
 const sectionEvidenceRuleStart='<!-- section-evidence-rules:start -->'
@@ -42,6 +45,9 @@ const sectionEvidenceInstruction='\n本次研究与独立审核共用的证据�
 // BEGIN review contract bridge
 const contractInputs=[import.meta.url,...['../../worker/section-agent-guard.mjs','./registration-evidence.mjs','./section-calculation.mjs','./section-response.mjs','./section-scope-recheck.mjs','./section-review-issues.mjs','./section-agent-roles.mjs','./research-matrix.mjs','./section-research-continuation.mjs','../../../src/research-v2/module-claims.ts'].map(path=>new URL(path,import.meta.url))]
 const contractTexts=contractInputs.map(url=>readFileSync(new URL(url),'utf8'))
+// BEGIN parallel-inventory-pilot
+contractTexts[0]=legacySectionContractText(contractTexts[0])
+// END parallel-inventory-pilot
 export const sectionContractHash=digest([...contractTexts,sectionEvidenceRules,professionalMethodsHash].map(digest))
 // The sole frozen continuation compatible with this release differs only by the new optional gap scope.
 const gapBridgeStart=' // BEGIN gap-only review extension\n'
@@ -308,6 +314,9 @@ export function buildSectionTasks(plan,outline){
    dependsOn:[...new Set([...plan.tasks.filter(upstream=>dependencies.has(upstream.chapterId)).map(t=>t.id),...requiredResults.flatMap(r=>r.taskIds)])],
    externalDependencies:plan.externalDependencies?.find(entry=>entry.chapterId===task.chapterId)?.dependsOn??[]}
  })
+ // BEGIN parallel-inventory-pilot
+ if(plan.parallelEvidence!==undefined)return checkSectionDependencies(applyParallelEvidenceReadiness(scheduleReferencedSections(tasks),plan))
+ // END parallel-inventory-pilot
  return checkSectionDependencies(scheduleReferencedSections(tasks))
 }
 
@@ -785,6 +794,9 @@ export function sectionPrompt(claim,project,outline,job,materials,context,dossie
    referenceSkills:catalog.filter(s=>s.id.startsWith('C')&&roles.reference.includes(s.id))}:{})}
  if(claim.role==='review'){
   const reviewTask={id:task.id,title:task.title,chapterId:task.chapterId,depth:task.depth,scope:reviewSectionScope(task.scope),skillIds:candidate.finding.skillIds}
+  // BEGIN parallel-inventory-pilot
+  if(task.independentSourceRule)reviewTask.independentSourceRule=task.independentSourceRule
+  // END parallel-inventory-pilot
   if(task.sectionBinding){
    const {roles:assignedRoles,...basis}=task.sectionBinding
    reviewTask.sectionBinding=basis

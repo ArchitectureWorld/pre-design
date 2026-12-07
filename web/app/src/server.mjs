@@ -1261,14 +1261,20 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           let originalPhotoMatch
           if(job.kind==='workflow'&&job.payload.projectSourceOnly===true&&job.payload.allowStageDraft===true&&
             job.payload.approvedSourceJobId&&job.sectionHandoff?.researchContinuationVersion===1&&
-            !job.payload.generatePresentation&&!job.payload.blockId&&!job.payload.proofreadDraftId&&
-            job.sourceOnlyPhotoCandidates?.length&&typeof workers.runLayoutReference==='function'){
+            !job.payload.generatePresentation&&!job.payload.blockId&&!job.payload.proofreadDraftId){
+            let photoStage='eligibility',visionCalled=false
+            const sourceCount=job.sourceOnlyPhotoCandidates?.length??0
+            originalPhotoMatch={status:'not-paired',stage:photoStage,sourceCount,visionCalled}
+            if(!sourceCount){originalPhotoMatch.reason='no-verified-project-raster'}
+            else if(typeof workers.runLayoutReference!=='function'){originalPhotoMatch.reason='vision-unavailable'}
+            else{
             try{
               const feedback=await workflows.checkWriting(p,outlineState,job,result.response,[],{signal:controller.signal})
               if(!feedback?.length){
                 const approved=new Set(job.sectionHandoff.findings.filter(f=>f.conclusions.some(c=>c.evidenceIndexes?.length)).map(f=>f.taskId))
                 const plan=prepareOriginalPhotoMatch(result.response,job.sourceOnlyPhotoCandidates,approved)
                 if(plan){
+                  photoStage='asset-read'
                   await dossierIntegration.store.assertJobCurrent(p,job.dossierTask)
                   activity.report({stage:'checking_presentation'})
                   const images=[]
@@ -1277,14 +1283,18 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                     const material=materials.find(entry=>entry.id===asset.materialId)
                     images.push(await projectPhotoVisionInput(p,material,{id:asset.materialId,sha256:asset.sha256,filename:'核验项目原图'}))
                   }
+                  photoStage='vision'
+                  visionCalled=true
                   const verified=await withAgent('layout',()=>workers.runLayoutReference({
                     jobId:randomUUID(),prompt:originalPhotoMatchPrompt(plan),images,policy:job.policy_snapshot,
                     modelRole:'vision',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(120000)]),
                   }))
                   const match=applyOriginalPhotoMatch(plan,verified.response)
                   if(match){
+                    photoStage='editorial-check'
                     const validated=await workflows.checkWriting(p,outlineState,job,match.response,[],{signal:controller.signal})
                     if(!validated?.length){
+                      photoStage='layout-fit'
                       const config=await layoutLibrary.bindings(p)
                       if(config.draftId!==null||config.revision!==0||config.global||Object.keys(config.local??{}).length||Object.keys(config.manual??{}).length)
                         throw fail(409,'原图自动匹配仅适用于无自定义绑定的独立阶段稿。')
@@ -1294,15 +1304,16 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                       await (verifyLayoutPages??verifyRelationPages)([fitted],{
                         signal:controller.signal,requiredVisualPageIds:[fitted.id]})
                       result={...result,response:match.response}
-                      originalPhotoMatch={status:'paired',...match.receipt}
-                    }
-                  }else originalPhotoMatch={status:'not-paired'}
-                }
-              }
+                      originalPhotoMatch={status:'paired',stage:'layout-fit',sourceCount,visionCalled,eligiblePageCount:plan.pages.length,...match.receipt}
+                    }else originalPhotoMatch={status:'not-paired',stage:photoStage,sourceCount,visionCalled,reason:'paired-copy-not-accepted'}
+                  }else originalPhotoMatch={status:'not-paired',stage:photoStage,sourceCount,visionCalled,eligiblePageCount:plan.pages.length,reason:'no-verified-match'}
+                }else originalPhotoMatch.reason='no-eligible-page'
+              }else originalPhotoMatch.reason='copy-not-accepted'
             }catch{
               controller.signal.throwIfAborted()
               // Photo selection is optional; no unverified original is added by this lane.
-              originalPhotoMatch={status:'unavailable'}
+              originalPhotoMatch={status:'unavailable',stage:photoStage,sourceCount,visionCalled}
+            }
             }
           }
           activity.report({stage:'finalizing'})
@@ -1946,6 +1957,12 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       !b.recoverArchivedReviewTask&&!b.recoverArchivedResearchTask&&!b.retryTechnicalReviewTask,'限定缺项返修只能承接同一项目资料与独立审核').refine(b=>!b.reviewRestoredResearchTask||!!b.recoverSectionRunJobId&&!b.recoverSavedTechnicalReviewTask&&!b.recoverArchivedReviewTask&&!b.recoverArchivedResearchTask&&!b.retryTechnicalReviewTask&&!b.publishedReview&&!b.resumeSectionRunJobId,'只可单独审核一个已恢复且待审的研究候选').refine(b=>!b.recoverSavedTechnicalReviewTask||!!b.recoverSectionRunJobId&&!b.recoverArchivedReviewTask&&!b.retryTechnicalReviewTask&&
       !b.recoverArchivedResearchTask&&!b.publishedReview&&!b.resumeSectionRunJobId,'只可回放明确指定的一节原审查').refine(b=>!b.recoverArchivedResearchTask||!!b.recoverSectionRunJobId&&!b.recoverArchivedReviewTask&&!b.retryTechnicalReviewTask&&!b.publishedReview&&!b.resumeSectionRunJobId,'只可选择同一已冻结流程的一个原签名研究').refine(b=>!(b.recoverArchivedReviewTask&&b.retryTechnicalReviewTask),'请选择一种原审核恢复方式').refine(b=>!(b.recoverArchivedReviewTask||b.retryTechnicalReviewTask)||!!b.recoverSectionRunJobId&&!b.publishedReview&&!b.resumeSectionRunJobId,'只可选择同一已冻结流程的一个原签名审核').refine(b=>!b.publishedReview||!b.resumeSectionRunJobId&&!b.recoverSectionRunJobId,'新一轮选节核查不能同时恢复旧作业').refine(b=>!b.resumeSectionRunJobId||!b.recoverSectionRunJobId,'请选择一种恢复来源').parse(req.body),
     sectionResearchOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true}))
+  app.post('/api/projects/:id/workflow/source-inventory-parallel-research',req=>{
+    requireAdmin(req)
+    const body=base.extend({outlineVersion:z.number().int().positive()}).strict().parse(req.body)
+    return enqueue(req,'workflow',{...body,parallelEvidenceInventory:true,projectSourceOnly:true,sectionResearchOnly:true,
+      sectionAgents:true,researchMatrix:true,deepReport:true})
+  })
   app.post('/api/projects/:id/workflow/review-after-abort',req=>{
     requireAdmin(req)
     const body=base.extend({outlineVersion:z.number().int().positive(),recoverSectionRunJobId:idSchema,

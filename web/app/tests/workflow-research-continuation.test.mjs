@@ -234,3 +234,11 @@ test('source-only phase drops only a unique unpublished orphan, but never substi
  assert.throws(()=>f.parse(responseWith(orphan,orphan),{sourceOnlyEditorial:true}),/任务不完整/u)
  assert.throws(()=>f.parse({...f.response,blocks:[...f.response.blocks.slice(1),orphan]},{sourceOnlyEditorial:true}),/任务不完整/u)
 })
+
+test('a discarded orphan heading cannot invalidate a unique in-scope published heading',()=>{
+ const f=fixture(),heading=f.response.blocks[0].heading
+ const orphan={id:'outline-01-6',heading,publication:'notes-only',items:[],internalNotes:['不归入当前任务。']}
+ const next={...f.response,blocks:[...f.response.blocks,orphan]}
+ const opts={sourceOnlyEditorial:true}
+ assert.deepEqual(f.parse(next,opts),f.parse(f.response,opts))
+})
