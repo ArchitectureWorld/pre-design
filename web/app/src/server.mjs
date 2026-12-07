@@ -1,3 +1,4 @@
+import {frozenGapProjection,gapProjectionMode} from './gap-projection-source.mjs'
 import {carryPinnedSourcePhoto,quarantineNonDecisionArea} from './source-only-archive-publication.mjs'
 import {authorizeStageConditionReplay,preservedStageConditionResponse} from './archived-stage-condition-replay.mjs'
 import {extractCopyOnlyEnvelope} from './archived-copy-only-envelope.mjs'
@@ -1712,7 +1713,9 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const scopeFormat=body.retryScopeFormatTask?await readScopeFormatRetry(db,p.id,body.recoverSectionRunJobId,body.retryScopeFormatTask,maxSectionRoleAttempts):null
           if(body.retryScopeFormatTask&&!scopeFormat)throw Object.assign(fail(409,'原范围复核格式错误、证据或剩余审核次数已变化。'),{code:'SECTION_RECOVERY_MISMATCH'})
           if(scopeFormat)scopeFormatOriginal=scopeFormat.payload
-          const source=scopeFormat?{...scopeFormat,binding:undefined}:body.retryOutputLimitedReviewTask?
+          const gapProjected=body.repairGapConsistency?await frozenGapProjection(db,p.id,body.recoverSectionRunJobId,body.authorizeReviewRevision):null
+          if(body.repairGapConsistency&&!gapProjected)throw Object.assign(fail(409,'单节待核清单修正须有同一原生独立审核和唯一原候选。'),{code:'SECTION_RECOVERY_MISMATCH'})
+          const source=gapProjected?{...gapProjected,binding:undefined,authorizedReviewRevision:gapProjected.binding}:scopeFormat?{...scopeFormat,binding:undefined}:body.retryOutputLimitedReviewTask?
             await readOutputLimitedReview(db,p.id,body.recoverSectionRunJobId,body.retryOutputLimitedReviewTask,maxSectionRoleAttempts):body.retryPublicEvidenceTask?
             await provePublicEvidenceRetry(db,workers,p,body.recoverSectionRunJobId,body.retryPublicEvidenceTask):body.continueUntouchedDependencies?
             await sectionRecoverySource(db,p.id,body.recoverSectionRunJobId,{untouchedOnly:true}):body.repairInlineCitations?
@@ -1729,7 +1732,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           if(body.retryOutputLimitedReviewTask&&(!!source?.binding?.sourceOnly!==sourceOnlyOutputRetry))
             throw fail(409,'输出限额补审与原任务来源范围不同。')
           const exactInlineRepair=body.repairInlineCitations===true&&source?.authorizedReviewRevision?.mode===citationRepairMode
-          const scopedAnswerOnly=sourceOnlyGapRepair&&body.consistencyRevision===true&&allowsFrozenSourceAnswerAmendment(prior,source?.authorizedReviewRevision,sectionContractHash)
+          const exactGapRepair=sourceOnlyGapRepair&&!!gapProjected&&source.authorizedReviewRevision?.mode===gapProjectionMode
+          const scopedAnswerOnly=sourceOnlyGapRepair&&(exactGapRepair||body.consistencyRevision===true&&allowsFrozenSourceAnswerAmendment(prior,source?.authorizedReviewRevision,sectionContractHash))
           if(sourceOnlyGapRepair&&body.consistencyRevision===true&&!scopedAnswerOnly)
             throw Object.assign(fail(409,'限定答句返修须绑定只有原资料、完整原审核及冻结版本。'),{code:'SECTION_RECOVERY_MISMATCH'})
           if(scopedAnswerOnly&&prior.baseDraftId!==body.baseDraftId){
@@ -1745,7 +1749,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           }
           if(body.repairInlineCitations&&!exactInlineRepair)
             throw Object.assign(fail(409,'正文编号返修须绑定已留档的原审核和同一资料。'),{code:'SECTION_RECOVERY_MISMATCH'})
-          if(sourceOnlyGapRepair&&!exactInlineRepair&&!allowsFrozenSourceAnswerAmendment(prior,source?.authorizedReviewRevision,sectionContractHash)&&!allowsMixedFrozenSectionAmendment(prior,source?.authorizedReviewRevision,sectionContractHash)&&(!prior?.projectSourceOnly||prior.publicResearch||prior.automaticPublicResearch||prior.policyResearch!==false||
+          if(sourceOnlyGapRepair&&!exactInlineRepair&&!exactGapRepair&&!allowsFrozenSourceAnswerAmendment(prior,source?.authorizedReviewRevision,sectionContractHash)&&!allowsMixedFrozenSectionAmendment(prior,source?.authorizedReviewRevision,sectionContractHash)&&(!prior?.projectSourceOnly||prior.publicResearch||prior.automaticPublicResearch||prior.policyResearch!==false||
             prior.publicEvidence?.length||!source?.authorizedReviewRevision?.gapTargets?.length||source.authorizedReviewRevision.targets.length||
             source.authorizedReviewRevision.allowAnswer||source.authorizedReviewRevision.allowOriginalRead||source.authorizedReviewRevision.allowAppendGaps||
             ![sectionContractHash,previousGapOnlyReviewContractHash].includes(prior.sectionContractHash))){
@@ -2134,9 +2138,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/section-research',req=>enqueue(req,'workflow',{
-    ...base.extend({outlineVersion:z.number().int().positive(),projectSourceOnly:z.literal(true).optional(),continueUntouchedDependencies:z.literal(true).optional(),authorizeReviewRevision:workflowBlockId.optional(),consistencyRevision:z.literal(true).optional(),repairInlineCitations:z.literal(true).optional(),retryOutputLimitedReviewTask:workflowBlockId.optional(),resumeSectionRunJobId:idSchema.optional(),recoverSectionRunJobId:idSchema.optional(),recoverArchivedReviewTask:z.string().trim().min(1).max(100).optional(),recoverSavedTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),recoverArchivedResearchTask:workflowBlockId.optional(),reviewRestoredResearchTask:workflowBlockId.optional(),retryTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),
+    ...base.extend({outlineVersion:z.number().int().positive(),projectSourceOnly:z.literal(true).optional(),continueUntouchedDependencies:z.literal(true).optional(),authorizeReviewRevision:workflowBlockId.optional(),consistencyRevision:z.literal(true).optional(),repairGapConsistency:z.literal(true).optional(),repairInlineCitations:z.literal(true).optional(),retryOutputLimitedReviewTask:workflowBlockId.optional(),resumeSectionRunJobId:idSchema.optional(),recoverSectionRunJobId:idSchema.optional(),recoverArchivedReviewTask:z.string().trim().min(1).max(100).optional(),recoverSavedTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),recoverArchivedResearchTask:workflowBlockId.optional(),reviewRestoredResearchTask:workflowBlockId.optional(),retryTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),
       publishedReview:z.object({draftId:idSchema,blockIds:z.array(workflowBlockId).min(1).max(12)}).strict().optional()
-    }).refine(b=>!b.consistencyRevision||b.projectSourceOnly===true&&!!b.authorizeReviewRevision&&!!b.recoverSectionRunJobId&&!b.repairInlineCitations,'限定答句返修须绑定同一项目和原审核').refine(b=>!b.continueUntouchedDependencies||b.projectSourceOnly===true&&!!b.recoverSectionRunJobId&&
+    }).refine(b=>!b.repairGapConsistency||b.projectSourceOnly===true&&!!b.authorizeReviewRevision&&!!b.recoverSectionRunJobId&&
+      !b.repairInlineCitations&&!b.consistencyRevision&&!b.continueUntouchedDependencies&&!b.retryOutputLimitedReviewTask,
+      '待核清单修正只允许精确承接同一项目的章节和原独立审核').refine(b=>!b.consistencyRevision||b.projectSourceOnly===true&&!!b.authorizeReviewRevision&&!!b.recoverSectionRunJobId&&!b.repairInlineCitations,'限定答句返修须绑定同一项目和原审核').refine(b=>!b.continueUntouchedDependencies||b.projectSourceOnly===true&&!!b.recoverSectionRunJobId&&
       !b.authorizeReviewRevision&&!b.repairInlineCitations&&!b.retryOutputLimitedReviewTask&&!b.resumeSectionRunJobId&&!b.publishedReview&&
       !b.reviewRestoredResearchTask&&!b.recoverSavedTechnicalReviewTask&&!b.recoverArchivedReviewTask&&!b.recoverArchivedResearchTask&&!b.retryTechnicalReviewTask,
       '仅可续跑同一仅用项目资料且已解锁的未执行章节').refine(b=>!b.repairInlineCitations||b.projectSourceOnly===true&&!!b.recoverSectionRunJobId&&!!b.authorizeReviewRevision&&!b.publishedReview,

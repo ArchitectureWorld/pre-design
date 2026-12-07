@@ -1,3 +1,5 @@
+import {gapProjectionMode} from './gap-projection-source.mjs'
+import {projectReviewedGap} from './gap-projection.mjs'
 import {bindReviewedAnswerSentences,decodeBoundAnswerPatch} from './answer-spans.mjs'
 import {ARCHIVED_IDENTITY_REVISION,bindArchivedReviewIssues,unchangedArchivedReviewPositions} from './archived-revise-positions.mjs'
 import {citationRepairMode,isOriginalMaterialsLane} from './inline-citation-authority.mjs'
@@ -1604,6 +1606,20 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
     const freshBody=strictReviewEnvelope(result.response,claim.spec.id,claim.candidate.candidateHash)
     if(!freshBody||freshBody!==result.response.trim())throw failure('逐节模型须返回完整 JSON。')
     accepted=sectionReview(freshBody,claim.spec,claim.candidate,sectionReviewEvidence(claim.candidate,claim.dependencies),sectionReviewEcho(claim.candidate,claim.dependencies,claim.feedback,job.payload.researchContinuationVersion))
+   }else if(claim.authorizedReviewRevision?.mode===gapProjectionMode){
+    const grant=claim.authorizedReviewRevision
+    if(role!=='research'||grant.taskId!==claim.taskId||job.payload.repairGapConsistency!==true||
+       !isOriginalMaterialsLane(job.payload)||grant.sourceCandidateHash!==claim.candidate?.candidateHash||
+       digest(grant.review)!==grant.normalizedReviewHash)
+      throw failure('待核清单修正须绑定同一候选和原独立审核。','SECTION_REVIEW_REVISION_SOURCE')
+    const next=projectReviewedGap(claim.candidate,grant.review)
+    if(!next)throw failure('未找到原审核唯一允许的待核事项。','SECTION_REVIEW_REVISION_SOURCE')
+    const {candidateHash:_,...previous}=claim.candidate
+    const body={...previous,finding:next.finding},candidateHash=jsonHash(body)
+    if(candidateHash!==grant.correctedCandidateHash)throw failure('待核清单修正超出限定范围。','SECTION_REVIEW_REVISION_SOURCE')
+    accepted={...body,candidateHash}
+    execution={scope:'gap-projection-editorial',role:'research',reviewAttemptId:grant.reviewAttemptId,
+      sourceCandidateHash:grant.sourceCandidateHash,correctedCandidateHash:candidateHash,normalizedReviewHash:grant.normalizedReviewHash}
    }else if(claim.authorizedReviewRevision?.mode===citationRepairMode){
     const grant=claim.authorizedReviewRevision
     if(role!=='research'||grant.taskId!==claim.taskId||job.payload.repairInlineCitations!==true||!isOriginalMaterialsLane(job.payload)||
@@ -1973,7 +1989,7 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
        throw failure('补审的输出限额回执未绑定原候选。','SECTION_REVIEW_REPLAY_SOURCE')
      prompt=compactOutputLimitedReview(prompt,claim.outputLimitReview.variant)
     }
-    const answerReview=role==='review'&&amended?.answerSentences===true&&amended.taskId===claim.spec.id
+    const answerReview=role==='review'&&(amended?.answerSentences===true||amended?.mode===gapProjectionMode)&&amended.taskId===claim.spec.id
     if(answerReview)prompt=compactOutputLimitedReview(prompt)
     result=await invoke(prompt,answerReview?false:allowWebRead,role==='research'?calculationContext(claim.spec,materials,context.baseEvidence):null,!claim.outputLimitReview&&!answerReview)
      if(claim.gapContinuation)execution={...execution,gapContinuation:claim.gapContinuation}
