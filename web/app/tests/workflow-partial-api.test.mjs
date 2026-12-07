@@ -106,7 +106,7 @@ test('PostgreSQL API delivers approved subset, retains partial status through la
  const store=await createWorkflowStore(f.db),outline=await(await createOutlineStore(f.db)).current(f.p)
  const payload={outlineVersion:1,baseDraftId:next.id,blockId:deferredId,text:'补写规模结论。',...await store.prepare(f.p,outline,{outlineVersion:1,baseDraftId:next.id,blockId:deferredId,text:'补写规模结论。'})}
  const blocked={id:randomUUID(),payload}
- await f.db.query("INSERT INTO jobs(id,project_id,kind,status,payload) VALUES($1,$2,'workflow','running',$3)",[blocked.id,f.p.id,payload])
+ await f.db.query("INSERT INTO jobs(id,project_id,kind,status,payload,request_id,fingerprint) VALUES($1,$2,'workflow','running',$3,$4,'partial-fixture')",[blocked.id,f.p.id,payload,randomUUID()])
  await assert.rejects(store.save(f.p,outline,blocked,JSON.stringify({blocks:[{id:deferredId,items:[{...item,id:deferredId+'-item-1'}],internalNotes:[]}]}),[]),/暂缓研究任务/)
  assert.equal((await store.current(f.p,false)).current.id,next.id)
 
@@ -122,7 +122,7 @@ test('PostgreSQL API delivers approved subset, retains partial status through la
  const {rows:[source]}=await f.db.query('SELECT payload FROM jobs WHERE id=$1',[job.id]),legacyPayload={...source.payload}
  delete legacyPayload.researchContinuationVersion
  const legacyId=randomUUID()
- await f.db.query("INSERT INTO jobs(id,project_id,kind,status,payload) VALUES($1,$2,'workflow','partial',$3)",[legacyId,f.p.id,legacyPayload])
+ await f.db.query("INSERT INTO jobs(id,project_id,kind,status,payload,request_id,fingerprint) VALUES($1,$2,'workflow','partial',$3,$4,'legacy-fixture')",[legacyId,f.p.id,legacyPayload,randomUUID()])
  const legacy=await store.prepare(f.p,outline,{outlineVersion:1,researchMatrix:true,sectionAgents:true,resumeSectionRunJobId:legacyId})
  assert.equal(Object.hasOwn(legacy,'researchContinuationVersion'),false,'resuming a historical job must not opt it into new behavior')
  await assert.rejects(store.prepare({...f.p,id:randomUUID()},outline,{outlineVersion:1,researchMatrix:true,sectionAgents:true,resumeSectionRunJobId:legacyId}),/本项目/)
