@@ -200,7 +200,7 @@ function formalFocusPage(item,deepReport){
    item.paragraphs.every(line=>typeof line==='string'&&line.trim())&&
    item.evidenceIndexes.length>0);
 }
-export function parseWorkflowResult(response,outline,blockId,{requireStructured=false,itemId,requireReport=false,sectionPages=false,sourceOnlyEditorial=false,requirePageVisuals=false,allowAssumptions=false,existingSectionText,noteTargets,previousBlocks,researchPlan,sectionHandoff,requireSectionHandoff=false,researchContinuationVersion,existingResearchContinuation,existingResearchFindings,existingResearchReviewed=false,scopedResearch,policyResearch=false,publicResearch=false,automaticPublicResearch=false,deepReport=false,requireDecisionLedger=false,policySections=false,policyRequested=false,webReads=[],publicEvidence=[]}={}){
+export function parseWorkflowResult(response,outline,blockId,{requireStructured=false,itemId,requireReport=false,sectionPages=false,sourceOnlyEditorial=false,requirePageVisuals=false,requireDeckVisualCoverage=false,allowAssumptions=false,existingSectionText,noteTargets,previousBlocks,researchPlan,sectionHandoff,requireSectionHandoff=false,researchContinuationVersion,existingResearchContinuation,existingResearchFindings,existingResearchReviewed=false,scopedResearch,policyResearch=false,publicResearch=false,automaticPublicResearch=false,deepReport=false,requireDecisionLedger=false,policySections=false,policyRequested=false,webReads=[],publicEvidence=[]}={}){
  let text,json,parsed,bytes=0
  const invalid=(category,issues)=>Object.assign(workflowError('模型未返回有效的阶段稿结构；原稿保留，请重试。'),{
   workflowStructure:{category,bytes},
@@ -419,7 +419,7 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
    }
   }
  }
- if(requirePageVisuals){
+ if(requireDeckVisualCoverage){
   const coverageIssue=presentationDeckVisualCoverageIssue(blocks.flatMap(workflowBlockItems),{requireImages:!sourceOnlyEditorial})
   if(coverageIssue)editorialFeedback.push({target:'整册',field:'图文覆盖',category:'page-visual',instruction:coverageIssue})
  }

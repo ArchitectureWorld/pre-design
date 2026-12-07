@@ -259,7 +259,7 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
     ...block,items:block.items.map(bindExistingVisualAnchors),
    }))}
   }
-  const normalized=parseWorkflowResult(response,outline,blockId,{requireStructured:true,itemId,sectionPages,sourceOnlyEditorial:!!job.payload.approvedSourceJobId,requirePageVisuals:!!job.payload.generatePresentation,requireReport:!!job.payload.reportSkillHash,allowAssumptions:!!job.payload.allowAssumptions,existingSectionText:previous?.blocks.find(b=>b.id===blockId)?.sectionText,noteTargets,previousBlocks:previous?.blocks,
+  const normalized=parseWorkflowResult(response,outline,blockId,{requireStructured:true,itemId,sectionPages,sourceOnlyEditorial:!!job.payload.approvedSourceJobId,requirePageVisuals:!!job.payload.generatePresentation,requireDeckVisualCoverage:!!job.payload.generatePresentation&&!blockId&&!itemId&&!noteTargets&&!sitePlan,requireReport:!!job.payload.reportSkillHash,allowAssumptions:!!job.payload.allowAssumptions,existingSectionText:previous?.blocks.find(b=>b.id===blockId)?.sectionText,noteTargets,previousBlocks:previous?.blocks,
    researchPlan:job.payload.researchPlan??job.payload.inheritedResearch?.plan,sectionHandoff:job.sectionHandoff,requireSectionHandoff:job.payload.sectionAgents,
    researchContinuationVersion:job.payload.researchContinuationVersion,existingResearchContinuation:job.payload.inheritedResearch,
    existingResearchFindings:job.payload.inheritedResearch?.findings,existingResearchReviewed:job.payload.inheritedResearch?.reviewStatus==='approved',
