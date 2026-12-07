@@ -45,3 +45,14 @@ export function grantsEvidenceSeam(body,policy,original,retries){
   isDeepStrictEqual(r.policy_snapshot,policy)&&r.status==='failed'&&r.error==='分批改稿超出定点文字范围，原稿未变。'&&
   ['approvedSourceJobId','repairSourceDraftJobId','inputFingerprint','outlineVersion','baseDraftId','baseRevision'].every(key=>r.payload[key]===body[key])
 }
+export function grantsArchiveOnlyStage(body,policy,original,retries){
+ if(retries.length!==5)return false
+ const r=retries.find(x=>x.id===body.stageBatchArchiveAfterJobId)
+ if(!r||!grantsEvidenceSeam(body,policy,original,retries.filter(x=>x!==r)))return false
+ const {stageBatchAfterJobId,stageBatchResidualAfterJobId,stageBatchReframeAfterJobId,stageBatchEvidenceAfterJobId,...rest}=r.payload??{}
+ return !rest.stageBatchArchiveAfterJobId&&safeLane(rest)&&stageBatchAfterJobId===body.stageBatchAfterJobId&&
+  stageBatchResidualAfterJobId===body.stageBatchResidualAfterJobId&&stageBatchReframeAfterJobId===body.stageBatchReframeAfterJobId&&
+  stageBatchEvidenceAfterJobId===body.stageBatchEvidenceAfterJobId&&isDeepStrictEqual(r.policy_snapshot,policy)&&
+  r.status==='failed'&&r.error==='资料清单页修订无法与原归档逐项对应；未保存。'&&
+  ['approvedSourceJobId','repairSourceDraftJobId','inputFingerprint','outlineVersion','baseDraftId','baseRevision'].every(key=>r.payload[key]===body[key])
+}

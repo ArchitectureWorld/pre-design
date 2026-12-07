@@ -1,3 +1,4 @@
+import {hasScopedUncertainty} from './archive-only-reply.mjs'
 import {projectCitationSlot,assertLabelOnlyScope} from './page-evidence-seam.mjs'
 import {createHash} from 'node:crypto'
 import {nextEditorialBatch} from './batches.mjs'
@@ -86,12 +87,11 @@ export async function reframeArchivedClientPage({projected,remaining,first,secon
  // Update both scoped targets in memory. The final result must still pass the exact original validator.
  if(lastAttempt){
   assertLabelOnlyScope({approved:reframe.facts,visible:[result.page.title,...(result.page.paragraphs??[])]})
-  if(typeof result.condition?.text!=='string'||/(?:全卷|全册|整份|现有记载(?:均)?未涉及|资料(?:一律|均)?未涉及)/u.test(result.condition.text)||
-    !/(?:未(?:核实|核定|确认|明确)|尚(?:无|未)|未知)/u.test(result.condition.text))throw fail()
+  if(!hasScopedUncertainty(result.condition?.text))throw fail()
  }
  const withCondition=JSON.parse(applyCopySlots(condition,JSON.stringify({edits:[result.condition]})))
  const final=JSON.stringify(applyInventoryReframe({...reframe,doc:withCondition},result.page))
  const after=await check(final)
  if(!Array.isArray(after)||after.length)throw fail()
- return {response:final,modelCalls:1,eventCount:answer.eventCount??0}
+ return {response:final,modelCalls:answer.archived?0:1,eventCount:answer.eventCount??0}
 }
