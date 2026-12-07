@@ -2304,7 +2304,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       })
     })
   })
-  const originalPhotoSelector=z.object({draftId:idSchema,visualId:idSchema,pageId:z.string().min(1).max(150),materialId:idSchema}).strict()
+  const originalPhotoSelector=z.object({draftId:idSchema,visualId:idSchema,pageId:z.string().min(1).max(150),materialId:idSchema,mode:z.literal('split-table-companion').optional()}).strict()
   app.post('/api/projects/:id/workflow/source-photo-preflight',async req=>{
     requireAdmin(req)
     const selector=originalPhotoSelector.parse(req.body),p=await project(req)

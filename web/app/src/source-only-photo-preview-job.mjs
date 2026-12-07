@@ -12,12 +12,12 @@ const bad=code=>Object.assign(new Error('原图复核未发布，原预览保留
  * Dossier currency, completed source-card review and asset registry checks are performed in
  * readPinnedInputs against the same project inside the server's queue lock.
  */
-export async function resolveSourcePhotoReview({projectId,draftId,visualId,pageId,materialId},readPinnedInputs){
- const target={projectId,draftId,visualId,pageId,materialId}
+export async function resolveSourcePhotoReview({projectId,draftId,visualId,pageId,materialId,mode},readPinnedInputs){
+ const target={projectId,draftId,visualId,pageId,materialId,...(mode?{mode}:{})}
  const bound=await readPinnedInputs(target)
  if(bound?.projectId!==projectId||bound.draft?.id!==draftId||bound.visual?.id!==visualId||
     bound.asset?.materialId!==materialId||!sourceOnlyPreviewOk(bound.draft,draftId))return null
- const plan=preparePhotoOnlyPreview({...bound,targetPageId:pageId})
+ const plan=preparePhotoOnlyPreview({...bound,targetPageId:pageId,mode})
  return plan&&{target,plan,requestId:requestPrefix+plan.scopeHash,scopeHash:plan.scopeHash,contractVersion}
 }
 

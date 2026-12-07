@@ -85,6 +85,12 @@ async function fixture(t,{withPhoto=false,asAdmin=false,withSecondPage=false}={}
  app=await createApp({db,workers,projectsRoot:root,users:[admin,owner],verifyLayoutPages:async(pages,options)=>{
   // Real renderer is used. Browser geometry is covered separately by the Chromium suite.
   trace.qa.push({pages,options})
+  const wide=trace.forceSplitTable&&pages.find(page=>page.item.table?.rows?.length===5&&!page.tablePart)
+  if(wide){
+   throw Object.assign(new Error('本页表格和正文在可读字号下仍放不下'),{code:'LAYOUT_PAGE_UNFIT',pageIssues:[
+    {pageId:wide.id,code:'overflow',slot:'table',scrollHeight:454,clientHeight:210,scrollWidth:177,clientWidth:177}
+   ]})
+  }
   if(trace.chromiumPhotoPreview){
    const {verifyPages}=await import('../src/layout-library/validation.mjs')
    trace.realBrowserQa=await verifyPages(pages,options)
@@ -798,4 +804,59 @@ test('batched archive admission loads current policy without dispatching when li
  assert.deepEqual((await f.state()).jobs.map(j=>j.id),before.jobs.map(j=>j.id))
  assert.equal(f.trace.writing.length,writes)
  assert.equal(f.trace.attempts.length,attempts)
+})
+
+test('a verified original-photo companion after a split table preserves every archived page and renders a reader pointer', {
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t,{asAdmin:true,withPhoto:true}), frame={baseRevision:0,outlineVersion:1}
+ const post=(route,body,user)=>f.request('POST',f.base+'/workflow/'+route,body,user)
+ const research=await post('section-research',{...frame,requestId:randomUUID(),projectSourceOnly:true})
+ assert.equal(research.statusCode,200,research.body);await f.app.waitForJobs()
+ f.trace.photoAbstain=true
+ f.setWriting(()=>{
+  const raw=photoWriting(),item=raw.blocks[0].items[0]
+  item.paragraphs[0]='场地北侧入口衔接既有街道，逐步改善入口与街道的联系。'
+  raw.editorial.chapters[0].lead=item.paragraphs[0]
+  item.table={columns:['要素','情况'],rows:Array.from({length:5},(_,i)=>['要素'+(i+1),'北侧入口衔接既有街道。'])}
+  return raw
+ })
+ const writing=await post('source-only-draft',{...frame,requestId:randomUUID(),approvedSourceJobId:research.json().id,allowStageDraft:true})
+ assert.equal(writing.statusCode,200,writing.body);await f.app.waitForJobs()
+ f.trace.forceSplitTable=true
+ const draft=(await f.state()).workflow.current
+ assert.ok(draft)
+ const initial=await post('source-only-preview',{requestId:randomUUID(),baseRevision:0,draftId:draft.id})
+ assert.equal(initial.statusCode,200,initial.body)
+ const before=(await f.state()).workflow.visuals.current
+ const parent=before.pages.find(x=>x.tablePart?.part===1)
+ assert.ok(parent)
+ const selector={draftId:draft.id,visualId:before.id,pageId:parent.id,materialId:f.photoId,mode:'split-table-companion'}
+ const usual=await post('source-photo-preflight',{...selector,mode:undefined})
+ assert.equal(usual.statusCode,409,usual.body)
+ const possible=await post('source-photo-preflight',selector)
+ assert.equal(possible.statusCode,200,possible.body)
+ f.trace.photoAbstain=false
+ const calls=f.trace.photoCalls??0,writes=f.trace.writing.length
+ const {requestId,scopeHash}=possible.json(),pick=await post('source-photo-review',{requestId,selector,baseRevision:0})
+ assert.equal(pick.statusCode,200,pick.body);await f.app.waitForJobs()
+ const job=(await f.state()).jobs.find(x=>x.id===pick.json().id)
+ assert.equal(job.result?.photoStatus,'matched',JSON.stringify(job))
+ assert.equal(f.trace.photoCalls,calls+1)
+ f.trace.chromiumPhotoPreview=true
+ const finish=await post('source-only-preview',{requestId:randomUUID(),baseRevision:0,draftId:draft.id,
+  photoReview:{sourceVisualId:before.id,scopeHash,reviewJobId:job.id}})
+ assert.equal(finish.statusCode,200,finish.body)
+ const after=(await f.state()).workflow.visuals.current
+ const photo=after.pages.find(x=>x.id===parent.id+'-photo')
+ assert.ok(photo)
+ assert.deepEqual(after.pages.filter(x=>x.id!==photo.id),before.pages)
+ assert.equal(photo.nativeAssets?.images[0].provenance.materialId,f.photoId)
+ assert.equal(f.trace.writing.length,writes)
+ const art=await f.request('GET',f.base+'/artifacts/workflow-visual-'+after.id+'-html')
+ assert.equal(art.statusCode,200)
+ assert.equal([...art.body.matchAll(/data-photo-reference="1"/gu)].length,1)
+ assert.match(art.body,/（见图）/u)
+ assert.equal(f.trace.qa.at(-1).options.requiredVisualPageIds[0],photo.id)
+ assert.ok(f.trace.realBrowserQa)
 })

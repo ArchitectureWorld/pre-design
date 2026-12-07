@@ -1,3 +1,4 @@
+import {fitPhotoCompanionClaim} from './photo-companion-proof.mjs'
 import {chronologyOnly,chronologyPreview} from './chronology-preview.mjs'
 import {photoOnlyRenderPreservesContent} from './source-only-photo-preview-proof.mjs'
 import {rebindStrictCopyPages,preservesStrictCopyPreview,fitStrictCopyClaim} from './strict-copy-preview.mjs'
@@ -148,12 +149,17 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     const cfg=await layoutLibrary.bindings(p,conn)
     if(cfg.revision!==bindingProof.expectedBindingRevision||source.layoutBindingRevision!==cfg.revision)
      throw workflowError('排版配置已变动，原预览保留。')
-    const prior=source.pages.find(page=>page.id===change.targetPageId)
-    const [compiled]=await layoutLibrary.compilePages([{...prior,item:change.item}],cfg)
+    const prior=source.pages.find(page=>page.id===(change.companion?bindingProof.sourcePageId:change.targetPageId))
+    if(!prior)throw workflowError('不能核实配图的原页。')
+    const {tablePart:_tablePart,nativeLayout:_priorLayout,nativeAssets:_priorAssets,...seed}=prior
+    const shaped=change.companion?{...seed,id:change.targetPageId,itemId:change.targetPageId,
+     hierarchyNumber:prior.hierarchyNumber?prior.hierarchyNumber+' 图':undefined,item:change.item}: {...prior,item:change.item}
+    const [compiled]=await layoutLibrary.compilePages([shaped],cfg)
     assertProjectSourceMedia([compiled],projectPhotos)
     const [resolved]=await resolveLayoutAssets([compiled],p,conn,{signal})
     const fitted=await fitOriginalPhotoCandidate(resolved)
-    pages=source.pages.map(page=>page.id===change.targetPageId?fitted:page)
+    pages=change.companion?source.pages.flatMap(page=>page.id===change.insertAfter?[page,fitted]:[page]):
+     source.pages.map(page=>page.id===change.targetPageId?fitted:page)
     bindingRevision=cfg.revision
     requiredVisualPageIds=[change.targetPageId]
     keepExistingMedia=true
@@ -398,7 +404,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     pages=pages.map(page=>untouched.get(page.id)??mediaPages.get(page.id))
    }
    }
-   const numberedPages=bindReportNumbers(draft,pages)
+   const numberedPages=photoProof?.change.companion?pages:bindReportNumbers(draft,pages)
    if(body.applyHierarchyNumbering&&numberedPages.every((page,i)=>page.hierarchyNumber===pages[i].hierarchyNumber&&page.hierarchyChapterNumber===pages[i].hierarchyChapterNumber))
     throw workflowError('当前成果已经采用统一编号。')
    pages=numberedPages
@@ -440,6 +446,13 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
      })}
      try{qa=await verifyLayoutPages(pages,qaOptions)}
      catch(error){
+      if(photoProof?.change.companion){
+       const fitted=fitPhotoCompanionClaim(pages,error,photoProof.change.targetPageId)
+       if(!fitted||!photoOnlyRenderPreservesContent({previousPages:source.pages,nextPages:fitted,...photoProof}))throw error
+       qa=await verifyLayoutPages(fitted,qaOptions)
+       pages=fitted
+       return
+      }
       if(body.copyRefresh){
        const config=await layoutLibrary.bindings(p,conn)
        if(config.revision!==body.copyRefresh.bindingRevision||config.draftId!==null&&config.draftId!==draft.id)throw error

@@ -56,7 +56,7 @@ export function renderNativePage(page,spec=page.nativeLayout){
   const pos=`left:${size(r.x,0,1)*100}%;top:${size(r.y,0,1)*100}%;width:${size(r.w,0,1)*100}%;height:${size(r.h,0,1)*100}%;font-size:${fs/W*100}cqw;line-height:${size(t.lineHeight,1.2,1.9)}`
   let body=''
   if(s.role==='title')body=presentationTitle(item,page.hierarchyNumber)
-  if(s.role==='claim')body=item.paragraphs.map(p=>`<p>${page.finalVisual?alignedCopy(p,item):esc(p)}</p>`).join('')
+  if(s.role==='claim')body=item.paragraphs.map(p=>`<p>${page.finalVisual?alignedCopy(p,item,{includeReference:true}):esc(p)}</p>`).join('')
   if(s.role==='body')body=`<ul>${item.points.map(p=>`<li>${page.finalVisual?alignedCopy(p,item):esc(p)}</li>`).join('')}</ul>`
   if(s.role==='source')body=`<span>${esc(page.chapterTitle)}${page.finalVisual?'':' · 资料 '+esc((item.evidenceIndexes??[]).map(i=>`[${i+1}]`).join(' '))}</span>`
   if(s.role==='table')body=item.table?(page.finalVisual?renderPresentationTable:renderStructuredTable)(item.table,{preserveStructure:isQualitativePresentationTable(item)}):'<div class="ln-missing">缺少表格内容</div>'
