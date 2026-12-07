@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {planConditionalOriginalOptions,conditionalOptionsCardIsScoped} from '../src/conditional-option-frontier.mjs'
+import {planConditionalOriginalOptions,conditionalOptionsCardIsScoped,conditionalOptionsResearchPrompt} from '../src/conditional-option-frontier.mjs'
 const prereq=(id,chapterId,signed=true)=>({taskId:id,spec:{id,chapterId},state:signed?'approved':'blocked',reason:signed?null:'review',signedApproval:signed,candidateHash:signed?'a'.repeat(64):null})
 const fixture=()=>{
  const dependencies=['facts','district','industry','resources']
@@ -40,4 +40,20 @@ test('checks actual conditional options and origin, not unsupported output or di
   x=>{x.finding.conclusions[1].text=x.finding.conclusions[0].text},x=>{x.evidence[0].materialId='other'},
   x=>{x.finding.status='supported'},x=>{x.finding.gaps=[]},x=>{x.calculations=[{}]},
  ]){const x=structuredClone(c);change(x);assert.equal(ok(x),false,change.toString())}
+})
+
+test('conditional contract finishes after generic guidance and only allows scoped content without renumbering',()=>{
+ const before='普通章节可分别写 fact 和 inference。'
+ const suffix='\n任务数据：'+JSON.stringify({evidence:[0,1,2,3,4]})
+ const output=conditionalOptionsResearchPrompt(before+suffix,[
+  {kind:'content',materialId:'scope'}, {kind:'content',materialId:'other'},
+  {kind:'metadata',materialId:'scope'}, null, {kind:'content',materialId:'scope'}
+ ],['scope'])
+ assert.ok(output.startsWith(before))
+ assert.ok(output.endsWith(suffix))
+ assert.match(output,/只用 proposal/u)
+ assert.match(output,/这些内容编号：0、4。/u)
+ assert.doesNotMatch(output,/这些内容编号：0、1/u)
+ assert.throws(()=>conditionalOptionsResearchPrompt('没有数据边界',[],['scope']),TypeError)
+ assert.throws(()=>conditionalOptionsResearchPrompt(before+suffix,[],['scope','scope']),TypeError)
 })

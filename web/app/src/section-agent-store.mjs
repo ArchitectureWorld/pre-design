@@ -1162,8 +1162,8 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       if(conditional){
         await copyRestoredReviewCheckpoint(c,resumeFromJobId,jobId)
         const changed=await c.query(`UPDATE pd_section_agent_tasks SET state='pending',block_reason=NULL,dependencies=$3::text[]
-          WHERE job_id=$1 AND task_id=$2 AND state='blocked' AND block_reason='dependency' AND revision=0
-          AND research_count=0 AND review_count=0 AND candidate_id IS NULL AND review_id IS NULL`,[jobId,conditional.taskId,conditional.openEdges])
+          WHERE job_id=$1 AND task_id=$2 AND state='blocked' AND block_reason=$5 AND revision=0
+          AND research_count=$4 AND review_count=0 AND candidate_id IS NULL AND review_id IS NULL`,[jobId,conditional.taskId,conditional.openEdges,conditional.retry?.expectedResearchCount??0,conditional.retry?'research_failed':'dependency'])
         if(changed.rowCount!==1)throw error('RESUME_MISMATCH','条件设想只可承接同一个未执行节。')
         const {rows:drift}=await c.query(`WITH before AS (SELECT * FROM pd_section_agent_tasks WHERE job_id=$1),
          after AS (SELECT * FROM pd_section_agent_tasks WHERE job_id=$2)
@@ -1291,10 +1291,11 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       const conditional=run.continuation_payload?.sectionRecovery?.conditionalOptions
       if(conditional){
         const proof=await lockedConditionalOptions(c,run.project_id,run.resume_from,jobId,conditional)
+        const priorResearch=conditional.retry?.expectedResearchCount??0
         if(!proof||task.task_id!==conditional.taskId||task.revision!==0||task.review_count!==0||
            !isDeepStrictEqual(task.dependencies,conditional.openEdges)||digest(task.spec)!==conditional.originalSpecHash||
-           (role==='research'?task.research_count!==0||task.candidate_id!==null:
-            task.research_count!==1||!conditionalOptionsCardIsScoped(task.candidate,task.task_id,conditional.materialIds)))
+           (role==='research'?task.research_count!==priorResearch||task.candidate_id!==null:
+            task.research_count!==priorResearch+1||!conditionalOptionsCardIsScoped(task.candidate,task.task_id,conditional.materialIds)))
           throw error('RESUME_MISMATCH','条件设想只能研究和独立审查各一次，原条件不得扩张。')
       }
 
@@ -1444,7 +1445,7 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       const failed = operation === 'failure'
       const conditional=run.continuation_payload?.sectionRecovery?.conditionalOptions
       if(conditional&&(!await lockedConditionalOptions(c,run.project_id,run.resume_from,jobId,conditional)||
-        task.task_id!==conditional.taskId||task.revision!==0||task.research_count!==1||
+        task.task_id!==conditional.taskId||task.revision!==0||task.research_count!==(conditional.retry?.expectedResearchCount??0)+1||
         task.review_count!==(task.role==='review'?1:0)||!isDeepStrictEqual(task.dependencies,conditional.openEdges)||
         digest(task.spec)!==conditional.originalSpecHash||
         operation==='research'&&!conditionalOptionsCardIsScoped(value,task.task_id,conditional.materialIds)))

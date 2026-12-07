@@ -46,6 +46,25 @@ export function planConditionalOriginalOptions({rows,taskId,priorAttemptTaskIds,
 }
 
 export const conditionalOptionsInstruction='只提出备选方向，不选定方案、不证明实施可行。未通过的背景章节只记为资料缺口，其卡片及措辞不用于推理。各备选至少说明适用人群、活动和空间、运作方式，以及成立前提、触发核验和不成立时的替代。区分原件记载与拟议判断；不得宣称客流、规模、投资、可达时长、法定边界、许可或实际建设条件已确认。未经清晰核证的行动只写为想法或待核，不使用精确量值。保持独立专业审核。'
+// Keep the existing evidence table and its indexes immutable. The list only
+// identifies admissible existing references for this specific contract.
+export function conditionalOptionsResearchPrompt(prompt,baseEvidence,materialIds){
+ const marker='\n任务数据：',at=typeof prompt==='string'?prompt.lastIndexOf(marker):-1
+ if(at<0||!Array.isArray(baseEvidence)||!idList(materialIds)||!materialIds.length)
+  throw new TypeError('Invalid conditional research prompt context')
+ const selected=new Set(materialIds)
+ const indexes=baseEvidence.flatMap((entry,index)=>entry?.kind==='content'&&selected.has(entry.materialId)?[index]:[])
+ const rules=[
+  conditionalOptionsInstruction,
+  '以下为本节最终输出约束，覆盖前文对一般章节的事实、推断或统计条目的输出示例。',
+  'finding.status 必须是 conditional；提交 2–12 个相互不同的备选，每条 conclusions[].kind 只用 proposal，assumptions 每条必须有具体前提。原件事实和推断只做推理输入，不作为单独结论。answer 汇总备选和差别，不另写未附依据的现状事实；待核事项写 gaps。',
+  '已存在的证据表只可引用这些内容编号：'+(indexes.join('、')||'无')+'。其它编号即使显示在表中也不能引用，不能更改或重排编号。',
+  '确需补读时，仅用本节受限工具读取获准材料；按原协议提交 materials 中经核对的新引文，并沿用表尾原编号规则。不要填公开网页、其它材料、元数据或计算；至少一个建议必须绑定获准原文。不能把假设当作结论。',
+  '发送前自检每条都是 proposal、前提不为空、引用均在本节允许范围，且没有把任何备选写成定案。'
+ ].join('\n')
+ return prompt.slice(0,at)+'\n'+rules+prompt.slice(at)
+}
+
 export function conditionalOptionsCardIsScoped(candidate,taskId,originalMaterialIds){
  const {finding,evidence,calculations}=candidate??{}
  const selected=new Set(originalMaterialIds??[])

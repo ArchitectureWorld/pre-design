@@ -1,4 +1,4 @@
-import {conditionalOptionsCardIsScoped,conditionalOptionsInstruction} from './conditional-option-frontier.mjs'
+import {conditionalOptionsCardIsScoped,conditionalOptionsInstruction,conditionalOptionsResearchPrompt} from './conditional-option-frontier.mjs'
 import {directoryFollowupKind} from './directory-gap-followup-proof.mjs'
 import {clarifyDirectoryGap,literalWhitespaceReviewConflict} from './section-review-literal-check.mjs'
 import {omitUnsupportedDeferredExample} from './scope-aside.mjs'
@@ -2018,7 +2018,7 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
     if(conditional){
       if(conditional.taskId!==claim.taskId||!isOriginalMaterialsLane(job.payload))
         throw failure('条件设想仅可执行已绑定的一节。','SECTION_REVIEW_REVISION_SOURCE')
-      prompt=conditionalOptionsInstruction+'\n'+prompt
+      prompt=role==='research'?conditionalOptionsResearchPrompt(prompt,context.baseEvidence,conditional.materialIds):conditionalOptionsInstruction+'\n'+prompt
     }
     const scopedPaths=conditional&&role==='research'?materials.filter(file=>conditional.materialIds.includes(file.sourceId)).map(file=>file.path):undefined
     if(scopedPaths&&scopedPaths.length!==conditional.materialIds.length)
