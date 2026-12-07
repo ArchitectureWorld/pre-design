@@ -6,6 +6,10 @@ const textPage=id=>({id,title:id,paragraphs:['一段完整的解释性正文。'
 const chartPage=id=>({id,title:id,paragraphs:['本页比较两个有依据的方向。'],points:[],chart:{type:'bar',title:'方向比较',categories:['方向甲','方向乙'],series:[{name:'已核验指标',values:[1,2]}]}})
 const imagePage=id=>({id,title:id,paragraphs:['入口空间与步行活动的关系。'],points:[],figure:{materialId:id,caption:'入口空间与步行活动'}})
 
+test('a single-page interim note is not forced to invent an image',()=>{
+ assert.equal(presentationDeckVisualCoverageIssue([textPage('single-note')]),null)
+})
+
 test('a deck made entirely of text-led pages is rejected',()=>{
  const issue=presentationDeckVisualCoverageIssue(Array.from({length:6},(_,i)=>textPage('text-'+i)))
  assert.match(issue,/整册图文覆盖不足/)

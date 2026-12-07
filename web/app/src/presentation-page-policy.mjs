@@ -47,7 +47,7 @@ export function isTextLedPresentationPage(item){
 export function presentationDeckVisualCoverageIssue(items,{requireImages=true}={}){
  const pages=items.filter(item=>item?.pageRole!=='transition')
  const total=pages.length
- if(!total)return null
+ if(total<2)return null
  const visualPages=pages.filter(item=>!isTextLedPresentationPage(item)).length
  const minimumVisualPages=Math.ceil(total*.75)
  const issues=[]
