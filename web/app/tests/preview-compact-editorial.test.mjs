@@ -36,3 +36,21 @@ test('measured fallback leaves user-bound pages untouched and will not accept un
  await assert.rejects(fitMixedSourcePreview(pages,failed({...issue('one'),scrollWidth:1600}),config,compile,verify,compile),{code:'LAYOUT_PAGE_UNFIT'})
  await assert.rejects(fitMixedSourcePreview(pages,failed(issue('one')),config,compile,verify,compile),{code:'LAYOUT_PAGE_UNFIT'})
 })
+test('a legacy claim and table overflow are remeasured together before a split',async()=>{
+ const pages=fixture()
+ const overflow=failed(issue('one'),{...issue('one'),slot:'table',clientHeight:486,scrollHeight:493})
+ const refused=()=>{throw overflow}
+ let calls=0
+ const result=await fitMixedSourcePreview(pages,overflow,config,refused,async next=>{
+  calls++
+  assert.equal(next[0].nativeLayout.renderer,'pre-design-native-html-v2.0')
+  assert.equal(next[0].nativeLayout.theme.bodySize,pages[0].nativeLayout.theme.bodySize)
+  assert.strictEqual(next[0].item,pages[0].item)
+  assert.strictEqual(next[1],pages[1])
+  return {passed:true}
+ },refused)
+ assert.equal(calls,1)
+ assert.equal(result.qa.passed,true)
+ const userLayout={...config,manual:{one:{layoutId:'selected'}}}
+ await assert.rejects(fitMixedSourcePreview(pages,overflow,userLayout,refused,refused,refused),{code:'LAYOUT_PAGE_UNFIT'})
+})

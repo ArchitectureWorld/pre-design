@@ -1,3 +1,9 @@
+## 2026-12-07: Remeasure combined claim and table overflow
+
+A default, unbound legacy preview page with simultaneous vertical claim and table overflow now tries the existing compact claim layout before deciding whether it needs table pagination. Browser measurement remains mandatory. No text, rows, evidence, type size, or user-authored binding changes.
+
+This is a narrow addition atop the verified continuity changes. The combined local suite passed 162 tests with no skips. After a reversible 4320 rollout, the previously rejected saved stage draft rendered successfully through the official preview without further model calls. That validates layout recovery, not the quality or photographic content of a finished report. No project files or live outputs are included.
+
 ## 2026-12-07：阶段稿连续修订与补审依赖承接
 
 继续使用现有 outcome-report 支线和 Draft PR #2。此次增量保留 Dot 已验证的金额、限定语与占位节修复，补齐阶段稿连续改稿的任务指令与研究来源承接、首次审核超时补审通过后的未执行依赖接续，以及版本哈希和错误中间稿恢复的相关回归。

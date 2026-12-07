@@ -62,13 +62,22 @@ export async function fitMixedSourcePreview(initial,error,config,compile,verify,
   // For a page with both issues split the table first, then measure the new lead page again.
   const splitIds=new Set(tableOnly.map(i=>i.pageId));
   const replacements=new Map();
+  // A legacy table with simultaneous claim and grid overflow cannot use the
+  // structured table splitter yet. First try the existing capacity-preserving
+  // compact claim layout; let the browser remeasure its table before splitting.
+  const remeasure=new Set();
+  for(const i of issues.filter(i=>i.slot==='claim'&&splitIds.has(i.pageId))){
+   const page=measuredCompactClaimFit(index.get(i.pageId),i,config);
+   if(page){replacements.set(i.pageId,page);fitted.add(i.pageId);remeasure.add(i.pageId)}
+  }
   for(const i of issues.filter(i=>i.slot==='claim'&&!splitIds.has(i.pageId))){
    const page=measuredPreviewClaimFit(index.get(i.pageId),i,config)??measuredCompactClaimFit(index.get(i.pageId),i,config);
    if(!page)throw error;
    replacements.set(i.pageId,page);fitted.add(i.pageId);
   }
   if(replacements.size)pages=pages.map(p=>replacements.get(p.id)??p);
-  if(tableOnly.length)pages=splitTables(pages,{code:error.code,pageIssues:tableOnly,message:error.message},config,compile,fitted);
+  const readyToSplit=tableOnly.filter(i=>!remeasure.has(i.pageId));
+  if(readyToSplit.length)pages=splitTables(pages,{code:error.code,pageIssues:readyToSplit,message:error.message},config,compile,fitted);
   try{return {pages,qa:await verify(pages)}}catch(next){error=next}
  }
  throw error;
