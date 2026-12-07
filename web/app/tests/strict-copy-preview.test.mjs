@@ -27,6 +27,8 @@ test('source-only provenance is carried in a read-only grant; only two copy fiel
 })
 for(const [name,change] of [
  ['different source project',s=>s.research.projectId=uuid(9)],
+ ['substituted source-only research',s=>s.current.document.sourceOnlyResearchJobId=uuid(9)],
+ ['missing original source-only research',s=>{delete s.prior.document.sourceOnlyResearchJobId}],
  ['wrong frozen job',s=>s.frozen.taskInstructionSourceId='job:'+uuid(9)],
  ['external research',s=>s.research.payload.publicResearch=true],
  ['new assertion of approval',s=>s.current.document.blocks[0].items[0].paragraphs=['Planning permission is approved.']],

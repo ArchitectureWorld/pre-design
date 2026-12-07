@@ -52,8 +52,11 @@ export function deriveRecoveredCopyPreview({projectId,current,interim,published,
  const grant=deriveSourceOnlyPreview({projectId,current:published,prior,base,archiveJob})
  if(!grant)return null
  const a=current.document,b=interim.document,d=published.document,{changedBlockId:blockId,changedItemId:itemId}=a;
+ // The intermediate copy may contain the error being recovered. Bind its exact
+ // receipt and structure, but preserve quantities and qualifications against
+ // the verified published source below, never against that intermediate error.
  if(b.sourceDraftId!==d.id||interim.payload.baseDraftId!==d.id||b.version!==d.version+1||a.research?.jobId!==grant.researchJobId||
-    !compare(b,d,blockId,itemId,false)||!compare(a,b,blockId,itemId,true))return null
+    !compare(b,d,blockId,itemId,false)||!compare(a,b,blockId,itemId,false))return null
  const changed=compare(a,d,blockId,itemId,true);if(!changed)return null
  return {draftId:a.id,researchJobId:grant.researchJobId,documentDigest:digest(a),copyEnvelopeProof:{sourceJobId:failed.id,draftId:a.id},
   copyOnlyProof:{previousDraftId:d.id,directSourceDraftId:b.id,blockId,itemId,...changed}}

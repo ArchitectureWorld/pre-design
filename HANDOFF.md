@@ -1,3 +1,9 @@
+## 2026-12-07：阶段稿连续修订与补审依赖承接
+
+继续使用现有 outcome-report 支线和 Draft PR #2。此次增量保留 Dot 已验证的金额、限定语与占位节修复，补齐阶段稿连续改稿的任务指令与研究来源承接、首次审核超时补审通过后的未执行依赖接续，以及版本哈希和错误中间稿恢复的相关回归。
+
+详见 [本轮行为、验证范围与项目验收场景](docs/reviews/2026-12-07-continuity-fixes.md)。定向 CI 显式执行新增及此前遗漏的相关测试；成功与否以本次提交的 CI 结果为准。本次源代码迭代沿用既有入口，不包含生产部署。
+
 ## 2026-12-07: Preserve qualifications during copy-only revisions
 
 Copy-only editing now guards standalone approval, uncertainty, rights and scope statements as well as numbers. The protected text and any nearby referenced predicate must remain consistent; actual changes about authority or evidence use the reviewed revision path. This is a conservative guard for recognized statements, not a general test of semantic equivalence.

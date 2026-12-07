@@ -22,19 +22,20 @@ const writing=()=>({reportTitle:'沿河公共服务方向',editorial:{subtitle:'
 ]})
 
 const photoFact='场地北侧入口衔接既有街道。现有管理范围为 1071364.64 m²。该管理范围不得作为本次项目红线或可建设用地。'
-function photoWriting(){
+function photoWriting(withSecondPage=false){
  const writingBase=writing(),block=writingBase.blocks[0]
  block.sectionText='北侧入口与现有街道直接相接，体现到达关系。';block.sectionEvidenceIndexes=[0]
  Object.assign(block.items[0],{title:'北侧入口与街道衔接',paragraphs:[photoFact],evidenceIndexes:[0],
   pageIntent:{relationship:'spatial',visualPriority:'text',purpose:'说明入口与街道关系。'}})
+ if(withSecondPage)block.items.push({...structuredClone(block.items[0]),title:'北侧入口的到达关系'})
  writingBase.editorial.chapters[0].lead=photoFact
  return writingBase
 }
-async function fixture(t,{withPhoto=false,asAdmin=false}={}){
+async function fixture(t,{withPhoto=false,asAdmin=false,withSecondPage=false}={}){
  const env=await createTestDb();assert.equal(env.engine,'postgresql')
  const db=env.db,root=await mkdtemp(join(tmpdir(),'partial-delivery-')),trace={attempts:[],writing:[],qa:[]}
  const admin={id:'partial-admin',role:'admin',token:'a'.repeat(40)},owner={id:'partial-owner',role:'user',token:'b'.repeat(40)}
- let app,nextWriting=withPhoto?photoWriting:writing
+ let app,nextWriting=withPhoto?()=>photoWriting(withSecondPage):writing
  const workers={
   async call(project){return {project:{projectId:project.id,currentRevision:0},proposals:[],stateObjects:[]}},
   async runSectionAgent(_project,options){
@@ -71,7 +72,7 @@ async function fixture(t,{withPhoto=false,asAdmin=false}={}){
    assert.equal(images[0].mimeType,'image/jpeg')
    assert.equal((await sharp(Buffer.from(images[0].data,'base64')).metadata()).width,120)
    const input=JSON.parse(prompt.split('\n').at(-1))
-   assert.equal(input.pages.length,1);assert.equal(input.photos.length,1)
+   assert.equal(input.pages.length,withSecondPage?2:1);assert.equal(input.photos.length,1)
    assert.equal(images[0].fileId,input.photos[0].materialId)
    return {response:JSON.stringify({outcome:'depicts-page-object',materialId:images[0].fileId,assetHash:images[0].sha256,
     pageKey:input.pages[0].pageKey,anchor:'北侧入口',observed:'识别出北侧入口与街道路面。'})}
@@ -388,11 +389,11 @@ test('native copy-only editing rejects a changed nonnumeric planning qualificati
 })
 
 
-test('the native partial-report copy edit can refresh its exact review preview and keeps scope and pins',{
+test('successive native partial-report edits across two pages preserve previews and reject new unmerged inputs',{
  skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
 },async t=>{
  const {packageDigest}=await import('../src/layout-library/contract.mjs')
- const f=await fixture(t,{asAdmin:true,withPhoto:true}),base={baseRevision:0,outlineVersion:1}
+ const f=await fixture(t,{asAdmin:true,withPhoto:true,withSecondPage:true}),base={baseRevision:0,outlineVersion:1}
  const post=(suffix,body)=>f.request('POST',f.base+'/workflow/'+suffix,{...base,...(suffix==='source-only-preview'?{outlineVersion:undefined}:{}),requestId:randomUUID(),...body})
  const readDossier=async()=>(await f.request('GET',f.base+'/dossier')).json()
  const before=await readDossier()
@@ -411,25 +412,76 @@ test('the native partial-report copy edit can refresh its exact review preview a
  assert.equal(writeJob.result?.originalPhotoMatch?.status,'paired');assert.equal(writeJob.result.originalPhotoMatch.visionCalled,true)
  const p=await post('source-only-preview',{draftId:prior.id})
  assert.equal(p.statusCode,200,p.body)
- const old=(await f.state()).workflow.visuals.current
- const oldPage=old.pages[0],oldItem=prior.blocks[0].items.find(item=>item.id===oldPage.itemId)
- const nextItem={...oldItem,title:'沿河慢行服务'}
- f.setWriting(()=>({blocks:[{id:approvedId,items:[nextItem],internalNotes:[]}]}))
- const revision=await post('draft',{baseDraftId:prior.id,blockId:approvedId,itemId:oldItem.id,text:'简化页标题，保留全部结论、依据和范围。',copyOnlyRevision:true})
- assert.equal(revision.statusCode,200,revision.body);await f.app.waitForJobs()
- const updated=(await f.state()).workflow.current
- assert.notEqual(updated.id,prior.id)
- assert.equal(updated.research.completion,'partial')
- const attempt=await post('source-only-preview',{draftId:updated.id,copyRefresh:{
-  sourceVisualId:old.id,pageId:oldPage.id,bindingRevision:old.layoutBindingRevision,expectedItemDigest:packageDigest(oldPage.item),
- }})
- assert.equal(attempt.statusCode,200,attempt.body)
- const after=(await f.state()).workflow.visuals.current
- assert.equal(after.researchScope.completion,'partial')
- assert.equal(after.researchScope.approvedTaskCount,1)
- assert.equal(after.researchScope.deferredTaskCount,1)
- assert.equal(after.pages.length,old.pages.length)
- assert.equal(after.pages[0].item.title,nextItem.title)
- assert.deepEqual(after.pages[0].item.paragraphs,oldPage.item.paragraphs)
- assert.deepEqual(after.pages[0].item.evidenceIndexes,oldPage.item.evidenceIndexes)
+ const original=(await f.state()).workflow.visuals.current
+ assert.equal(original.pages.length,2)
+ assert.equal(original.pages[0].nativeAssets.image.materialId,f.photoId)
+ let draft=prior,preview=original,finalTaskId
+ const writingJobs=[]
+ // Changing pages must not lose the verified provenance of either earlier edit.
+ for(const [pageIndex,title] of [[0,'沿河慢行服务'],[1,'北侧入口联系'],[0,'沿河服务联系']]){
+  const oldPage=preview.pages[pageIndex],oldItem=draft.blocks[0].items.find(item=>item.id===oldPage.itemId)
+  const nextItem={...oldItem,title}
+  f.setWriting(()=>({blocks:[{id:approvedId,items:[nextItem],internalNotes:[]}]}))
+  const revision=await post('draft',{baseDraftId:draft.id,blockId:approvedId,itemId:oldItem.id,
+   text:'简化本页标题为“'+title+'”，保留全部事实、原件、条件和范围。',copyOnlyRevision:true})
+  assert.equal(revision.statusCode,200,revision.body);await f.app.waitForJobs()
+  const state=await f.state(),updated=state.workflow.current
+  assert.notEqual(updated.id,draft.id)
+  assert.equal(state.jobs.find(j=>j.id===revision.json().id).status,'partial')
+  assert.equal(updated.sourceOnlyResearchJobId,approvedSourceJobId)
+  assert.deepEqual(updated.research,{...prior.research,writingOnlyRevision:true})
+  const [task]=(await f.db.query('SELECT payload FROM pd_dossier_tasks WHERE job_id=$1',[revision.json().id])).rows
+  finalTaskId=task.payload.taskId
+  assert.deepEqual(task.payload.publishedWritingSource?.instructions.map(i=>i.jobId)??[],[...writingJobs].reverse())
+  const copyRefresh={sourceVisualId:preview.id,pageId:oldPage.id,bindingRevision:preview.layoutBindingRevision,
+   expectedItemDigest:packageDigest(oldPage.item)}
+  if(writingJobs.length===1){
+   const stale=await post('source-only-preview',{draftId:updated.id,copyRefresh:{...copyRefresh,expectedItemDigest:'0'.repeat(64)}})
+   assert.equal(stale.statusCode,409,stale.body)
+   assert.equal((await f.state()).workflow.visuals.current.id,preview.id)
+  }
+  const refreshed=await post('source-only-preview',{draftId:updated.id,copyRefresh})
+  assert.equal(refreshed.statusCode,200,refreshed.body)
+  const after=(await f.state()).workflow.visuals.current
+  const html=await f.request('GET',f.base+'/artifacts/workflow-visual-'+after.id+'-html')
+  assert.equal(html.statusCode,200,html.body.slice(0,240));assert.ok(html.body.includes(title))
+  assert.deepEqual(after.researchScope,original.researchScope)
+  assert.equal(after.researchScope.completion,'partial')
+  assert.equal(after.researchScope.approvedTaskCount,1)
+  assert.equal(after.researchScope.deferredTaskCount,1)
+  assert.equal(after.pages.length,preview.pages.length)
+  for(const [index,page] of after.pages.entries()){
+   if(index!==pageIndex){assert.deepEqual(page,preview.pages[index]);continue}
+   assert.ok(page.nativeLayout)
+   assert.equal(page.item.title,title)
+   assert.deepEqual(page.item.paragraphs,oldPage.item.paragraphs)
+   assert.deepEqual(page.item.evidenceIndexes,oldPage.item.evidenceIndexes)
+   assert.deepEqual(page.nativeLayout,oldPage.nativeLayout)
+   assert.deepEqual(page.nativeAssets,oldPage.nativeAssets)
+  }
+  writingJobs.push(revision.json().id);draft=updated;preview=after
+ }
+ const frozen=await f.request('GET',f.base+'/dossier/tasks/'+finalTaskId)
+ assert.equal(frozen.json().status,'current',frozen.body)
+ const remembered=(await f.db.query('SELECT id,payload FROM jobs WHERE id=ANY($1::uuid[])',[writingJobs])).rows
+ await f.db.query("UPDATE jobs SET payload=payload-'text' WHERE id=ANY($1::uuid[])",[writingJobs])
+ assert.equal((await f.request('GET',f.base+'/dossier/tasks/'+finalTaskId)).json().status,'pending_inputs')
+ for(const job of remembered)await f.db.query('UPDATE jobs SET payload=$2 WHERE id=$1',[job.id,job.payload])
+ assert.equal((await f.request('GET',f.base+'/dossier/tasks/'+finalTaskId)).json().status,'current')
+ const extra=await f.request('POST',f.base+'/dossier/messages',{requestId:randomUUID(),text:'新增要求：需要重新核对岸线开放范围。',intent:'requirement'})
+ assert.equal(extra.statusCode,200,extra.body)
+ const blocked=await post('draft',{baseDraftId:draft.id,blockId:approvedId,itemId:draft.blocks[0].items[0].id,
+  text:'继续简化标题，保留已审来源。',copyOnlyRevision:true})
+ assert.equal(blocked.statusCode,409,blocked.body)
+ assert.equal(blocked.json().code,'DOSSIER_PENDING_INPUTS')
+ assert.equal((await f.request('GET',f.base+'/dossier/tasks/'+finalTaskId)).json().status,'pending_inputs')
+ const material=await f.request('POST',f.base+'/materials',{filename:'新增开放范围.txt',content:Buffer.from('用户新增岸线开放范围资料。').toString('base64'),requestId:randomUUID(),baseRevision:0})
+ assert.equal(material.statusCode,200,material.body)
+ const outdated=await post('draft',{baseDraftId:draft.id,blockId:approvedId,itemId:draft.blocks[0].items[0].id,
+  text:'继续简化标题，保留已审来源。',copyOnlyRevision:true})
+ assert.equal(outdated.statusCode,409,outdated.body)
+ assert.equal(outdated.json().code,'WORKFLOW_OUTLINE_REQUIRED')
+ const retained=await f.state()
+ assert.equal(retained.workflow.current.id,draft.id)
+ assert.equal(retained.workflow.visuals.current.id,preview.id)
 })

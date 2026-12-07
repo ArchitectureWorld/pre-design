@@ -2,11 +2,12 @@ import {isDeepStrictEqual} from 'node:util'
 import {digest} from './dossier/contract.mjs'
 
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v)
-const fields=['scopedResearch','inputFingerprint','researchPlan','text','publicResearch','policyResearch','publicEvidence']
+const fields=['scopedResearch','researchContinuationVersion','inputFingerprint','researchPlan','text','publicResearch','policyResearch','publicEvidence']
 const immutable=p=>Object.fromEntries(fields.map(k=>[k,p[k]]))
 export function restoredSectionInputHash(row,contract=row?.payload?.sectionContractHash){
  const p=row.payload
- return digest(JSON.parse(JSON.stringify({contract,...(p.scopedResearch?{scopedResearch:p.scopedResearch}:{}),confirmed:p.inputFingerprint,plan:p.researchPlan,
+ return digest(JSON.parse(JSON.stringify({contract,...(p.scopedResearch?{scopedResearch:p.scopedResearch}:{}),
+  ...(Object.hasOwn(p,'researchContinuationVersion')?{researchContinuationVersion:p.researchContinuationVersion}:{}),confirmed:p.inputFingerprint,plan:p.researchPlan,
   dossier:row.dossier.snapshotHash,dossierState:row.dossier.state??null,policy:row.policy.revision,
   web:!!(p.publicResearch||p.policyResearch),instruction:p.text??'',archivedEvidence:(p.publicEvidence??[]).map(e=>[e.sourceId,e.contentHash])})))
 }

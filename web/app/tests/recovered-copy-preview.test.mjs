@@ -28,6 +28,29 @@ test('verified zero-model receipt binds exact current target to last published v
  assert.equal(g.copyOnlyProof.directSourceDraftId,interim.id);
  assert.equal(g.copyOnlyProof.newItem.title,current.document.blocks[0].items[1].title);
 });
+test('recovery restores the published qualification instead of preserving an interim assertion',()=>{
+ const s=structuredClone(seed);
+ for(const stage of [s.base,s.prior,s.published,s.current])stage.document.blocks[0].items[1].paragraphs=['River access is unverified.'];
+ s.interim.document.blocks[0].items[1].paragraphs=['River access is approved.'];
+ assert.ok(copyEnvelopeReceipt(projectId,s.current,s.interim,s.failed));
+ const grant=deriveRecoveredCopyPreview(s);assert.ok(grant);
+ assert.deepEqual(grant.copyOnlyProof.newItem.paragraphs,s.published.document.blocks[0].items[1].paragraphs);
+});
+test('a number shared with an interim draft is not authority to add it to the published copy',()=>{
+ const s=structuredClone(seed);
+ s.interim.document.blocks[0].items[1].title='Hold for 30 days; Draft wording';
+ s.current.document.blocks[0].items[1].title='Hold for 30 days; Revised wording';
+ assert.ok(copyEnvelopeReceipt(projectId,s.current,s.interim,s.failed));
+ assert.equal(deriveRecoveredCopyPreview(s),null);
+});
+test('an interim permission cannot become a published qualification through archive recovery',()=>{
+ const s=structuredClone(seed);
+ s.interim.document.blocks[0].items[1].title='Draft wording';
+ s.current.document.blocks[0].items[1].title='Revised wording';
+ for(const stage of [s.interim,s.current])stage.document.blocks[0].items[1].paragraphs=['River access is approved.'];
+ assert.ok(copyEnvelopeReceipt(projectId,s.current,s.interim,s.failed));
+ assert.equal(deriveRecoveredCopyPreview(s),null);
+});
 for(const [name,change] of [
  ['cross-project archive',s=>s.failed.projectId=u(77)],
  ['non-designated failure',s=>s.failed.error='timed out'],

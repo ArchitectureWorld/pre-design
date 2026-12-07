@@ -13,6 +13,7 @@ export async function readyUntouchedDependencies(db,projectId,jobId,authorizedSu
     AND (j.payload#>>'{sectionRecovery,scopeFormatRetry,taskId}' IS NOT NULL OR
     j.payload#>>'{sectionRecovery,outputLimitReview,taskId}' IS NOT NULL OR
     j.payload#>>'{sectionRecovery,restoredIndependentReview,taskId}' IS NOT NULL OR
+    j.payload#>>'{sectionRecovery,stoppedReview,mode}'='deadline-once' OR
     j.payload#>>'{sectionRecovery,authorizedReviewRevision,mode}'='archived-identity-revision-v1'
     AND j.payload#>>'{sectionRecovery,authorizedReviewRevision,sourceResearchCount}'='3'
     AND j.payload#>>'{sectionRecovery,authorizedReviewRevision,sourceReviewCount}'='2')
@@ -43,6 +44,65 @@ export async function readyUntouchedDependencies(db,projectId,jobId,authorizedSu
     AND v.receipt->>'requestedPolicyRevision'=h.policy_revision::text
     AND v.receipt#>'{parent,requests,0}' IS NOT NULL AND v.receipt#>'{calls,0}' IS NOT NULL
     AND v.receipt#>>'{restoredIndependentReview,candidateId}'=t.candidate_id::text
+
+  UNION ALL
+  SELECT t.task_id
+  FROM lineage h JOIN lineage p ON p.job_id=h.resume_from AND p.depth=1 AND p.resume_from IS NULL
+  JOIN pd_section_agent_tasks original ON original.job_id=p.job_id
+    AND original.task_id=h.payload#>>'{sectionRecovery,stoppedReview,taskId}'
+    AND original.state='blocked' AND original.block_reason='uncertain' AND original.review_count=1
+    AND original.review_id IS NULL AND original.authorized_review_revision IS NULL
+  JOIN pd_section_agent_tasks t ON t.job_id=h.job_id AND t.task_id=original.task_id AND t.state='approved'
+    AND t.candidate_id=original.candidate_id AND t.revision=original.revision
+    AND t.research_count=original.research_count AND t.review_count=2 AND t.authorized_review_revision IS NULL
+    AND t.candidate_id::text=h.payload#>>'{sectionRecovery,stoppedReview,candidateId}'
+  JOIN pd_section_agent_attempts c ON c.id=t.candidate_id AND c.job_id=p.job_id AND c.task_id=t.task_id
+    AND c.revision=t.revision AND c.role='research' AND c.state='saved'
+  JOIN pd_section_agent_attempts a ON a.id::text=h.payload#>>'{sectionRecovery,stoppedReview,attemptId}'
+    AND a.job_id=p.job_id AND a.task_id=t.task_id AND a.revision=t.revision AND a.role='review'
+    AND a.state='uncertain' AND a.result IS NULL AND a.finished_at IS NOT NULL
+    AND a.failure->>'code'='SECTION_REVIEW_DEADLINE' AND a.failure->>'uncertain'='true'
+    AND c.finished_at<=a.started_at
+  JOIN pd_section_agent_attempts v ON v.id=t.review_id AND v.job_id=h.job_id AND v.task_id=t.task_id
+    AND v.revision=t.revision AND v.role='review' AND v.state='saved' AND v.finished_at IS NOT NULL
+    AND a.finished_at<=v.started_at
+  WHERE h.depth=0 AND h.payload->>'deadlineReviewRetry'='true'
+    AND h.payload->>'acknowledgePriorUsageUncertain'='true'
+    AND h.payload->>'recoverSectionRunJobId'=p.job_id::text
+    AND h.payload->>'retryAbortedReviewAttempt'=a.id::text
+    AND h.payload#>>'{sectionRecovery,stoppedReview,mode}'='deadline-once'
+    AND h.payload#>>'{sectionRecovery,stoppedReview,projectId}'=h.project_id::text
+    AND h.payload#>>'{sectionRecovery,stoppedReview,reviewCount}'='1'
+    AND h.payload#>>'{sectionRecovery,stoppedReview,sessionId}'=a.receipt->>'sessionId'
+    AND h.payload#>>'{sectionRecovery,stoppedReview,outcome}'='aborted_without_verdict'
+    AND h.payload#>>'{sectionRecovery,stoppedReview,accounting}'='uncertain'
+    AND h.payload#>>'{sectionRecovery,stoppedReview,archiveHash}' ~ '^[a-f0-9]{64}$'
+    AND h.payload#>>'{sectionRecovery,stoppedReview,promptHash}' ~ '^[a-f0-9]{64}$'
+    AND nullif(h.payload#>>'{sectionRecovery,stoppedReview,authorizedBy}','') IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM (VALUES(h.payload),(p.payload)) frozen(payload)
+      WHERE frozen.payload->>'projectSourceOnly' IS DISTINCT FROM 'true'
+        OR frozen.payload->>'sectionResearchOnly' IS DISTINCT FROM 'true'
+        OR frozen.payload->>'policyResearch' IS DISTINCT FROM 'false'
+        OR COALESCE(frozen.payload->>'publicResearch','false')<>'false'
+        OR COALESCE(frozen.payload->>'automaticPublicResearch','false')<>'false'
+        OR COALESCE(frozen.payload->>'generatePresentation','false')<>'false'
+        OR COALESCE(frozen.payload->'publicEvidence','[]'::jsonb)<>'[]'::jsonb)
+    AND c.result->>'candidateHash' ~ '^[a-f0-9]{64}$' AND c.result#>>'{finding,taskId}'=t.task_id
+    AND c.result->>'candidateHash'=h.payload#>>'{sectionRecovery,stoppedReview,candidateHash}'
+    AND c.receipt->>'outcome'='completed' AND c.receipt->>'scope'='section-agent' AND c.receipt->>'role'='research'
+    AND c.receipt->>'attemptId'=c.id::text AND c.receipt->>'requestedPolicyRevision'=h.policy_revision::text
+    AND a.receipt->>'outcome'='uncertain' AND a.receipt->>'scope'='section-agent' AND a.receipt->>'role'='review'
+    AND a.receipt->>'attemptId'=a.id::text AND a.receipt->>'sessionId'='section-review-'||a.id::text
+    AND a.receipt->>'requestedPolicyRevision'=h.policy_revision::text
+    AND v.result->>'decision'='pass' AND v.result->>'modelDecision'='pass'
+    AND v.receipt->>'scope'='section-agent' AND v.receipt->>'outcome'='completed' AND v.receipt->>'turnOutcome'='completed'
+    AND v.receipt->>'attemptId'=v.id::text AND v.receipt->>'role'='review'
+    AND v.receipt->>'sessionId'='section-review-'||v.id::text AND v.receipt->>'requestedPolicyRevision'=h.policy_revision::text
+    AND v.receipt#>>'{parent,status}'='recorded'
+    AND v.receipt#>'{parent,requests,0}' IS NOT NULL AND v.receipt#>'{calls,0}' IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM pd_section_agent_attempts other WHERE other.job_id=p.job_id AND other.task_id=t.task_id
+      AND (other.started_at>a.started_at OR other.role='review' AND other.id<>a.id))
+    AND NOT EXISTS(SELECT 1 FROM pd_section_agent_attempts other WHERE other.job_id=h.job_id AND other.id<>v.id)
 
   UNION ALL
   SELECT t.task_id

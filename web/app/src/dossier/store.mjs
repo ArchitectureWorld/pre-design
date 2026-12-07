@@ -2,7 +2,7 @@ import {proveArchiveCopyTaskInputs,proveArchiveCopySuccessor} from './archived-c
 import {copyEnvelopeReceipt} from '../recovered-copy-preview.mjs';
 /** PostgreSQL adapter. All new tables are additive. Sources remain in existing materials/jobs. */
 import {randomUUID} from 'node:crypto';
-import {proveScopedWriter} from './scoped-writing-continuation.mjs';
+import {proveScopedWriter,scopedWriterInstructionIds} from './scoped-writing-continuation.mjs';
 import {relative,isAbsolute} from 'node:path';
 import {materialUploadIssue} from '../material-policy.mjs';
 import {excludeInternalPreview,parsePreviewAttestations} from './preview-attestation.mjs';
@@ -98,12 +98,14 @@ export async function readInputs(c,p,internalPreviews=previewAttestations){
  const retryText=await textForPolicyReview(c,p.id,sources);
  const inputs={projectId:p.id,metadata:project.metadata??{},sources,retryText};inputs.inputHash=inputFingerprint(inputs);return inputs;
 }
-function taskInputHash(inputs,snapshot,jobId,discussionJobId,annotationIds=[]){
+function taskInputHash(inputs,snapshot,jobId,discussionJobId,annotationIds=[],publishedWritingSource=null){
+ const writingIds=publishedWritingSource?scopedWriterInstructionIds(publishedWritingSource,inputs,snapshot):[];
+ if(!writingIds||publishedWritingSource&&publishedWritingSource.jobId!==discussionJobId)return null;
  if((!jobId&&!discussionJobId&&!annotationIds.length)||inputs.inputHash===snapshot?.inputHash)return inputs.inputHash;
  // Discussion-to-outline is derived work. Only unarchived task instructions may
  // be excluded; every file, user supplement and already-adopted source still counts.
  const archived=new Set((snapshot?.sources??[]).map(s=>s.sourceId));
- const ownSources=[...[jobId,discussionJobId].filter(Boolean).map(id=>'job:'+id),...annotationIds.map(id=>'annotation:'+id)];
+ const ownSources=[...[jobId,discussionJobId,...writingIds].filter(Boolean).map(id=>'job:'+id),...annotationIds.map(id=>'annotation:'+id)];
  const ignore=new Set(ownSources.filter(id=>!archived.has(id)));
  const withoutOwn={...inputs,sources:inputs.sources.filter(s=>!ignore.has(s.sourceId))};
  const previousHash=inputFingerprint(withoutOwn);
@@ -112,7 +114,7 @@ function taskInputHash(inputs,snapshot,jobId,discussionJobId,annotationIds=[]){
 function storedTaskState(task,snapshot,inputs){
  const origin=task.payload
  if(origin.sourceTaskId&&snapshot?.snapshotHash!==origin.snapshotHash)return {status:'stale',reason:'恢复作业原先冻结的总档已换版',currentRevision:snapshot?.revision??0}
- return assessTask(task,snapshot,taskInputHash(inputs,snapshot,origin.sourceJobId??task.job_id,origin.discussionJobId,origin.annotationIds))
+ return assessTask(task,snapshot,taskInputHash(inputs,snapshot,origin.sourceJobId??task.job_id,origin.discussionJobId,origin.annotationIds,origin.publishedWritingSource))
 }
 async function recoveryPair(c,projectId,jobId,sourceId){
  const jobs=await rows(c,'SELECT id,kind,payload,status FROM jobs WHERE project_id=$1 AND (id=$2 OR id=$3)',[projectId,jobId,sourceId])
@@ -164,13 +166,16 @@ async function isPublishedImageSourceCurrent(c,p,jobId,binding,snapshot,inputs,a
  if(!body||body.baseDraftId!==binding.draftId||body.sourceVisualId!==binding.visualId)return false
  return (await publishedImageWriter(c,p,body,snapshot,inputs,allowOwnDraft?jobId:null))===binding.jobId
 }
-async function completedScopedWriter(c,p,request,snapshot,inputs,activeJobId){
+async function completedScopedWriter(c,p,request,snapshot,inputs,activeJobId,{earlier=false,seen=new Set()}={}){
  if(!request?.baseDraftId||!request?.blockId||!request?.itemId)return null;
+ if(seen.has(request.baseDraftId))return null;
+ seen.add(request.baseDraftId);
  const [proof]=await rows(c,`SELECT d.id AS draft_id,d.version,d.outline_version,d.input_hash,
           d.document->>'sourceDraftId' AS source_draft_id,
           d.document->>'changedBlockId' AS changed_block,
           d.document->>'changedItemId' AS changed_item,
           d.document->'research'->>'writingOnlyRevision' AS writing_only,
+          d.document->'research' AS latest_research,prev.document->'research' AS previous_research,
           prev.id AS previous_id,prev.version AS previous_version,prev.outline_version AS previous_outline,
           prev.input_hash AS previous_inputs,
           j.id AS job_id,j.kind,j.status,j.payload AS writer_payload,
@@ -178,9 +183,9 @@ async function completedScopedWriter(c,p,request,snapshot,inputs,activeJobId){
    FROM workflow_drafts d
    JOIN workflow_drafts prev ON prev.project_id=d.project_id
     AND prev.id::text=d.document->>'sourceDraftId' AND prev.version=d.version-1
-   JOIN jobs j ON j.project_id=d.project_id AND j.id=d.job_id AND j.kind='workflow' AND j.status='completed'
+   JOIN jobs j ON j.project_id=d.project_id AND j.id=d.job_id AND j.kind='workflow' AND j.status IN ('completed','partial')
    JOIN pd_dossier_tasks t ON t.project_id=d.project_id AND t.job_id=j.id
-   WHERE d.project_id=$1 AND d.id=$2 AND d.version=(SELECT max(r.version) FROM workflow_drafts r WHERE r.project_id=d.project_id)`,[p.id,request.baseDraftId]);
+   WHERE d.project_id=$1 AND d.id=$2 AND ($3::boolean OR d.version=(SELECT max(r.version) FROM workflow_drafts r WHERE r.project_id=d.project_id))`,[p.id,request.baseDraftId,earlier]);
  if(!proof)return null;
  let sourceInputs=inputs;
  if(activeJobId){
@@ -193,10 +198,16 @@ async function completedScopedWriter(c,p,request,snapshot,inputs,activeJobId){
      s.text!==request.text||s.sha256!==digest(request.text)))return null;
   sourceInputs={...inputs,sources:inputs.sources.filter(s=>s.sourceId!=='job:'+activeJobId)};
  }
- return proveScopedWriter({projectId:p.id,request,snapshot,inputs:sourceInputs,fingerprint:inputFingerprint,
+ let previousWriter=null;
+ if(proof.archived?.discussionJobId){
+  const earlierInputs={...sourceInputs,sources:sourceInputs.sources.filter(s=>s.sourceId!=='job:'+proof.job_id)};
+  previousWriter=await completedScopedWriter(c,p,{...proof.writer_payload,baseDraftId:proof.previous_id},snapshot,earlierInputs,null,{earlier:true,seen});
+  if(!previousWriter)return null;
+ }
+ return proveScopedWriter({projectId:p.id,request,snapshot,inputs:sourceInputs,fingerprint:inputFingerprint,previousWriter,
   latest:{id:proof.draft_id,projectId:p.id,version:proof.version,outlineVersion:proof.outline_version,inputHash:proof.input_hash,
-    sourceDraftId:proof.source_draft_id,changedBlockId:proof.changed_block,changedItemId:proof.changed_item,writingOnlyRevision:proof.writing_only==='true',jobId:proof.job_id},
-  previous:{id:proof.previous_id,projectId:p.id,version:proof.previous_version,outlineVersion:proof.previous_outline,inputHash:proof.previous_inputs},
+    sourceDraftId:proof.source_draft_id,changedBlockId:proof.changed_block,changedItemId:proof.changed_item,writingOnlyRevision:proof.writing_only==='true',jobId:proof.job_id,research:proof.latest_research},
+  previous:{id:proof.previous_id,projectId:p.id,version:proof.previous_version,outlineVersion:proof.previous_outline,inputHash:proof.previous_inputs,research:proof.previous_research},
   writer:{id:proof.job_id,projectId:p.id,status:proof.status,kind:proof.kind,payload:proof.writer_payload},
   task:{id:proof.task_id,projectId:p.id,jobId:proof.job_id,payload:proof.archived}});
 }
@@ -285,12 +296,12 @@ async function taskDossier(c,p,job){
  let publishedWritingSource=null;
  if(job.kind==='workflow'&&!discussionJobId&&taskInputHash(inputs,snapshot,job.id,null,annotationIds)!==snapshot.inputHash){
   const binding=await completedScopedWriter(c,p,job.payload,snapshot,inputs,job.id);
-  if(binding&&taskInputHash(inputs,snapshot,job.id,binding.jobId,annotationIds)===snapshot.inputHash){
+  if(binding&&taskInputHash(inputs,snapshot,job.id,binding.jobId,annotationIds,binding)===snapshot.inputHash){
    discussionJobId=binding.jobId;
    publishedWritingSource=binding;
   }
  }
- const normalCurrent=taskInputHash(inputs,snapshot,job.id,discussionJobId,annotationIds)===snapshot.inputHash
+ const normalCurrent=taskInputHash(inputs,snapshot,job.id,discussionJobId,annotationIds,publishedWritingSource)===snapshot.inputHash
  const archivedWritingSource=!normalCurrent&&!discussionJobId&&!annotationIds.length&&job.kind==='workflow'?
   await archivedCopyContext(c,p,job.payload,snapshot,inputs,job.id):null
  return {snapshot,inputs,discussionJobId,annotationIds,publishedImageSource,publishedWritingSource,archivedWritingSource,
@@ -303,7 +314,7 @@ async function currentFrozenWorkflow(c,p,sourceJobId,snapshot,inputs){
  if(archived?.sourceTaskId)await recoveryPair(c,p.id,sourceJobId,archived.recoveryOfJobId)
  requireThat(snapshot&&archived&&snapshot.snapshotHash===archived.snapshotHash,'TASK_STALE','项目总档已变化，请按当前资料重新生成汇报。')
  const currentInputs=inputs??await readInputs(c,p)
- requireThat(taskInputHash(currentInputs,snapshot,archived.sourceJobId??sourceJobId,archived.discussionJobId,archived.annotationIds)===archived.inputHash,
+ requireThat(taskInputHash(currentInputs,snapshot,archived.sourceJobId??sourceJobId,archived.discussionJobId,archived.annotationIds,archived.publishedWritingSource)===archived.inputHash,
   'TASK_STALE','出现新的资料或用户决定，请按当前资料重新生成汇报。')
  return source
 }
@@ -458,15 +469,15 @@ export async function createDossierStore(db){
    if(publishedWritingSource){
     const [row]=await rows(c,"SELECT payload FROM jobs WHERE project_id=$1 AND id=$2",[p.id,jobId]);
     const now=row&&await completedScopedWriter(c,p,row.payload,snapshot,inputs,jobId);
-    requireThat(!publishedImageSource&&discussionJobId===publishedWritingSource.jobId&&now&&digest(now)===digest(publishedWritingSource),'TASK_STALE','同页改稿依据已变化，请刷新版本后重新提交。');
+    requireThat(!publishedImageSource&&discussionJobId===publishedWritingSource.jobId&&now&&digest(now)===digest(publishedWritingSource),'TASK_STALE','正文修订依据已变化，请刷新版本后重新提交。');
    }
    if(publishedImageSource)requireThat(discussionJobId===publishedImageSource.jobId&&await isPublishedImageSourceCurrent(c,p,jobId,publishedImageSource,snapshot,inputs),'TASK_STALE','配图绑定的当前汇报或原作业指令已变化。');
    const checkedArchive=archivedWritingSource?await verifyArchivedCopyGrant(c,p,jobId,archivedWritingSource,snapshot,inputs):null
    if(archivedWritingSource)requireThat(!discussionJobId&&!publishedImageSource&&!publishedWritingSource&&!annotationIds.length&&checkedArchive,
     'TASK_STALE','归档正文校订的原任务或资料边界已变化。')
-   requireThat(checkedArchive||snapshot.inputHash===taskInputHash(inputs,snapshot,jobId,discussionJobId,annotationIds),'PENDING_INPUTS','原始资料或对话有未归并变化，请先更新总档');
+   requireThat(checkedArchive||snapshot.inputHash===taskInputHash(inputs,snapshot,jobId,discussionJobId,annotationIds,publishedWritingSource),'PENDING_INPUTS','原始资料或对话有未归并变化，请先更新总档');
    const query=validateQuery(body.query),selected=selectRecords(snapshot,query),taskId=randomUUID();
-   const payload={schemaVersion:'pre-design.dossier-task.web.v1',taskId,projectId:p.id,dossierRevision:snapshot.revision,snapshotHash:snapshot.snapshotHash,inputHash:snapshot.inputHash,query,...selected,pendingSources:pending(inputs,snapshot).map(({text,...s})=>s),coverage:snapshot.coverage,limitations:snapshot.limitations,...(discussionJobId?{discussionJobId}:{}),...(publishedImageSource?{publishedImageSource}:{}),...(checkedArchive?{archivedWritingSource}:{}),...(annotationIds.length?{annotationIds}:{}),taskInstructionSourceId:jobId?`job:${jobId}`:null,createdAt:new Date().toISOString()};
+   const payload={schemaVersion:'pre-design.dossier-task.web.v1',taskId,projectId:p.id,dossierRevision:snapshot.revision,snapshotHash:snapshot.snapshotHash,inputHash:snapshot.inputHash,query,...selected,pendingSources:pending(inputs,snapshot).map(({text,...s})=>s),coverage:snapshot.coverage,limitations:snapshot.limitations,...(discussionJobId?{discussionJobId}:{}),...(publishedImageSource?{publishedImageSource}:{}),...(publishedWritingSource?{publishedWritingSource}:{}),...(checkedArchive?{archivedWritingSource}:{}),...(annotationIds.length?{annotationIds}:{}),taskInstructionSourceId:jobId?`job:${jobId}`:null,createdAt:new Date().toISOString()};
    await c.query('INSERT INTO pd_dossier_tasks(id,project_id,request_id,fingerprint,job_id,query,payload) VALUES($1,$2,$3,$4,$5,$6,$7)',[taskId,p.id,body.requestId,digest(body),jobId,query,payload]);return payload;
   });},
   async task(p,taskId){return transaction(p,async c=>{

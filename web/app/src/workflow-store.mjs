@@ -421,8 +421,12 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
    }else if(isRevision&&previous?.document.research){
     research={...previous.document.research,writingOnlyRevision:true}
    }
+   // A guarded page-copy revision keeps the reviewed original source for later edits.
+   const sourceOnlyResearchJobId=job.payload.approvedSourceJobId??(
+    job.payload.copyOnlyRevision&&research?.reviewStatus==='approved'&&research.jobId===previous?.document.sourceOnlyResearchJobId
+     ?previous.document.sourceOnlyResearchJobId:null)
    const document={id,formatVersion:blocks.every(block=>Array.isArray(block.items))?2:1,projectName:project.name,version,outlineVersion:outline.version,inputHash:outline.currentInputHash,jobId:job.id,createdAt,flow:[...outline.flow],
-    ...generation,...(job.payload.approvedSourceJobId?{sourceOnlyResearchJobId:job.payload.approvedSourceJobId}:{}),...(job.payload.imageEdits?{imageRevision:{pageIds:[...new Set(job.payload.imageEdits.map(e=>'visual-page-'+e.itemId))]}}:{}),...(report?{clientReport:report}:{}),...(research?{research}:{}),
+    ...generation,...(sourceOnlyResearchJobId?{sourceOnlyResearchJobId}:{}),...(job.payload.imageEdits?{imageRevision:{pageIds:[...new Set(job.payload.imageEdits.map(e=>'visual-page-'+e.itemId))]}}:{}),...(report?{clientReport:report}:{}),...(research?{research}:{}),
     chapters:outline.flow.map(chapterId=>{const chapter=outline.draft.chapters.find(c=>c.id===chapterId);return {id:chapter.id,title:chapter.title}}),blocks,
     evidence:evidence.map(e=>({...e,filename:['official_policy','official_public'].includes(e.kind)?e.filename:byId.get(e.materialId)?.relative_path??byId.get(e.materialId)?.filename??'资料'})),
     ...(job.payload.sitePlan?{siteDesign:{updatedBlocks:job.payload.sitePlan.map(point=>point.blockId),dossierInstructionJobId:job.payload.siteDesignBaseJobId,skillIds:SITE_DESIGN_SKILLS}}:{}),

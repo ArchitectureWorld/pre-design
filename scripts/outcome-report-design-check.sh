@@ -114,13 +114,30 @@ run_suite outcome-contracts \
   web/app/tests/workflow-research-continuation.test.mjs \
   web/app/tests/workflow-partial-delivery.test.mjs \
   web/app/tests/native-handoff-continuation.test.mjs \
-  web/app/tests/workflow-reference-layout-integration.test.mjs
+  web/app/tests/workflow-reference-layout-integration.test.mjs \
+  web/app/tests/parallel-evidence-readiness.test.mjs \
+  web/app/tests/archived-copy-only-envelope.test.mjs \
+  web/app/tests/binary-raster-index.test.mjs \
+  web/app/tests/copy-only-quantities.test.mjs \
+  web/app/tests/copy-only-revision.test.mjs \
+  web/app/tests/formal-decision-pair.test.mjs \
+  web/app/tests/formal-decision-preview.test.mjs \
+  web/app/tests/preview-compact-editorial.test.mjs \
+  web/app/tests/recovered-copy-preview.test.mjs \
+  web/app/tests/scoped-writing-continuation.test.mjs \
+  web/app/tests/source-only-editorial-archive.test.mjs \
+  web/app/tests/source-only-photo-match.test.mjs \
+  web/app/tests/strict-copy-preview.test.mjs
 
 # Real transactions, reviewed hand-offs, and frozen upstream dependency versions.
 run_suite postgres-integration \
+  web/app/tests/dossier-store.test.mjs \
   web/app/tests/professional-result-dependencies.test.mjs \
   web/app/tests/workflow-outcome-store.test.mjs \
+  web/app/tests/section-agent-store.test.mjs \
   web/app/tests/section-research-continuation.test.mjs \
+  web/app/tests/section-recovery-source.test.mjs \
+  web/app/tests/section-deadline-continuation.test.mjs \
   web/app/tests/workflow-partial-api.test.mjs \
   web/app/tests/section-agent-writing.test.mjs \
   web/app/tests/section-agent-collaboration.test.mjs
@@ -142,6 +159,7 @@ run_suite adjacent-regressions \
   web/app/tests/body-editorial-presentation.test.mjs \
   web/app/tests/clean-scenario-acceptance.test.mjs \
   web/app/tests/component-slot-contract.test.mjs \
+  web/app/tests/layout-library-assets.test.mjs \
   web/app/tests/layout-library-composition.test.mjs \
   web/app/tests/layout-reference-profile.test.mjs \
   web/app/tests/native-design-compiler.test.mjs \
