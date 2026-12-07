@@ -221,7 +221,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     })
    }
    if(!pages.length)throw workflowError('当前脚本没有可生成的条目。')
-   if(draft.visualPolicy==='linked-visual-per-page-v1'){
+   if(['linked-visual-per-page-v1','linked-visual-per-page-v2'].includes(draft.visualPolicy)){
     const invalid=pages.map(page=>({number:page.number,issue:pageVisualIssue(page.item)})).filter(page=>page.issue)
     if(invalid.length)throw workflowError('图文页存在未满足配图要求的内容：'+invalid.slice(0,6).map(p=>`第${p.number}页：${p.issue}`).join(' '))
     requiredVisualPageIds=pages.filter(page=>page.item.presentation?.visualException!=='calculation'&&!isTextLedPresentationPage(page.item)&&!isQualitativePresentationTable(page.item)).map(page=>page.id)

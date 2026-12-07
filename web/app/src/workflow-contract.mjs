@@ -1,7 +1,7 @@
 import {decisionYieldInstruction} from './decision-yield.mjs'
 import {omitDedupEditorialGaps} from './section-agents.mjs'
 import {caseStudyIssues,caseStudySchema,editorialIssues,reportEditorialSchema,marketInventoryScope} from './report-editorial.mjs'
-import {diagramValueIssue,pageVisualIssue,normalizeCoveredCalculationException} from './presentation-page-policy.mjs'
+import {diagramValueIssue,pageVisualIssue,normalizeCoveredCalculationException,presentationDeckVisualCoverageIssue} from './presentation-page-policy.mjs'
 import {nativeFigures,workflowIllustrations} from './layout-library/composition-render.mjs'
 import {publicCopyIssue} from './workflow-public-copy.mjs'
 import {reportResearchRefsSchema,resolveReportResearchRefs,referencedEvidenceIndexes,approvedReportConclusionCatalog,hasKnownReportReferenceScopes,qualitativeReportBasisSchema,resolveQualitativeReportVisual} from './report-research-refs.mjs'
@@ -418,6 +418,10 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
      instruction:'该图的发布页与摘录未能对上本轮网页回执。用已读且含对应实景的发布页和其中逐字原文换正该图。案例仍须保持至少两张不同真实图片。'})
    }
   }
+ }
+ if(requirePageVisuals){
+  const coverageIssue=presentationDeckVisualCoverageIssue(blocks.flatMap(workflowBlockItems),{requireImages:!sourceOnlyEditorial})
+  if(coverageIssue)editorialFeedback.push({target:'整册',field:'图文覆盖',category:'page-visual',instruction:coverageIssue})
  }
  if(editorialFeedback.length)throw Object.assign(workflowError('汇报正文或配图未通过交付检查，请按退回条目修订。'),{editorialFeedback})
  if(!deepReport)assertPresentationWebFigures(blocks.flatMap(block=>block.items??[]),webReads,preservedFigures)

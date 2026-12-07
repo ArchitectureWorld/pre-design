@@ -386,7 +386,7 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
    const report=isRevision?previous.document.clientReport:job.payload.reportSkillHash?{title:reportTitle,skillHash:job.payload.reportSkillHash,skills:job.payload.skillIds??reportSkills,...(editorial?{editorial}:{}),sectionPages:!!job.payload.sectionPages,...(policyResearch?{policyResearch}:{})}:undefined
    const [sequence]=await query('SELECT COALESCE(MAX(version),0)+1 AS version FROM workflow_drafts WHERE project_id=$1',[p.id],conn)
    const id=randomUUID(),version=sequence.version,createdAt=new Date().toISOString(),byId=new Map(files.map(f=>[f.id,f]))
-   const generation=job.payload.generatePresentation?{generationMode:'one-pass',visualPolicy:'linked-visual-per-page-v1',presentationBlocked:!blocks.some(b=>workflowBlockItems(b).length)}:{}
+   const generation=job.payload.generatePresentation?{generationMode:'one-pass',visualPolicy:'linked-visual-per-page-v2',presentationBlocked:!blocks.some(b=>workflowBlockItems(b).length)}:{}
    let research
    if(researchFindings){
     const approved=job.sectionHandoff

@@ -42,6 +42,28 @@ export function isTextLedPresentationPage(item){
   .some(text=>typeof text==='string'&&text.trim())
 }
 
+// Deck-level coverage prevents the per-page text exception from becoming a blanket escape.
+// Text-led pages remain valid, but they cannot dominate a visual report.
+export function presentationDeckVisualCoverageIssue(items,{requireImages=true}={}){
+ const pages=items.filter(item=>item?.pageRole!=='transition')
+ const total=pages.length
+ if(!total)return null
+ const visualPages=pages.filter(item=>!isTextLedPresentationPage(item)).length
+ const minimumVisualPages=Math.ceil(total*.75)
+ const issues=[]
+ if(visualPages<minimumVisualPages){
+  issues.push(`整册图文覆盖不足：目前仅 ${visualPages}/${total} 页包含视觉表达，至少需要 ${minimumVisualPages} 页；文字主导页最多占 25%。请根据每页判断使用真实图片、独立场景插画、有效表格、图表或关系图，不得把全部页面设为 text。`)
+ }
+ if(requireImages&&total>=3){
+  const imagePages=pages.filter(item=>nativeFigures(item).length>0).length
+  const minimumImagePages=Math.max(1,Math.ceil(total*.3))
+  if(imagePages<minimumImagePages){
+   issues.push(`整册图片覆盖不足：目前仅 ${imagePages}/${total} 页配置了真实图片或独立插画，至少需要 ${minimumImagePages} 页。空间体验和拟议方案可用明确标注的非实景插画；事实、案例和现状必须使用可核验的真实图片，不得用生图冒充事实。`)
+  }
+ }
+ return issues.length?issues.join(' '):null
+}
+
 // Only enforce this editorial rule on incoming designs. Archived assets still open.
 export function diagramValueIssue(diagram){
  if(!diagram)return null
