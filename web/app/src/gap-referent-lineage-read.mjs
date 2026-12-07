@@ -3,14 +3,20 @@ import {bindGapReferentLineage} from './gap-referent-lineage.mjs'
 // Read only project-scoped metadata and the selected card and review. No
 // network/model call; the dispatcher must separately prove both raw receipts
 // and the current dossier/revision at admission and transaction time.
-export async function readGapReferentLineage(db,{projectId,headId,taskId,successorId=null,deadline=false}){
+export async function readGapReferentLineage(db,{projectId,headId,taskId,successorId=null,deadline=false,verifyPrior=false}){
+ if(verifyPrior&&(!successorId||deadline))return null
  const {rows}=await db.query(`
  WITH RECURSIVE chain AS (
    SELECT r.*,ARRAY[r.job_id] visited,0 depth
    FROM pd_section_agent_runs r
    WHERE r.project_id=$1 AND r.job_id=$2
-     AND r.job_id=(SELECT job_id FROM pd_section_agent_runs WHERE project_id=$1
-       AND job_id IS DISTINCT FROM $4::uuid ORDER BY sequence_id DESC LIMIT 1)
+     AND (NOT $5::boolean OR EXISTS (
+       SELECT 1 FROM pd_section_agent_runs child WHERE child.job_id=$4 AND child.project_id=r.project_id
+        AND child.resume_from=r.job_id AND r.continuation_id=child.job_id AND child.sequence_id>r.sequence_id))
+     AND r.job_id=(SELECT x.job_id FROM pd_section_agent_runs x WHERE x.project_id=$1
+       AND x.job_id IS DISTINCT FROM $4::uuid AND (NOT $5::boolean OR x.sequence_id<(
+        SELECT child.sequence_id FROM pd_section_agent_runs child WHERE child.project_id=$1 AND child.job_id=$4))
+       ORDER BY x.sequence_id DESC LIMIT 1)
    UNION ALL
    SELECT p.*,c.visited||p.job_id,c.depth+1
    FROM chain c JOIN pd_section_agent_runs p ON p.job_id=c.resume_from
@@ -43,7 +49,7 @@ export async function readGapReferentLineage(db,{projectId,headId,taskId,success
  JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id
  JOIN pd_section_agent_tasks t ON t.job_id=r.job_id AND t.task_id=$3
  JOIN pd_dossier_tasks d ON d.job_id=r.job_id AND d.project_id=r.project_id
- ORDER BY r.depth`,[projectId,headId,taskId,successorId])
+ ORDER BY r.depth`,[projectId,headId,taskId,successorId,verifyPrior])
  const coerced=rows.map(r=>({...r,sequence:BigInt(r.sequence)}))
  return bindGapReferentLineage(coerced,{projectId,headId,taskId,successorId,deadline})
 }

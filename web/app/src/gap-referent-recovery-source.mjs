@@ -9,8 +9,8 @@ const hash=x=>typeof x==='string'&&/^[a-f0-9]{64}$/u.test(x)
 export const gapEvidenceLabels=candidate=>(candidate?.evidence??[]).flatMap(v=>
   [v?.title,v?.name,v?.label,v?.sourceName,v?.fileName,v?.filename].filter(x=>typeof x==='string'))
 
-async function frozen(db,{projectId,headId,taskId,successorId}){
- const lineage=await readGapReferentLineage(db,{projectId,headId,taskId,successorId})
+async function frozen(db,{projectId,headId,taskId,successorId,verifyPrior=false}){
+ const lineage=await readGapReferentLineage(db,{projectId,headId,taskId,successorId,verifyPrior})
  if(!lineage)return null
  const {rows}=await db.query(`
  SELECT latest.payload, latest.policy_snapshot AS policy, original.payload AS "originalPayload",
@@ -43,8 +43,9 @@ function result(f,source,mode){
  return {binding,value,id:lineage.headId,payload:r.payload,revision:r.policy.revision,policySnapshot:r.policy}
 }
 
-export async function proveGapReferentRecovery({db,workers,project,headId,taskId,mode,normalizeReview}){
- const f=await frozen(db,{projectId:project.id,headId,taskId})
+async function verifyFrozenProjection({db,workers,project,headId,taskId,mode,normalizeReview,priorSuccessor}){
+ const f=await frozen(db,{projectId:project.id,headId,taskId,
+   ...(priorSuccessor?{successorId:priorSuccessor,verifyPrior:true}:{})})
  if(!f||typeof workers?.replaySectionAttempt!=='function')return null
  const {r,lineage}=f
  const replay=(role,attemptId,receipt)=>workers.replaySectionAttempt(project,{
@@ -59,6 +60,24 @@ export async function proveGapReferentRecovery({db,workers,project,headId,taskId
  }catch{return null}
  if(!archive||!eq(archive.value,f.value))return null
  return result(f,archive,mode)
+}
+
+export const proveGapReferentRecovery=options=>verifyFrozenProjection({...options,priorSuccessor:undefined})
+
+// This verifies what a saved successor already did. Do NOT call this as a
+// replacement for current-head admission or allow a historical job to resume.
+export function verifyPastGapReferentProjection(options,successorId){
+ if(!successorId)return null
+ return verifyFrozenProjection({...options,priorSuccessor:successorId})
+}
+
+export async function bindPastGapReferentProjection(db,{projectId,headId,taskId,successorId,grant}){
+ if(!successorId||grant?.projectionKind!==gapReferentKind||!grant.authorizedBy||
+   !hash(grant.researchArchiveHash)||!hash(grant.reviewArchiveHash))return null
+ const f=await frozen(db,{projectId,headId,taskId,successorId,verifyPrior:true})
+ if(!f)return null
+ const bound=result(f,grant,grant.mode),{authorizedBy,...sealed}=grant
+ return eq(bound.binding,sealed)?bound:null
 }
 
 // At claim and save, recompute against the very same stored candidate/receipts,

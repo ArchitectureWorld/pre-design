@@ -1,3 +1,4 @@
+import {directoryFollowupKind,lockedDirectoryGapFollowup} from './directory-gap-followup-proof.mjs'
 import {inheritedDeadlineReviewSource} from './inherited-deadline-review-source.mjs'
 import {gapReferentKind,lockedGapReferentRecovery} from './gap-referent-recovery-source.mjs'
 import {frozenGapProjection,gapProjectionMode} from './gap-projection-source.mjs'
@@ -95,6 +96,13 @@ const runSchema = z.object({
       sourceCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),sourceRevision:z.number().int().nonnegative(),
       sourceResearchCount:z.literal(4),sourceReviewCount:z.union([z.literal(4),z.literal(5)]),projectionKind:z.literal('deferred-aside').optional(),normalizedReviewHash:z.string().regex(/^[a-f0-9]{64}$/),
       correctedCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),authorizedBy:nonempty}).strict(),
+    z.object({mode:z.literal(gapProjectionMode),projectionKind:z.literal(directoryFollowupKind),taskId:nonempty,
+      reviewAttemptId:z.uuid(),sourceCandidateId:z.uuid(),sourceCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),
+      sourceRevision:z.literal(3),sourceResearchCount:z.literal(3),sourceReviewCount:z.literal(4),
+      normalizedReviewHash:z.string().regex(/^[a-f0-9]{64}$/),correctedCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),
+      reviewArchiveHash:z.string().regex(/^[a-f0-9]{64}$/),priorGrantHash:z.string().regex(/^[a-f0-9]{64}$/),
+      priorProjectionJobId:z.uuid(),evidenceReceiptHash:z.string().regex(/^[a-f0-9]{64}$/),proposalHash:z.string().regex(/^[a-f0-9]{64}$/),
+      authorizedBy:nonempty}).strict(),
     z.object({mode:z.literal(gapProjectionMode),projectionKind:z.literal(gapReferentKind),taskId:nonempty,reviewAttemptId:z.uuid(),sourceCandidateId:z.uuid(),
       sourceCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),sourceRevision:z.literal(2),sourceResearchCount:z.literal(3),sourceReviewCount:z.literal(3),
       normalizedReviewHash:z.string().regex(/^[a-f0-9]{64}$/),correctedCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),
@@ -741,6 +749,11 @@ async function verifyAuthorizedRevision(c,run,task,attemptId,value,receipt,faile
    const mismatch=()=>error('RECEIPT_MISMATCH','待核清单修正的原候选、审核或冻结收执不相符。')
    if(task.role!=='research'){
     if(receipt?.scope==='gap-projection-editorial'||trace)throw mismatch()
+    if(grant?.projectionKind===directoryFollowupKind){
+      const pinned=await lockedDirectoryGapFollowup(c,run.project_id,run.resume_from,task.task_id,run.job_id,grant)
+      const [candidate]=await rows(c,"SELECT result FROM pd_section_agent_attempts WHERE id=$1 AND job_id=$2 AND task_id=$3 AND role='research' AND state='saved'",[task.candidate_id,run.job_id,task.task_id])
+      if(!pinned||task.revision!==4||task.research_count!==3||task.review_count!==5||!isDeepStrictEqual(candidate?.result,pinned.value))throw mismatch()
+    }
     return
    }
    if(grant?.mode!==gapProjectionMode||trace)throw mismatch()
@@ -753,7 +766,8 @@ async function verifyAuthorizedRevision(c,run,task,attemptId,value,receipt,faile
       (grant.sourceReviewCount===5)!==(grant.projectionKind==='deferred-aside')||
       receipt.reviewAttemptId!==grant.reviewAttemptId||receipt.sourceCandidateHash!==grant.sourceCandidateHash||
       receipt.correctedCandidateHash!==grant.correctedCandidateHash||receipt.normalizedReviewHash!==grant.normalizedReviewHash)throw mismatch()
-   const frozen=grant.projectionKind===gapReferentKind?
+   const frozen=grant.projectionKind===directoryFollowupKind?
+    await lockedDirectoryGapFollowup(c,run.project_id,run.resume_from,task.task_id,run.job_id,grant):grant.projectionKind===gapReferentKind?
     await lockedGapReferentRecovery(c,run.project_id,run.resume_from,task.task_id,run.job_id,grant):
     await frozenGapProjection(c,run.project_id,run.resume_from,task.task_id,run.job_id)
    if(!frozen||!isDeepStrictEqual(binding,frozen.binding)||!failed&&!isDeepStrictEqual(value,frozen.value))throw mismatch()
@@ -1089,7 +1103,10 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
           const gap=grant.mode===gapProjectionMode
           if(gap&&(parent.payload.repairGapConsistency!==true||!isOriginalMaterialsLane(parent.payload)))
             throw error('REVIEW_REVISION_SOURCE','待核清单修正只能使用本项目原件。')
-          const verified=gap?(grant.projectionKind===gapReferentKind?
+          if((grant.projectionKind===directoryFollowupKind)!==(parent.payload.closeDirectoryGap===true))
+            throw error('REVIEW_REVISION_SOURCE','待核名录收束须对应同一个独立审核及提交范围。')
+          const verified=gap?(grant.projectionKind===directoryFollowupKind?
+            (await lockedDirectoryGapFollowup(c,projectId,resumeFromJobId,grant.taskId,jobId,grant))?.binding:grant.projectionKind===gapReferentKind?
             (await lockedGapReferentRecovery(c,projectId,resumeFromJobId,grant.taskId,jobId,grant))?.binding:
             (await frozenGapProjection(c,projectId,resumeFromJobId,grant.taskId,jobId))?.binding):inline?(await frozenCitationAmendment(c,projectId,resumeFromJobId,grant.taskId))?.binding:
             (await authorizedSectionReviewRevisionSource(c,projectId,resumeFromJobId,grant.taskId,!!grant.consistency))?.authorizedReviewRevision
@@ -1253,6 +1270,12 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
           throw error('RESUME_MISMATCH','原审核超时接续只能复审同一候选一次。')
       }
       const fixedGap=run.continuation_payload?.sectionRecovery?.authorizedReviewRevision
+      if(fixedGap?.projectionKind===directoryFollowupKind){
+        const proof=await lockedDirectoryGapFollowup(c,run.project_id,run.resume_from,fixedGap.taskId,jobId,fixedGap)
+        if(!proof||task.task_id!==fixedGap.taskId||task.revision!==4||task.research_count!==3||task.review_count!==4||
+           task.candidate?.candidateHash!==(role==='research'?fixedGap.sourceCandidateHash:fixedGap.correctedCandidateHash))
+          throw error('RESUME_MISMATCH','只能复核同一待核名录收束一次，不得重复领取或修改其他章节。')
+      }
       if(fixedGap?.projectionKind===gapReferentKind){
         const proof=await lockedGapReferentRecovery(c,run.project_id,run.resume_from,fixedGap.taskId,jobId,fixedGap)
         const prior=role==='research'

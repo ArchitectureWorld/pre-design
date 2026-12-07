@@ -1,4 +1,5 @@
-import {literalWhitespaceReviewConflict} from './section-review-literal-check.mjs'
+import {directoryFollowupKind} from './directory-gap-followup-proof.mjs'
+import {clarifyDirectoryGap,literalWhitespaceReviewConflict} from './section-review-literal-check.mjs'
 import {omitUnsupportedDeferredExample} from './scope-aside.mjs'
 import {gapEvidenceLabels,gapReferentKind} from './gap-referent-recovery-source.mjs'
 import {omitUnboundGapReferent} from './gap-referent-projection.mjs'
@@ -1616,7 +1617,10 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
        !isOriginalMaterialsLane(job.payload)||grant.sourceCandidateHash!==claim.candidate?.candidateHash||
        digest(grant.review)!==grant.normalizedReviewHash)
       throw failure('待核清单修正须绑定同一候选和原独立审核。','SECTION_REVIEW_REVISION_SOURCE')
-    const next=grant.projectionKind==='deferred-aside'?omitUnsupportedDeferredExample(claim.candidate,grant.review,claim.spec):grant.projectionKind===gapReferentKind?omitUnboundGapReferent(claim.candidate,grant.review,gapEvidenceLabels(claim.candidate)):projectReviewedGap(claim.candidate,grant.review)
+    const closure=grant.projectionKind===directoryFollowupKind?clarifyDirectoryGap(claim.candidate,grant.review):null
+    const next=grant.projectionKind===directoryFollowupKind?
+      (closure&&digest(closure)===grant.proposalHash?{finding:{...claim.candidate.finding,
+       gaps:claim.candidate.finding.gaps.map((gap,i)=>i===closure.index?closure.after:gap)}}:null):grant.projectionKind==='deferred-aside'?omitUnsupportedDeferredExample(claim.candidate,grant.review,claim.spec):grant.projectionKind===gapReferentKind?omitUnboundGapReferent(claim.candidate,grant.review,gapEvidenceLabels(claim.candidate)):projectReviewedGap(claim.candidate,grant.review)
     if(!next)throw failure('未找到原审核唯一允许的待核事项。','SECTION_REVIEW_REVISION_SOURCE')
     const {candidateHash:_,...previous}=claim.candidate
     const body={...previous,finding:next.finding},candidateHash=jsonHash(body)
@@ -2000,6 +2004,12 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
         if(i<0||claim.candidate?.candidateHash!==amended.correctedCandidateHash)
          throw failure('定点范围审核须对应修正后的冻结候选。','SECTION_REVIEW_REVISION_SOURCE')
         prompt=prompt.slice(0,i)+'\n上一轮有明确的、无直接依据的举例；本轮仅撤去那一个括注，保留任务范围、待核清单及已有事实。对照原意见核对此删减没有改变范围类别，历史观察与管理要求不得混同。仍需完整列出本节必要范围中真实存在的实质证据问题；不得因没有执行明确暂缓的工作而退回，也不要把尚未证实的事项当成事实。对剩余没有实质问题的成果给出独立判断，不要求补造数据。'+prompt.slice(i)
+      }
+      if(amended.projectionKind===directoryFollowupKind){
+        const marker='\n任务数据：',i=prompt.lastIndexOf(marker)
+        if(i<0||claim.candidate?.candidateHash!==amended.correctedCandidateHash)
+          throw failure('待核名录复审必须绑定收束后的唯一候选。','SECTION_REVIEW_REVISION_SOURCE')
+        prompt=prompt.slice(0,i)+'\n复核实际候选的待核项是否明确指出两个待核对象和核查动作；本轮没有补充原件，请不要把旧意见提到、但当前候选未陈述的图件附会到新稿。对本节所有实际断言继续独立核对，若仍有问题用逐字出现的 original 定位；不要仅因核查仍待做而退回已有依据支持的内容。'+prompt.slice(i)
       }
       prompt=compactOutputLimitedReview(prompt)
     }
