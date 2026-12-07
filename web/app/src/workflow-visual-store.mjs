@@ -405,10 +405,21 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    }
    assertSiteViewLineage(pages)
    report?.({stage:'checking_presentation'})
+   if(job?.payload.publishPinned){
+    const required=job.pinnedArchivePhoto
+    const hits=pages.filter(p=>p.blockId===required?.blockId&&nativeFigures(p.item).some(f=>f.materialId===required?.materialId&&f.textAnchor===required?.anchor))
+    if(hits.length!==1)throw workflowError('归档原图未出现在已核验章页；旧成果保留。')
+    const page=hits[0], figures=nativeFigures(page.item), index=figures.findIndex(f=>f.materialId===required.materialId)
+    const asset=resolvePageFigureAsset(page,figures[index],index)
+    if(asset?.source!=='project'||asset.sourceHash!==required.sourceHash||
+       asset.provenance?.materialId!==required.materialId||asset.provenance?.sourceHash!==required.sourceHash)
+      throw workflowError('归档原图在排版时不再可核；旧成果保留。')
+    requiredVisualPageIds=[...new Set([...(requiredVisualPageIds??[]),page.id])]
+   }
    if(bindingRevision!==null){
     await layout(async()=>{
      const qaOptions={signal,requiredVisualPageIds:requiredVisualPageIds?.filter(id=>{
-      if(body.photoReview)return true
+      if(body.photoReview||job?.payload.publishPinned&&pages.find(p=>p.id===id)?.blockId===job.pinnedArchivePhoto?.blockId&&nativeFigures(pages.find(p=>p.id===id).item).some(f=>f.materialId===job.pinnedArchivePhoto.materialId))return true
       const item=pages.find(page=>page.id===id)?.item
       return !isTextLedPresentationPage(item)&&!isQualitativePresentationTable(item)
      })}
@@ -423,7 +434,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
        pages=fixed
        return
       }
-      if(body.formalPair||body.photoReview)throw error
+      if(body.formalPair||body.photoReview||job?.payload.publishPinned)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
        const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions),splitMeasuredPreviewTables)

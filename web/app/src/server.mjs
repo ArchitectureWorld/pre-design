@@ -1,3 +1,4 @@
+import {carryPinnedSourcePhoto,quarantineNonDecisionArea} from './source-only-archive-publication.mjs'
 import {authorizeStageConditionReplay,preservedStageConditionResponse} from './archived-stage-condition-replay.mjs'
 import {extractCopyOnlyEnvelope} from './archived-copy-only-envelope.mjs'
 import {deriveStrictCopyPreview} from './strict-copy-preview.mjs'
@@ -587,6 +588,32 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     await dossierIntegration.store.assertLayoutSourceCurrent(p,grant.archiveJobId,c)
     return grant
   }
+  async function archivePublicationState(p,body,conn=db){
+    const pin=body.publishPinned, state=await workflows.current(p,true,conn),prior=state.visuals.current,draft=state.current
+    if(!pin||!prior||prior.id!==pin.priorVisualId||prior.stale||draft?.id!==body.baseDraftId||draft.stale||
+      !draft.sourceOnlyResearchJobId||typeof draft.jobId!=='string')return null
+    const [proof]=await query(`SELECT payload,result FROM jobs WHERE project_id=$1 AND id=$2 AND kind='workflow' AND status='completed'`,[p.id,pin.verifyJobId],conn)
+    if(proof?.payload.verifyOnly!==true||proof.payload.replayConditionArchiveJobId!==body.replayConditionArchiveJobId||
+       proof.payload.approvedSourceJobId!==body.approvedSourceJobId||proof.payload.baseDraftId!==draft.id||
+       proof.payload.inputFingerprint!==body.inputFingerprint||proof.result?.verifiedOnly!==true||proof.result?.modelCalls!==0)return null
+    const [writer]=await query(`SELECT result FROM jobs WHERE project_id=$1 AND id=$2 AND kind='workflow' AND status IN ('completed','partial')`,[p.id,draft.jobId],conn)
+    const match=writer?.result?.originalPhotoMatch,blockId=match?.blockId
+    if(!blockId||!match.materialId)return null
+    const cards=await query(`SELECT t.job_id,t.task_id AS "taskId",t.state,t.candidate_id AS "candidateId",t.review_id AS "reviewId",a.result->>'candidateHash' AS "candidateHash"
+      FROM pd_section_agent_tasks t JOIN pd_section_agent_runs r ON r.job_id=t.job_id
+      JOIN pd_section_agent_attempts a ON a.id=t.candidate_id
+      WHERE r.project_id=$1 AND t.job_id=ANY($2::uuid[]) AND t.task_id=$3 AND t.state='approved'`,
+      [p.id,[draft.sourceOnlyResearchJobId,body.approvedSourceJobId],blockId],conn)
+    const capture=id=>{const found=cards.find(r=>r.job_id===id);if(!found)return null;const {job_id,...rest}=found;return rest}
+    const oldCard=capture(draft.sourceOnlyResearchJobId),newCard=capture(body.approvedSourceJobId)
+    if(!oldCard||!newCard||!isDeepStrictEqual(oldCard,newCard))return null
+    const [asset]=await query('SELECT id,sha256,bytes,image FROM materials WHERE project_id=$1 AND id=$2',[p.id,match.materialId],conn)
+    const page=prior.pages.find(page=>page.blockId===blockId&&page.itemId===blockId+'-item-'+match.pagePosition)
+    const renderedAsset=page?.nativeAssets?.images?.find(a=>a.materialId===match.materialId)
+    if(!asset||!renderedAsset)return null
+    return {prior:{...prior,projectId:p.id,evidence:draft.evidence},match,oldCard,newCard,
+      asset:{...asset,projectId:p.id},renderedAsset}
+  }
   async function reviewedDraftRow(projectId,id) {
     return id?(await query(
       'SELECT d.id,d.version,d.project_id AS "projectId",d.job_id AS "jobId",d.document,j.kind AS "jobKind",j.status AS "jobStatus",j.payload,j.result FROM workflow_drafts d JOIN jobs j ON j.project_id=d.project_id AND j.id=d.job_id WHERE d.id=$1 AND d.project_id=$2',
@@ -1013,7 +1040,17 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               if(finished)await event(p.id,{type:'task-completed',id:job.id}).catch(()=>{})
               return
             }
-            result={response,eventCount:0,modelCalls:0}
+            if(job.payload.publishPinned){
+              const eligible=await archivePublicationState(p,job.payload)
+              const qtd=quarantineNonDecisionArea(decodeStructuredStage(response))
+              if(!eligible||!qtd)throw fail(409,'未核定的公开数值或历史成果已变动；原预览保留。')
+              const picture=carryPinnedSourcePhoto({...eligible,projectId:p.id,doc:qtd.doc,newEvidence:[...outlineState.draft.evidence,...job.sectionHandoff.evidence]})
+              if(!picture)throw fail(409,'新稿未能绑定旧版已核实原图；原预览保留。')
+              const revised=JSON.stringify(picture.doc), issues=await workflows.checkWriting(p,outlineState,job,revised,[],{signal:controller.signal})
+              if(issues?.length)throw Object.assign(fail(409,'稿件修正后仍有需要核验的文字和图件；原预览保留。'),{code:'WORKFLOW_INVALID',editorialFeedback:issues})
+              job.pinnedArchivePhoto=picture.receipt
+              result={response:revised,eventCount:0,modelCalls:0,publicationCopyReceipt:{areaClausesQuarantined:qtd.receipts.length}}
+            }else result={response,eventCount:0,modelCalls:0}
           }else if(job.kind==='workflow'&&job.payload.matchStagePhotoDraftId){
             const [current]=await query('SELECT document,job_id FROM workflow_drafts WHERE project_id=$1 AND id=$2',[p.id,job.payload.matchStagePhotoDraftId])
             const doc=current?.document
@@ -1406,7 +1443,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           }
           if(job.kind==='workflow'){
             workflowResponse=result.response
-            result={eventCount:result.eventCount,...(originalPhotoMatch?{originalPhotoMatch}:{}),...(job.payload.restoreEditorialMediaJobId?{modelCalls:0,replayedFromJobId:job.payload.restoreEditorialMediaJobId}:{}),...(job.payload.resumeReportJobId?{replayedFromJobId:job.payload.resumeReportJobId}:{}),...(job.payload.replayConditionArchiveJobId?{modelCalls:0,replayedFromJobId:job.payload.replayConditionArchiveJobId}:{})}
+            result={eventCount:result.eventCount,...(job.pinnedArchivePhoto?{pinnedArchivePhoto:job.pinnedArchivePhoto,publicationCopyReceipt:result.publicationCopyReceipt}:{}),...(originalPhotoMatch?{originalPhotoMatch}:{}),...(job.payload.restoreEditorialMediaJobId?{modelCalls:0,replayedFromJobId:job.payload.restoreEditorialMediaJobId}:{}),...(job.payload.resumeReportJobId?{replayedFromJobId:job.payload.resumeReportJobId}:{}),...(job.payload.replayConditionArchiveJobId?{modelCalls:0,replayedFromJobId:job.payload.replayConditionArchiveJobId}:{})}
           }
           delete result.materialReads
           delete result.webReads
@@ -1430,6 +1467,9 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             activity.report({stage:'generating_visual_media'})
             const published=await workflows.publishPresentation(p,generatedDraft,job,{
               signal:controller.signal,report:activity.report,jobResult:result,
+              ...(job.payload.publishPinned?{reuseMediaOnly:true,verifyInputs:async conn=>{
+                if(!await archivePublicationState(p,job.payload,conn))throw fail(409,'现有已验证原图或汇报版次已变化；旧成果保留。')
+              }}:{}),
               beforeSave:async()=>{
                 activity.report({stage:'finalizing'})
                 await activity.close()
@@ -1855,6 +1895,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           if(body.replayConditionArchiveJobId){
             const grant=await stageConditionInputs(current,body,policy,conn)
             if(!grant)throw fail(409,'该归档不是同资料、原模型配置下的单一实施前提误退。')
+            if(body.publishPinned&&!await archivePublicationState(current,body,conn))
+              throw fail(409,'只可从当前已带原图并已完成归档核验的预览发布。')
             if((await query(`SELECT 1 FROM jobs WHERE project_id=$1 AND kind='workflow' AND payload->>'replayConditionArchiveJobId'=$2 AND COALESCE(payload->>'verifyOnly','false')=$3 LIMIT 1`,[current.id,grant.archiveJobId,String(body.verifyOnly===true)],conn)).length)
               throw fail(409,'同一个归档只能在现行守卫下回放一次。')
             body={...body,stageConditionGrant:grant}
@@ -2058,9 +2100,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   app.post('/api/projects/:id/workflow/source-only-condition-replay',req=>{
     requireAdmin(req)
     const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,
-      replayConditionArchiveJobId:idSchema,verifyOnly:z.literal(true).optional()}).strict().parse(req.body)
+      replayConditionArchiveJobId:idSchema,verifyOnly:z.literal(true).optional(),
+      publishPinned:z.object({priorVisualId:idSchema,verifyJobId:idSchema}).strict().optional()})
+      .strict().refine(b=>!b.verifyOnly||!b.publishPinned,'归档核验与保留原图发布必须分开。').parse(req.body)
     if(body.approvedSourceJobId===body.replayConditionArchiveJobId)throw fail(409,'研究和写稿必须分别绑定回执。')
-    return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true,allowStageDraft:true})
+    return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true,allowStageDraft:true,...(body.publishPinned?{generatePresentation:true}:{})})
   })
   app.post('/api/projects/:id/workflow/source-only-photo-review',req=>{
     requireAdmin(req)
