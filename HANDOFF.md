@@ -1,3 +1,9 @@
+## 2026-12-07: Verified project photo in a default layout
+
+If a single verified project raster resolves after a page was first compiled using the default legacy image-left slot, use its real dimensions to choose the existing proportion-aware scene layout. Do not change manually selected layouts, unverifiable images, source metadata, captions, text, data tables or the approval scope. Real browser fit and source checks remain mandatory.
+
+The combined isolated suite passed 177 tests with no skips. A browser replay using the exact registered project raster and saved item previously overflowed in the legacy claim slot and now fits the existing proportional two-panel scene. This is not yet a saved, newly executed real project outcome. The trial deployment is reversible. No project files or output were committed.
+
 ## 2026-12-07: Remeasure combined claim and table overflow
 
 A default, unbound legacy preview page with simultaneous vertical claim and table overflow now tries the existing compact claim layout before deciding whether it needs table pagination. Browser measurement remains mandatory. No text, rows, evidence, type size, or user-authored binding changes.

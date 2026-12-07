@@ -30,8 +30,20 @@ import {VISUAL_THEME,PUBLIC_COPY_VERSION,OPENING_LAYOUT_VERSION,renderVisualDeck
 const fingerprint=body=>createHash('sha256').update(JSON.stringify(body)).digest('hex')
 export async function fitOriginalPhotoCandidate(page){
  const layout=page.nativeLayout,item=page.item
- if(!layout?.platformReportLayout?.startsWith('scene')||item.diagram||item.timeline||item.chart||item.table)return page
+ if(item.diagram||item.timeline||item.chart||item.table)return page
  const figures=nativeFigures(item)
+ const presized=layout?.platformReportLayout?.startsWith('scene')
+ const asset=figures.length===1?resolvePageFigureAsset(page,figures[0],0):undefined
+ // The first compile can fall back to legacy image-left before a verified
+ // raster is resolved. Only upgrade that default slot, never a selected layout.
+ const manual=layout?.manual??{}
+ const defaultPhotoLayout=!presized&&layout?.renderer===RENDERER&&layout.layout?.kind==='image-left'&&
+  !layout.resourceRefs?.length&&!Object.keys(manual).some(k=>k!=='theme')&&
+  !page.protectedLayout&&!page.contentMappingSource&&!page.illustrationPlan&&!page.mediaStyle&&!page.tablePart&&
+  figures.length===1&&asset?.source==='project'&&asset.format==='raster'&&
+  asset.materialId===figures[0]?.materialId&&/^[a-f0-9]{64}$/u.test(asset.sourceHash??'')&&
+  asset.provenance?.source==='project'&&asset.provenance.materialId===asset.materialId&&asset.provenance.sourceHash===asset.sourceHash
+ if(!presized&&!defaultPhotoLayout)return page
  const imageGeometry=await Promise.all(figures.map(async (figure,index)=>{
   const asset=resolvePageFigureAsset(page,figure,index)
   if(!asset||asset.format==='svg')return undefined

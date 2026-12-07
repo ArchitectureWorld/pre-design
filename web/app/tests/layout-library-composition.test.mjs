@@ -203,3 +203,26 @@ test('平台插图 ID 支持模型实际使用的大写字母与下划线，保�
  assert.equal(nativeIllustrationsSchema.safeParse([first,{...second,id:first.id}]).success,false)
  assert.equal(nativeIllustrationsSchema.safeParse([{...first,id:'hall/axis'}]).success,false)
 })
+
+test('a verified original raster refits an unbound legacy image-left slot at its own aspect ratio',async()=>{
+ const {fitOriginalPhotoCandidate}=await import('../src/workflow-visual-store.mjs')
+ const sourceHash='a'.repeat(64)
+ const figure={...firstFigure,source:'project',caption:'群山围合的水面'}
+ const item={title:'水面与丘陵',paragraphs:['水面形态保留。'.repeat(16),'本页不推定具体界线。'],points:['视线落在山水关系','说明丘陵背景','记录可见视觉前景'],evidenceIndexes:[1],figure,
+  pageIntent:{purpose:'说明山水关系',relationship:'overview',visualPriority:'balanced'},presentation:{layout:'image-left',visualAnchor:figure.caption}}
+ const page={id:'verified-single-photo',item,number:2,layout:'image-left',finalVisual:true}
+ const asset={...firstFigure,source:'project',sourceHash,format:'raster',width:800,height:1130,dataUrl:'data:image/webp;base64,YQ==',
+  provenance:{source:'project',materialId:figure.materialId,sourceHash}}
+ page.nativeLayout=resolvePage({page,manual:{theme:{}}})
+ assert.equal(page.nativeLayout.layout.kind,'image-left')
+ assert.equal(page.nativeLayout.platformReportLayout,undefined)
+ page.nativeAssets={images:[asset],image:asset}
+ const good=await fitOriginalPhotoCandidate(page)
+ assert.equal(good.nativeLayout.platformReportLayout,'scene-half')
+ assert.deepEqual(good.item,item);assert.strictEqual(good.nativeAssets,page.nativeAssets)
+ const explicit={...page,protectedLayout:{layoutId:'image-left'}}
+ assert.strictEqual(await fitOriginalPhotoCandidate(explicit),explicit)
+ const badAsset={...asset,provenance:{...asset.provenance,sourceHash:'b'.repeat(64)}}
+ const unverified={...page,nativeAssets:{images:[badAsset],image:badAsset}}
+ assert.strictEqual(await fitOriginalPhotoCandidate(unverified),unverified)
+})
