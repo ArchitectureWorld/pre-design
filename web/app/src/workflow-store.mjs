@@ -303,7 +303,7 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
   try{parsed=readResponse(response,outline,job,previous,webReads)}
   catch(error){if(error.editorialFeedback)return error.editorialFeedback;throw error}
   if(job.payload.imageEdits)return
-  if(!job.payload.deepReport||!job.payload.generatePresentation&&!job.payload.repairReportFields)return
+  if(!job.payload.deepReport)return
   if(!job.checkedWebFigures){
    const previousAssets=job.payload.noteTargets||job.payload.blockId?await query(
     "SELECT image.asset FROM (SELECT document FROM workflow_visuals WHERE project_id=$1 AND draft_id=$2 ORDER BY version DESC LIMIT 1) v, LATERAL jsonb_array_elements(v.document->'pages') p, LATERAL jsonb_array_elements(COALESCE(p->'nativeAssets'->'images','[]'::jsonb)) AS image(asset) WHERE image.asset->>'source'='web'",
