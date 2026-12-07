@@ -6,12 +6,18 @@ import {acceptEmbeddedFigure,figureAssetKey} from './figure-source.mjs'
 import {acquirePresentationWebFigure,prepareRasterFigure,prepareStaticSvg} from './presentation-image-sources.mjs'
 
 const MAX_IMAGE_BYTES=16*1024*1024
+const MAX_REGISTERED_RASTER_BYTES=32*1024*1024
+const MAX_RASTER_PIXELS=40_000_000
 const rasterExt={'.png':'png','.jpeg':'jpeg','.jpg':'jpeg','.webp':'webp'}
 
 async function originalFigure(f,workspace){
  const suffix=extname(f?.filename??'').toLowerCase()
  const format=rasterExt[suffix]
- if(!f||f.bytes>MAX_IMAGE_BYTES||!(format||suffix==='.svg'))throw fail('页脚本图片不存在、未核验或超过16 MiB，未生成页面。',409)
+ const registeredRaster=format&&f?.image?.format===format&&Number.isSafeInteger(f.image.width)&&f.image.width>0&&
+  Number.isSafeInteger(f.image.height)&&f.image.height>0&&f.image.width*f.image.height<=MAX_RASTER_PIXELS
+ const maxBytes=registeredRaster?MAX_REGISTERED_RASTER_BYTES:MAX_IMAGE_BYTES
+ if(!f||!Number.isSafeInteger(f.bytes)||f.bytes<=0||f.bytes>maxBytes||!(format||suffix==='.svg'))
+  throw fail('页脚本图片不存在、未核验或超过对应原件容量，未生成页面。',409)
  const handle=await openVerifiedMaterial(workspace,f)
  let input
  try{
@@ -19,13 +25,13 @@ async function originalFigure(f,workspace){
   let bytes=0
   for await(const chunk of handle.createReadStream({start:0,autoClose:false})){
    bytes+=chunk.length
-   if(bytes>MAX_IMAGE_BYTES)throw fail('图片读取超过本版限制。',413)
+   if(bytes>maxBytes||bytes>f.bytes)throw fail('图片大小与核验记录不符或超过上限。',413)
    chunks.push(chunk)
   }
   input=Buffer.concat(chunks)
-  if(createHash('sha256').update(input).digest('hex')!==f.sha256)throw fail('图片读取期间原件发生变化。',409)
+  if(input.length!==f.bytes||createHash('sha256').update(input).digest('hex')!==f.sha256)throw fail('图片读取期间原件发生变化。',409)
  }finally{await handle.close()}
- const a=suffix==='.svg'?prepareStaticSvg(input):await prepareRasterFigure(input,format)
+ const a=suffix==='.svg'?prepareStaticSvg(input):await prepareRasterFigure(input,format,f.bytes>MAX_IMAGE_BYTES?f.image:undefined)
  return {...a,source:'project',materialId:f.id,sourceHash:f.sha256,provenance:{source:'project',materialId:f.id,sourceHash:f.sha256}}
 }
 

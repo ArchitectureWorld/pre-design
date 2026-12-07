@@ -219,3 +219,18 @@ test('新版handoff复验真实上游候选版本与受限前提，引用型综�
  handoff.findings[1].conclusions[0].assumptions.pop()
  assert.throws(parse,/全部适用前提/u)
 })
+
+test('source-only phase drops only a unique unpublished orphan, but never substitutes for a selected task',()=>{
+ const f=fixture(),baseline=f.parse(f.response,{sourceOnlyEditorial:true})
+ const orphan={id:'outline-01-6',heading:'未选择的废弃题名',publication:'notes-only',items:[],internalNotes:['不保留这条。']}
+ const responseWith=(...rows)=>({...f.response,blocks:[...f.response.blocks,...rows]})
+ assert.deepEqual(f.parse(responseWith(orphan),{sourceOnlyEditorial:true}),baseline)
+ assert.throws(()=>f.parse(responseWith(orphan)),/任务不完整/u)
+ for(const row of [ {...orphan,researchRefs:[{taskId:'outline-01-1',conclusionIndexes:[0]}]},
+                    {...orphan,sectionEvidenceIndexes:[]},
+                    {...f.response.blocks[0],id:orphan.id} ]){
+  assert.throws(()=>f.parse(responseWith(row),{sourceOnlyEditorial:true}),/任务不完整/u)
+ }
+ assert.throws(()=>f.parse(responseWith(orphan,orphan),{sourceOnlyEditorial:true}),/任务不完整/u)
+ assert.throws(()=>f.parse({...f.response,blocks:[...f.response.blocks.slice(1),orphan]},{sourceOnlyEditorial:true}),/任务不完整/u)
+})

@@ -222,6 +222,7 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
  const schema=requireStructured||itemId?structuredSchema:compatibleSchema
  try{parsed=schema.parse(json)}catch(error){throw invalid('schema_validation',error instanceof z.ZodError?error.issues:undefined)}
  const revision=!!(blockId||noteTargets)
+
  const targetsById=new Map(noteTargets?.map(target=>[target.blockId,target]))
  if(parsed.policySources?.length&&!policyResearch)throw workflowError('本次局部修订须沿用已保存的政策依据。')
  if(parsed.externalSources?.length&&!publicResearch)throw workflowError('本次任务未启用外部公开资料研究。')
@@ -242,7 +243,17 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
  const policyReady=policySourceIndexes.length>0||policyIndexes.length>0
  const policyResult=policyResearch||policyRequested?{requested:true,status:policyReady?'ready':'missing',evidenceIndexes:unique([...policyIndexes,...policySourceIndexes]),gaps:parsed.policyGaps?.length?parsed.policyGaps:policyReady?[]:[policyResearch?'政策官方原文未成功取得。':'政策检索尚未启用。']}:undefined
  const targets=workflowTargets(outline,{sectionPages,policyResearch:policyResearch||policyRequested?policyReady:policySections}).filter(t=>noteTargets?targetsById.has(t.id):!blockId||t.id===blockId),rows=new Map(parsed.blocks.map(b=>[b.id,b]))
- if(!targets.length||rows.size!==parsed.blocks.length||rows.size!==targets.length||targets.some(t=>!rows.has(t.id)))throw workflowError('阶段稿任务不完整或包含本轮未选任务；原稿保留。')
+ const uniqueRows=rows.size===parsed.blocks.length
+ // Only on a source-only phase draft, discard an unpublished orphan placeholder.
+ // Never promote, cite, or store its contents. Selected rows and public extras still fail closed.
+ if(uniqueRows&&sourceOnlyEditorial&&continuation?.completion==='partial'&&!blockId&&!itemId&&!noteTargets){
+  const known=new Set(targets.map(target=>target.id))
+  for(const [id,row] of rows){
+   if(!known.has(id)&&row.publication==='notes-only'&&row.items.length===0&&
+      !Object.hasOwn(row,'sectionText')&&!Object.hasOwn(row,'sectionEvidenceIndexes')&&!Object.hasOwn(row,'researchRefs'))rows.delete(id)
+  }
+ }
+ if(!targets.length||!uniqueRows||rows.size!==targets.length||targets.some(t=>!rows.has(t.id)))throw workflowError('阶段稿任务不完整或包含本轮未选任务；原稿保留。')
  const findingsByTask=new Map((researchFindings??existingResearchFindings??[]).map(f=>[f.taskId,f]))
  const deferredByTask=new Map(continuation?.deferredTasks?.map(task=>[task.taskId,task]))
  const referenceContext={findingsByTask,reviewed:!!approved||!researchFindings&&existingResearchReviewed,scopedResearch:approved?(scopedResearch??{}):scopedResearch,evidence,scopeReviews:approved?.scopeReviews??existingResearchContinuation?.scopeReviews??[]}
@@ -460,6 +471,9 @@ export function workflowPrompt(project,outline,job,previous){
  const reportableChapterIds=outline.flow.filter(chapter=>targets.some(target=>target.chapterId===chapter&&!deferredCards.has(target.sourceTaskId??target.id)))
  const approvedPolicySources=approved||inheritedReviewed?writingEvidence.flatMap((entry,index)=>entry.kind==='official_policy'?[index]:[]):[]
  const revision=!!(blockId||noteTargets)
+ const originalOnlyPreview=job.payload.projectSourceOnly===true&&!!job.payload.approvedSourceJobId&&!!continuation&&
+  sectionPages&&!revision&&!job.payload.generatePresentation&&!job.payload.proofreadDraftId
+
  const writingTargets=approved||inheritedReviewed?targets.map(target=>{
   const deferred=deferredCards.get(target.sourceTaskId??target.id)
   if(deferred)return {...target,publication:'notes-only',approvedEvidenceIndexes:[],deferredResearch:deferred}
@@ -475,6 +489,8 @@ export function workflowPrompt(project,outline,job,previous){
  const input={project:{name:project.name,metadata:project.metadata??{}},flow:outline.flow,chapters:outline.flow.map(id=>outline.draft.chapters.find(c=>c.id===id)),conditions:outline.draft.conditions,
   evidence:writingEvidence.map(({snapshot,...e},index)=>({index,...e})),limitations:workflowLimitations(outline,blockId?targets[0]?.chapterId:undefined),tasks:writingTargets,
   ...(approvedConclusions?{approvedConclusions}:{}),
+  ...(originalOnlyPreview?{projectPhotoCandidates:job.sourceOnlyPhotoCandidates??[]}:{}),
+
   ...(continuation?{researchContinuation:{version:1,completion:continuation.completion,deferredTasks:continuation.deferredTasks},reportableChapterIds}:{}),
   ...(approved&&job.payload.scopedResearch?{userConfirmedSectionScopes:approved.findings
    .filter(f=>job.payload.scopedResearch[f.taskId]).map(f=>({taskId:f.taskId,instruction:job.payload.scopedResearch[f.taskId].instruction,...(job.payload.scopedResearch[f.taskId].presentationDecisions?.length?{presentationDecisions:job.payload.scopedResearch[f.taskId].presentationDecisions}:{})}))}:{}),
@@ -520,6 +536,7 @@ export function workflowPrompt(project,outline,job,previous){
  return `${writeResearch?researchPrompt(writeResearch):''}${researchGrounding}${writeResearch?'\n关联研究卡无结论时，汇报节和页分别用空引用数组；保留文字正文、页结论、要点和文字呈现，不使用必须绑定依据的表格、图像、图表、时间轴或关系图。已有核验结论时，节和页只填写该任务结论中能支持该段或该页的证据原始索引。':''}
 ${job.payload.inheritedResearch?'既有研究卡（本次仅改文字，研究未重跑，不得改变既有事实与结论）：'+JSON.stringify(job.payload.inheritedResearch):''}
 ${reportSkill}
+${job.payload.copyOnlyRevision?'本次是单页正文编辑：只改 title、paragraphs、points。输出与原页完全相同的 layout、presentation、原表所有单元格、原图或关系图、其它结构字段和证据索引，不能把表格翻写成正文后删除，不要新增内部备注，也不要把其他段落、页或原件中的额外数值补入本页。若无实质文字可改，保留原文。':' '}
 ${shape.editorial?.decisionLedger?'本轮跨章共用一份分期决策表 editorial.decisionLedger。正式写入实施方案或结论的关键对象用真实原称，每项 claims 列出相应公开页的实际编号（节ID-item-从1起的页序；仅在表里填写，不要给 items 额外添加 id）。step 分别为 reserve 预留、survey 调查测绘、design 设计论证、fund 资金落实、build 建设、trial 试运行、operate 正式运营；when 分别为 proposed 本轮拟安排、conditional 依明确前置条件安排、deferred 暂保留。proposed 必须给出有依据的明确编号分期，不得为通过检查编造分期。未定分期用 null；仍在比较或保留时用 deferred，deferred 的 phase 必须为 null；有可证前置条件才用 conditional，conditional 必须在 claim 写 condition（仅同一对象各动作共用条件时才放到对象行）；同一动作的前置条件沿用同一表达。比较用备选方案或测算假设不记作主推荐。把同一对象各章的前提和动作写一致；例如仅预留或开展论证不等于开工或投入运营，未取得审批不能当成已取得。涉及实施的同一前提在结论和分期页均须保留。没有适用的分期决策时返回空数组。':''}
 ${approved?'本次只承担正式汇报写作。approvedFindings 是已经独立审核通过的逐节判断，证据索引已绑定下方 evidence 的原件和公开原文。按已审核结论撰写正文和页脚本。scopeReviews 中保留的前提约束论断的适用范围，未核实事项放进内部备注。研究卡、政策来源及公开来源由平台随交接原样保存，写作输出省略 researchFindings、policySources、externalSources。图像可复核对应发布页，研究及证据表已冻结。每节的 sectionEvidenceIndexes 和各页的 evidenceIndexes 默认使用对应 tasks[].approvedEvidenceIndexes；综合其他专业判断时，分别在该节或该页的 researchRefs 显式引用 approvedConclusions 中的任务和原结论序号，只增加被引用结论所支持的依据。节引用不替代页引用，相邻页的来源不自动共享。只有新增政策节在 policyEvidenceIndexes 顶层确实列出相同编号后，才另外使用其 tasks[].policyEvidenceIndexesIfReturned。若无相应依据可留空、明确为定性拟议，或记入内部备注。':''}
 ${approvedConclusions?'跨专业汇报以读者需要理解的判断组织内容，可合并已审成果、调整段落和拆合页。需要综合时使用 researchRefs:[{taskId,conclusionIndexes:[原卡零起始序号],findingHash:目录中的版本}]；也可省略 findingHash 由平台绑定。block.researchRefs 仅支撑节正文，item.researchRefs 仅支撑该页，分别声明；不需要时省略字段。索引来自 approvedConclusions，不能按过滤后的 approvedFindings 位置猜测；不能引用内部备注、未审或缺失结论。保持引用结论的事实/推断/建议性质及影响选择的前提。已审研究卡、来源和版本不能在写稿时改变，不能仅因全局 evidence 可见就借用。单页修订仅返回页引用，节来源保持原样。':''}
@@ -542,6 +559,7 @@ ${noteTargets?`本次只处理 annotationEdits 列出的批注。blocks 仅返�
 有实际来源且本页需要表格时，可额外返回 item.table 使用 columns（列名字符串数组）和 rows（每行一个单元格字符串数组）；每行列数与表头一致，2–8列、1–40行。表格所有单元格必须是 JSON 字符串，数值也用带引号的字符串（如 "12"），列名最多100字符，单元格最多300字符。图表 series.values 才使用 JSON 数值。真实图片用 item.figures=[{materialId:平台上传账本中的图片UUID,caption:真实图注}]，最多6张；单图兼容旧 figure 字段，figure 与 figures 不可同时返回。可以同页组合图片和表格，presentation.layout 使用 composition；应用时必须匹配能够完整容纳内容的 V2 组合版式，不能丢弃数据套入旧版布局。需要数据图表时用 item.chart={type:bar或line,categories:[分类],series:[{name:系列名,values:[对应数值]}],title:可选标题,unit:可选单位}，使用 2–12 个已有数据的分类和 1–4 条系列，每条系列须有 2–12 个对应数值，且数量与分类一致。时间轴仅在有 2–12 个可核实事件时使用 item.timeline；events 为事件数组，每项提供 label（阶段或日期）及可选 description。只有一个时间点时改用正文或要点，不编造事件补足；关系图用 item.diagram={title:可选标题,visualApproach:logic,direction:horizontal或vertical,purpose:branching或dependencies或network或sequence,nodes:[{id:英文节点ID,label:节点文字}],edges:[{from:节点ID,to:另一节点ID,label:可选关系文字}]}。普通邻接或能用一句话说清的短顺序用正文和相关图。若采用方向的区别、切换前后或服务不中断是关键，先用同维度并列、阶段表或有依据的结构关系图，让读者读出差异；场景插画可辅助，不负责证明方位、顺序或差异。不要为配图添加流程图。只有正文难以读清有区别的实际分流、明确依赖、多站路线网络或四个以上关键阶段时才使用 diagram，填写相应 purpose。分流和依赖说明实际条件或关系。diagram 使用 logic，节点和箭头沿用准确关系，不能把并列点位画成必经路线。保留流程图且需要场景时，每张场景图绑定实际节点。现场真实形状、方位、尺度以原件为准。关系图须有 2–12 个有依据的节点，最多24条连线，连线只能指向已有节点，不编造节点补足。原件图、数据表格、图表、时间轴与事实关系图均须绑定本节实际可用的 evidenceIndexes；仅上文由平台投影的 qualitativeBasis 定性表或前提图可使用已审结论引用；单独的明确拟议示意可用 illustrations 和空 evidenceIndexes，不能代替实景证据；不得臆造数值、图像ID、事件或关系，不接受HTML、CSS、JS、SVG代码。无此类内容时省略字段。单独表格仍可用table布局，单张图片仍可用image-left布局；不能把图文要求只写在note而不返回对应数据。最终严格返回JSON：${JSON.stringify(shape)}。paragraphs、points、internalNotes 都须为字符串数组。evidenceIndexes 为资料数组的零起始编号；项目输入可用空数组。不得调用提交、确认、研究执行或专业写入工具。
 使用 item.illustrations=[{id:"英文开头，最多32字符，可用字母、数字、连字符、下划线",kind:"example"或"effect",caption:"42字内的场景短语",textAnchor:"正文原有的具体词组",prompt:"这张图的独立取景与内容",nodeId:"同页流程图的对应节点ID"}]。每张图独立出图。双图、三图各提交两个、三个对象，禁止拼贴、多格和在场景图里画流程框、箭头或文字。有关联的图共享空间、材质、光色与版式主题，彼此无关的画面各自描述，防止串题。图注放在对应图的下方，保留与正文相同的 textAnchor；若与流程图同页，nodeId 必填，流程节点或图注须含该词组。没有流程图时省略 nodeId。原件图也可以填写 textAnchor 和 nodeId。拟议场景以构想或方案表述。正文段落、要点、图注和图像均作为独立矩形块，用共同的网格、对齐边和间距。省略页码和页脚。
 ${job.payload.allowAssumptions?`用户明确授权为 ${blockId} 生成情景假设。仅本节可用清楚的、内部一致的演算假设填补缺数据，不把假设值写成实测、审批或已证实情况。该节将由平台统一标记为情景假设，请返回完整节正文和可呈现的脚本，假设值不使用伪造的证据编号。对应缺项与假设口径保留在内部备注。其他设计、结构、安全与内容规则照常。`:''}
+${originalOnlyPreview?'本轮只使用原始资料完成阶段图文。先看每页是说明空间、比较量值、解释关系，还是必须用正文论证。选择有助于读者理解本页判断的表达。projectPhotoCandidates 是已核验字节和尺寸的同项目图片目录，不代表已读画面。若已有经审核的同图内容依据且确实能支持本页判断，以 figure.materialId 绑定实际原件，图注只写能辨认且有依据的对象或关系，visualAnchor 用本页原有具体短语。只有文件名、尺寸、元数据或来源登记时，不认定画面内容，不据此写边界、距离、年代、用地或位置，不放通用景观充数。同一量纲、同一统计口径且原值可核对时使用 chart；概念条件和实际依赖优先使用已审依据可支撑的对照或关系图。没有相符材料且正文足以承载时保留正文，不为配图变造数字或关系。本轮不新增研究、不外部取图、不生图、不使用自动配图时间轴。':''}
 ${job.payload.generatePresentation?`本轮一次提交完整图文汇报设计。为每页同时决定对外措辞、图标、图像及信息排列。需要简短语义图标时，presentation.icon 可选 site、people、activity、route、chart、calendar 或 check。原件图使用 figure.materialId，概念或场景插画使用 illustrations。若已用 web_fetch 实际读取可信发布机构的图文页，并确认该页确有适合该主题的原图，可指定 figure: {source:"web",publicationUrl:实际成功读取的HTTPS页面最终URL,evidenceExcerpt:图附近8至480字的原文摘录,caption:简短图名}。只提供发布页及实际读取的摘录，媒体字节由平台获取。图片来源和检索说明保留在内部。版式、图标和媒体采用同一套视觉主题。`:''}
 ${job.payload.generatePresentation?`逐页进行图文表达校核。根据本页表达任务选择文字、数据或图像。正文已能完整解释且没有需要图示的空间、比较或流程关系时，可用 pageIntent.visualPriority:"text" 的文字主导页，保留实际正文；不要为过配图门槛增加装饰图。其他页面的主视觉须帮助理解当页结论。使用视觉内容时，presentation.visualAnchor 填写当页题名、正文或要点中的原样短语，至少含一个具体对象、场景或关系，同一词应出现在生成图的 prompt、原件图注、关系图或时间轴中。同词只是定位，不等于表达了关系。独立审核逐页问：遮住正文，主图是否仍能让读者读出当页新关系；遮住图，正文是否说清取舍和证据边界。若仅复用了同一个地名、关键词或好看的通用景观而看不出来关系，退回重选表达形式；不得只改图注绕过审核。没有可验证的比较、时序、空间几何证据时，检查是否把拟议、未知、实证分开。 版式先找一处承载主判断的最大信息块。比较内容让两侧共用标题基线、可见色块边缘和相同维度次序；关系图和文字按图面实际有墨区域对齐，不按空边框对齐。只影响核验手续的长清单留内部或附录；如果确实改变选择，在正文只留触发条件、后果和备选路线。不要靠缩小字号堆内容，也不要靠拆成多张稀疏页凑数量。插画通过可识别的建筑、街巷、活动、空间细部或前后场景对照呈现结论，图本身不写页标题、正文或资料来源。方位、衔接或相邻关系无法用实体场景说明时，使用带实际对象标签的结构化关系图。避免只画抽象色块和纹理。装饰图标、空白背景、相同场景的重复装饰和纯文字列表不算配图。优先已核验原件，强调空间或行为时用清晰的示意图，关系或阶段可使用结构化矢量图。转场页同样需有承接问题的画面，可在问句标题之外提交插画字段。仅纯经济测算、工程量或成组数值计算表可设置 presentation.visualException:"calculation"，需要不少于四行，每行有至少两项数字或算式，不得为免配图补造数值。明确文字主导的说明页按其页面任务组织；普通对照表仍需能表达差异的相关视觉内容。图文版面放不下时减少重复描述，必要时分页，按每页判断配图。`:''}
 任务数据：${JSON.stringify(input)}`

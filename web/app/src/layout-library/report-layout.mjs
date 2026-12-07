@@ -1,4 +1,5 @@
 import {nativeFigures} from './composition-render.mjs'
+import {formalDecisionPairSlots} from './formal-decision-pair.mjs'
 
 // The platform's unbound 1600 × 900 report uses a shared baseline and different
 // page compositions for spatial imagery, relationships, and measured comparisons.
@@ -167,8 +168,12 @@ export function composeReportPage(item,theme,figureCount,{geometry=[],number=0,f
  const mapTop=lede+mapCopy.reduce((sum,g)=>sum+g.height+8,0)+14
  const mapWins=map&&mapCopy.length&&bottom-mapTop>=340
   &&containedArea(width,bottom-mapTop,proof.ratio)>=1.18*containedArea(width-474-gutter,bottom-lede,proof.ratio)
+ const pair=media.length===0&&!forceStacked?formalDecisionPairSlots(item,theme,{top:lede,left,width,bottom,W:canvasWidth,H:canvasHeight}):null
  const narrative=media.length===0?narrativeSupport(item,theme,lede+14):null
- if(narrative){
+ if(pair){
+  slots.push(...pair)
+  type='formal-decision-pair'
+ }else if(narrative){
   slots.push(...narrative)
   type='text-support'
  }else if(mapWins){

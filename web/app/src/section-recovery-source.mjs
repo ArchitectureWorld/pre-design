@@ -13,6 +13,55 @@ import {readArchivedIdentityRevision} from './archived-revise-lineage.mjs'
 import {readSavedConflictingRevision} from './saved-conflicting-revise-lineage.mjs'
 import {ARCHIVED_IDENTITY_REVISION} from './archived-revise-positions.mjs'
 
+// A timed-out first review is not a user-aborted last review. This read-only
+// selector requires the exact timeout receipt and a still-frozen first candidate.
+export async function deadlineReviewSource(db,projectId,jobId,attemptId){
+ const {rows:[row]}=await db.query(`SELECT j.id,j.payload,j.policy_snapshot AS "policySnapshot",j.policy_snapshot->>'revision' AS revision,
+   t.task_id AS "taskId",t.candidate_id AS "candidateId",c.result->>'candidateHash' AS "candidateHash",t.review_count AS "reviewCount",a.id AS "attemptId"
+   FROM jobs j JOIN pd_section_agent_runs r ON r.job_id=j.id AND r.project_id=j.project_id
+   JOIN pd_section_agent_tasks t ON t.job_id=r.job_id
+   JOIN pd_section_agent_attempts a ON a.job_id=t.job_id AND a.task_id=t.task_id AND a.revision=t.revision
+   JOIN pd_section_agent_attempts c ON c.id=t.candidate_id AND c.job_id=j.id AND c.task_id=t.task_id AND c.revision=t.revision AND c.role='research' AND c.state='saved'
+   WHERE j.project_id=$1 AND j.id=$2 AND a.id=$3 AND j.kind='workflow'
+     AND j.status IN ('partial','failed') AND r.status IN ('partial','blocked') AND r.continuation_id IS NULL AND r.resume_from IS NULL
+     AND a.role='review' AND a.state='uncertain' AND a.finished_at IS NOT NULL AND a.result IS NULL
+     AND a.failure->>'code'='SECTION_REVIEW_DEADLINE' AND a.failure->>'uncertain'='true'
+     AND a.receipt->>'outcome'='uncertain' AND a.receipt->>'scope'='section-agent' AND a.receipt->>'role'='review'
+     AND a.receipt->>'attemptId'=a.id::text AND a.receipt->>'sessionId'='section-review-'||a.id::text
+     AND a.receipt->>'requestedPolicyRevision'=r.policy_revision::text
+     AND c.receipt->>'outcome'='completed' AND c.receipt->>'scope'='section-agent' AND c.receipt->>'role'='research'
+     AND c.receipt->>'attemptId'=c.id::text AND c.receipt->>'requestedPolicyRevision'=r.policy_revision::text
+     AND t.state='blocked' AND t.block_reason='uncertain' AND t.review_count=1 AND t.review_id IS NULL AND t.authorized_review_revision IS NULL
+     AND c.result->>'candidateHash' ~ '^[a-f0-9]{64}$' AND c.result#>>'{finding,taskId}'=t.task_id
+     AND j.payload->>'projectSourceOnly'='true' AND j.payload->>'sectionResearchOnly'='true'
+     AND j.payload->>'policyResearch'='false' AND coalesce(j.payload->>'publicResearch','false')='false'
+     AND NOT EXISTS (SELECT 1 FROM pd_section_agent_attempts later WHERE later.job_id=t.job_id AND later.task_id=t.task_id AND later.started_at>a.started_at)
+     AND NOT EXISTS (SELECT 1 FROM jobs later WHERE later.project_id=j.project_id AND later.created_at>j.created_at
+       AND (later.payload#>>'{sectionRecovery,jobId}' IS DISTINCT FROM j.id::text OR later.status NOT IN ('queued','running'))
+       AND NOT COALESCE((
+         later.kind='workflow' AND later.status IN ('partial','failed')
+         AND later.payload->>'approvedSourceJobId'=j.id::text
+         AND later.payload @> '{"projectSourceOnly":true,"allowStageDraft":true,"researchContinuationVersion":1}'::jsonb
+         AND COALESCE(later.payload->>'publicResearch','false')='false'
+         AND COALESCE(later.payload->>'policyResearch','false')='false'
+         AND COALESCE(later.payload->>'sectionResearchOnly','false')='false'
+         AND COALESCE(later.payload->>'generatePresentation','false')='false'
+         AND COALESCE(later.payload->>'automaticPublicResearch','false')='false'
+         AND later.payload->>'inputFingerprint'=j.payload->>'inputFingerprint'
+         AND later.payload->>'outlineInputHash'=j.payload->>'outlineInputHash'
+         AND later.payload->>'outlineVersion'=j.payload->>'outlineVersion'
+         AND later.payload->>'baseRevision'=j.payload->>'baseRevision'
+         AND later.policy_snapshot=j.policy_snapshot
+         AND EXISTS(SELECT 1 FROM pd_dossier_tasks old_dossier
+                    JOIN pd_dossier_tasks stage_dossier ON stage_dossier.project_id=old_dossier.project_id
+                     AND stage_dossier.payload->>'snapshotHash'=old_dossier.payload->>'snapshotHash'
+                    WHERE old_dossier.project_id=j.project_id AND old_dossier.job_id=j.id
+                     AND stage_dossier.job_id=later.id)
+       ),false))
+   `,[projectId,jobId,attemptId])
+ return row??null
+}
+
 export async function stoppedReviewSource(db,projectId,jobId,attemptId){
  const {rows:[row]}=await db.query(`SELECT j.id,j.payload,j.policy_snapshot AS "policySnapshot",j.policy_snapshot->>'revision' AS revision,
    t.task_id AS "taskId",t.candidate_id AS "candidateId",c.result->>'candidateHash' AS "candidateHash",t.review_count AS "reviewCount",a.id AS "attemptId"

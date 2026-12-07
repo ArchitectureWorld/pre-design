@@ -1,3 +1,4 @@
+import {resolvePage} from './layout-library/contract.mjs'
 const LEGACY='pre-design-native-html-v1.0';
 const EPS=1e-5;
 const isRect=r=>r&&['x','y','w','h'].every(k=>Number.isFinite(r[k]))&&r.w>0&&r.h>0&&r.x>=0&&r.y>=0&&r.x+r.w<=1+EPS&&r.y+r.h<=1+EPS;
@@ -24,6 +25,25 @@ export function measuredPreviewClaimFit(page, issue, config) {
  return {...page,nativeLayout:{...l,layout:{...l.layout,slots:resized}}};
 }
 
+function measuredCompactClaimFit(page,issue,config){
+ const i=page.item,l=page.nativeLayout
+ if(!Array.isArray(i?.table?.rows)||i.table.rows.length<2||i.table.merges?.length||i.table.headerMerges?.length||
+    i.caseStudy||i.figure||i.figures?.length||i.illustration||i.illustrations?.length||i.timeline||i.diagram||i.chart||
+    l?.renderer!==LEGACY||l.layout?.kind!=='table'||l.resourceRefs?.length||
+    Object.keys(l.manual??{}).some(k=>k!=='theme')||!clear(l.manual?.theme??{})||
+    config.global||!clear(config.globalOverrides??{})||config.local?.[page.id]||config.manual?.[page.id]||
+    config.contentMappings?.[page.id]||config.mediaStyle||page.protectedLayout||page.contentMappingSource||
+    page.illustrationPlan||page.tablePart||Object.keys(page.nativeAssets??{}).length||
+    issue.pageId!==page.id||issue.code!=='overflow'||issue.slot!=='claim'||issue.slotId||issue.binding||
+    ![issue.clientHeight,issue.scrollHeight,issue.clientWidth,issue.scrollWidth].every(Number.isFinite)||
+    issue.clientHeight<=0||issue.clientWidth<=0||issue.scrollHeight<=issue.clientHeight+2||issue.scrollWidth>issue.clientWidth+2)return null
+ try{
+  const nativeLayout=resolvePage({page,measuredCompactTable:true})
+  return nativeLayout.platformStructuredDefault&&nativeLayout.theme.bodySize===l.theme.bodySize
+   ?{...page,nativeLayout}:null
+ }catch{return null}
+}
+
 // Carry fitting evidence in a private per-attempt set, never in stored authored pages.
 export async function fitMixedSourcePreview(initial,error,config,compile,verify,splitTables) {
  let pages=initial;
@@ -43,7 +63,7 @@ export async function fitMixedSourcePreview(initial,error,config,compile,verify,
   const splitIds=new Set(tableOnly.map(i=>i.pageId));
   const replacements=new Map();
   for(const i of issues.filter(i=>i.slot==='claim'&&!splitIds.has(i.pageId))){
-   const page=measuredPreviewClaimFit(index.get(i.pageId),i,config);
+   const page=measuredPreviewClaimFit(index.get(i.pageId),i,config)??measuredCompactClaimFit(index.get(i.pageId),i,config);
    if(!page)throw error;
    replacements.set(i.pageId,page);fitted.add(i.pageId);
   }

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {randomUUID} from 'node:crypto'
+import sharp from 'sharp'
 import {mkdtemp,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -20,11 +21,20 @@ const writing=()=>({reportTitle:'沿河公共服务方向',editorial:{subtitle:'
  {id:deferredId,publication:'notes-only',items:[],internalNotes:['本节暂缓，具体缺口由平台保留。']},
 ]})
 
-async function fixture(t){
+const photoFact='场地北侧入口衔接既有街道。'
+function photoWriting(){
+ const writingBase=writing(),block=writingBase.blocks[0]
+ block.sectionText='北侧入口与现有街道直接相接，体现到达关系。';block.sectionEvidenceIndexes=[0]
+ Object.assign(block.items[0],{title:'北侧入口与街道衔接',paragraphs:[photoFact],evidenceIndexes:[0],
+  pageIntent:{relationship:'spatial',visualPriority:'text',purpose:'说明入口与街道关系。'}})
+ writingBase.editorial.chapters[0].lead=photoFact
+ return writingBase
+}
+async function fixture(t,{withPhoto=false,asAdmin=false}={}){
  const env=await createTestDb();assert.equal(env.engine,'postgresql')
  const db=env.db,root=await mkdtemp(join(tmpdir(),'partial-delivery-')),trace={attempts:[],writing:[],qa:[]}
  const admin={id:'partial-admin',role:'admin',token:'a'.repeat(40)},owner={id:'partial-owner',role:'user',token:'b'.repeat(40)}
- let app,nextWriting=writing
+ let app,nextWriting=withPhoto?photoWriting:writing
  const workers={
   async call(project){return {project:{projectId:project.id,currentRevision:0},proposals:[],stateObjects:[]}},
   async runSectionAgent(_project,options){
@@ -35,12 +45,28 @@ async function fixture(t){
    const sessionId='partial-'+role+'-'+attemptId,modelRole=role==='research'?'text':'vision',route=policy.routes[modelRole].primary,time=Date.now()
    const execution={scope:'section-agent',attemptId,role,sessionId,requestedRole:modelRole,requestedPolicyRevision:policy.revision,requestedRoute:route,actualRoute:route,outcome:'completed',turnOutcome:'completed',eventCount:4,
     parent:{status:'recorded',requests:[{sessionId,...route,time,seq:2,evidence:'request/header'}]},calls:[{sessionId,...route,time,seq:3,evidence:'llm/stream'}],turn:{start:{time,seq:1,turn:1,evidence:'turn/start'},end:{time,seq:4,turn:1,evidence:'turn/end'}}}
-   const finding=task.id===approvedId?{taskId:task.id,skillIds:[task.skillIds[0]],status:'conditional',answer:proposal,conclusions:[{kind:'proposal',text:proposal,evidenceIndexes:[],assumptions:[assumption]}],gaps:[]}:
+   const finding=task.id===approvedId&&withPhoto?{taskId:task.id,skillIds:[task.skillIds[0]],status:'supported',answer:photoFact,
+    conclusions:[{kind:'fact',text:photoFact,evidenceIndexes:[0],assumptions:[]}],gaps:[]}:
+    task.id===approvedId?{taskId:task.id,skillIds:[task.skillIds[0]],status:'conditional',answer:proposal,conclusions:[{kind:'proposal',text:proposal,evidenceIndexes:[],assumptions:[assumption]}],gaps:[]}:
     {taskId:task.id,skillIds:[task.skillIds[0]],status:'insufficient',answer:'目前不能确定沿河服务承载规模。',conclusions:[],gaps:[gap]}
    const value=role==='review'?{taskId:task.id,candidateHash:payload.candidateHash,decision:'pass',issues:[]}:{finding,materials:[],policySources:[],externalSources:[]}
    return {response:JSON.stringify(value),execution,eventCount:4,webReads:[]}
   },
   async run(_project,prompt){trace.writing.push(prompt);return {response:JSON.stringify(nextWriting()),eventCount:1,webReads:[]}},
+  async replayWorkflow(_project,id){const archive=trace.archiveById?.[id]??trace.archived;assert.ok(archive,'synthetic archive must be installed explicitly');return {response:JSON.stringify(archive),webReads:[],modelCalls:0}},
+  async runLayoutReference(options){
+   assert.equal(withPhoto,true)
+   const {images,prompt,modelRole}=options
+   trace.photoCalls=(trace.photoCalls??0)+1
+   assert.equal(modelRole,'vision');assert.equal(images.length,1)
+   assert.equal(images[0].mimeType,'image/jpeg')
+   assert.equal((await sharp(Buffer.from(images[0].data,'base64')).metadata()).width,120)
+   const input=JSON.parse(prompt.split('\n').at(-1))
+   assert.equal(input.pages.length,1);assert.equal(input.photos.length,1)
+   assert.equal(images[0].fileId,input.photos[0].materialId)
+   return {response:JSON.stringify({outcome:'depicts-page-object',materialId:images[0].fileId,assetHash:images[0].sha256,
+    pageKey:input.pages[0].pageKey,anchor:'北侧入口',observed:'识别出北侧入口与街道路面。'})}
+  },
   async listArtifacts(){return []},async close(){},async closeAll(){},
  }
  t.after(async()=>{try{await app?.close()}finally{await env.close();await rm(root,{recursive:true,force:true})}})
@@ -48,7 +74,7 @@ async function fixture(t){
   // Real renderer is used. Browser geometry is covered separately by the Chromium suite.
   trace.qa.push({pages,options});return {testOnly:true}
  }})
- const request=(method,url,payload,user=owner)=>app.inject({method,url,headers:{authorization:'Bearer '+user.token},...(payload?{payload}:{})})
+ const request=(method,url,payload,user=asAdmin?admin:owner)=>app.inject({method,url,headers:{authorization:'Bearer '+user.token},...(payload?{payload}:{})})
  const policy=(await request('GET','/api/admin/models',null,admin)).json()
  const model=policy.models.find(m=>m.provider==='SenseNova'&&m.model==='sensenova-6.8-flash-lite')
  model.status='verified';model.capabilities.tools=true
@@ -57,15 +83,22 @@ async function fixture(t){
  const created=await request('POST','/api/projects',{name:'沿河阶段成果验收',requestId:randomUUID()})
  assert.equal(created.statusCode,200,created.body)
  const p=created.json(),base='/api/projects/'+p.id
- const upload=await request('POST',base+'/materials',{filename:'沿河任务书.txt',content:Buffer.from('任务书提供项目所在地。').toString('base64'),requestId:randomUUID(),baseRevision:0})
+ const upload=await request('POST',base+'/materials',{filename:'沿河任务书.txt',content:Buffer.from(withPhoto?photoFact:'任务书提供项目所在地。').toString('base64'),requestId:randomUUID(),baseRevision:0})
  assert.equal(upload.statusCode,200,upload.body)
+ let photoId
+ if(withPhoto){
+  const image=await sharp({create:{width:120,height:80,channels:3,background:'#52758a'}}).jpeg().toBuffer()
+  const uploaded=await request('POST',base+'/materials',{filename:'入口现场.jpg',content:image.toString('base64'),requestId:randomUUID(),baseRevision:0})
+  assert.equal(uploaded.statusCode,200,uploaded.body);photoId=uploaded.json().id
+ }
  await confirmedOutlineFixture(db,p.id)
  const outline=outlineDraft(upload.json().id);outline.questions=[]
+ if(withPhoto){outline.evidence[0].quote=photoFact;outline.evidence[0].summary=photoFact}
  const chapter=outline.chapters.find(chapter=>chapter.id==='03')
  chapter.tasks=['慢行服务方向','服务承载规模'];chapter.readiness='ready';chapter.cannotDo=[];delete chapter.assessment
  await db.query('UPDATE outline_versions SET draft=$2,flow=$3 WHERE project_id=$1',[p.id,outline,JSON.stringify(['03'])])
  const state=async()=>{const reply=await request('GET',base+'/state');assert.equal(reply.statusCode,200,reply.body);return reply.json()}
- return {app,db,p,base,trace,request,state,setWriting:reply=>{nextWriting=reply}}
+ return {app,db,p,base,trace,request,state,photoId,admin,owner,setWriting:reply=>{nextWriting=reply}}
 }
 
 test('PostgreSQL API delivers approved subset, retains partial status through layout and writing-only revision, and rejects deferred promotion',{
@@ -126,4 +159,175 @@ test('PostgreSQL API delivers approved subset, retains partial status through la
  const legacy=await store.prepare(f.p,outline,{outlineVersion:1,researchMatrix:true,sectionAgents:true,resumeSectionRunJobId:legacyId})
  assert.equal(Object.hasOwn(legacy,'researchContinuationVersion'),false,'resuming a historical job must not opt it into new behavior')
  await assert.rejects(store.prepare({...f.p,id:randomUUID()},outline,{outlineVersion:1,researchMatrix:true,sectionAgents:true,resumeSectionRunJobId:legacyId}),/本项目/)
+})
+
+test('PostgreSQL source-only staged draft requires explicit opt-in and never recomputes accepted cards',{
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t),sourceParams={baseRevision:0,outlineVersion:1}
+ const start=await f.request('POST',f.base+'/workflow/section-research',{requestId:randomUUID(),...sourceParams,projectSourceOnly:true})
+ assert.equal(start.statusCode,200,start.body);await f.app.waitForJobs()
+ const partial=(await f.state()).jobs.find(job=>job.id===start.json().id)
+ assert.equal(partial.status,'partial');assert.equal(partial.result.counts.approved,1)
+ const oldAttempts=f.trace.attempts.length
+ const reject=await f.request('POST',f.base+'/workflow/source-only-draft',{requestId:randomUUID(),...sourceParams,approvedSourceJobId:partial.id})
+ assert.equal(reject.statusCode,409,reject.body)
+ const writer=await f.request('POST',f.base+'/workflow/source-only-draft',{requestId:randomUUID(),...sourceParams,approvedSourceJobId:partial.id,allowStageDraft:true})
+ assert.equal(writer.statusCode,200,writer.body);await f.app.waitForJobs()
+ const state=await f.state(),job=state.jobs.find(row=>row.id===writer.json().id),saved=state.workflow.current
+ assert.equal(job.status,'partial',JSON.stringify(job))
+ assert.equal(saved.sourceOnlyResearchJobId,partial.id)
+ assert.equal(saved.research.completion,'partial');assert.equal(saved.approval,null)
+ assert.deepEqual(saved.research.findings.map(row=>row.taskId),[approvedId])
+ assert.equal(saved.blocks[1].publication,'notes-only')
+ assert.equal(f.trace.attempts.length,oldAttempts);assert.equal(f.trace.writing.length,1)
+ const preview=await f.request('POST',f.base+'/workflow/source-only-preview',{requestId:randomUUID(),baseRevision:0,draftId:saved.id})
+ assert.equal(preview.statusCode,200,preview.body)
+ const deck=(await f.state()).workflow.visuals.current
+ assert.equal(deck.researchScope.completion,'partial');assert.equal(deck.pages.length,1)
+ const html=await f.request('GET',f.base+'/artifacts/workflow-visual-'+deck.id+'-html')
+ assert.equal(html.statusCode,200,html.body.slice(0,240));assert.match(html.body,/阶段成果 · 1 项专题成果，1 项待深化/)
+ assert.doesNotMatch(html.body,/缺少可核对|candidateHash|missing_input/)
+})
+
+
+test('PostgreSQL stage repair reuses only the failed stage archive and one editorial pass',{
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t),base={baseRevision:0,outlineVersion:1},route=f.base+'/workflow/source-only-draft'
+ const start=await f.request('POST',f.base+'/workflow/section-research',{...base,requestId:randomUUID(),projectSourceOnly:true})
+ assert.equal(start.statusCode,200,start.body);await f.app.waitForJobs()
+ const approvedSourceJobId=start.json().id
+ const broken=writing();broken.blocks[0].items[0].title='资源调查工作清单'
+ f.setWriting(()=>broken);f.trace.archived=broken
+ const writer=await f.request('POST',route,{...base,requestId:randomUUID(),approvedSourceJobId,allowStageDraft:true})
+ assert.equal(writer.statusCode,200,writer.body);await f.app.waitForJobs()
+ let state=await f.state();const repairSourceDraftJobId=writer.json().id
+ assert.equal(state.jobs.find(x=>x.id===repairSourceDraftJobId).status,'failed')
+ assert.equal(state.workflow.current,null)
+ const researchCalls=f.trace.attempts.length,originalWriteCalls=f.trace.writing.length
+ const body={...base,approvedSourceJobId,allowStageDraft:true,repairSourceDraftJobId}
+ const fake=await f.request('POST',route,{...body,requestId:randomUUID(),repairSourceDraftJobId:randomUUID()})
+ assert.equal(fake.statusCode,409,fake.body)
+ f.setWriting(()=>({blocks:[writing().blocks[0]]}))
+ const requestId=randomUUID(),repair=await f.request('POST',route,{...body,requestId})
+ assert.equal(repair.statusCode,200,repair.body);await f.app.waitForJobs()
+ state=await f.state();const job=state.jobs.find(x=>x.id===repair.json().id),saved=state.workflow.current
+ assert.equal(job.status,'partial',JSON.stringify(job))
+ assert.equal(saved.sourceOnlyResearchJobId,approvedSourceJobId)
+ assert.equal(saved.research.completion,'partial');assert.equal(saved.research.findings.length,1)
+ assert.equal(saved.blocks[0].items[0].title,writing().blocks[0].items[0].title)
+ assert.equal(saved.blocks[1].publication,'notes-only')
+ const again=await f.request('POST',route,{...body,requestId:randomUUID()});assert.equal(again.statusCode,409,again.body)
+ assert.equal(f.trace.writing.length,originalWriteCalls+1);assert.equal(f.trace.attempts.length,researchCalls)
+})
+
+test('PostgreSQL native source-only path matches one original photo and embeds it in the rendered preview',{
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t,{withPhoto:true}),frame={baseRevision:0,outlineVersion:1}
+ const start=await f.request('POST',f.base+'/workflow/section-research',{...frame,requestId:randomUUID(),projectSourceOnly:true})
+ assert.equal(start.statusCode,200,start.body);await f.app.waitForJobs()
+ const jid=start.json().id,s0=await f.state()
+ assert.equal(s0.jobs.find(j=>j.id===jid).status,'partial')
+ const run=await f.request('POST',f.base+'/workflow/source-only-draft',{...frame,requestId:randomUUID(),approvedSourceJobId:jid,allowStageDraft:true})
+ assert.equal(run.statusCode,200,run.body);await f.app.waitForJobs()
+ const s=await f.state(),draft=s.workflow.current,job=s.jobs.find(x=>x.id===run.json().id)
+ assert.equal(job.status,'partial',JSON.stringify(job))
+ assert.equal(f.trace.photoCalls,1)
+ assert.equal(job.result.originalPhotoMatch.status,'paired')
+ assert.equal(job.result.originalPhotoMatch.materialId,f.photoId)
+ assert.equal(draft.blocks[0].items[0].figure.materialId,f.photoId)
+ assert.deepEqual(draft.blocks[0].items[0].paragraphs,[photoFact])
+ assert.deepEqual(draft.blocks[0].items[0].evidenceIndexes,[0])
+ assert.equal(draft.blocks[1].publication,'notes-only')
+ const visual=await f.request('POST',f.base+'/workflow/source-only-preview',{requestId:randomUUID(),baseRevision:0,draftId:draft.id})
+ assert.equal(visual.statusCode,200,visual.body)
+ const deck=(await f.state()).workflow.visuals.current
+ assert.equal(deck.pages[0].nativeAssets.image.materialId,f.photoId)
+ const html=await f.request('GET',f.base+'/artifacts/workflow-visual-'+deck.id+'-html')
+ assert.equal(html.statusCode,200)
+ assert.match(html.body,/<img[^>]+data:image\/webp;base64,/u)
+ assert.match(html.body,/北侧入口/)
+})
+
+test('partial editorial archive recovery is admin-only, one-shot and changes only authorized text',{
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t,{asAdmin:true}),base={baseRevision:0,outlineVersion:1},route=f.base+'/workflow/source-only-draft',
+  recovery=f.base+'/workflow/source-only-stage-editorial-recovery'
+ const start=await f.request('POST',f.base+'/workflow/section-research',{...base,requestId:randomUUID(),projectSourceOnly:true})
+ assert.equal(start.statusCode,200,start.body);await f.app.waitForJobs()
+ const approvedSourceJobId=start.json().id,broken=writing()
+ broken.blocks[0].items[0].paragraphs.push('详见原件')
+ f.setWriting(()=>broken)
+ const posted=await f.request('POST',route,{...base,requestId:randomUUID(),approvedSourceJobId,allowStageDraft:true})
+ assert.equal(posted.statusCode,200,posted.body);await f.app.waitForJobs()
+ const repairSourceDraftJobId=posted.json().id
+ assert.equal((await f.state()).jobs.find(j=>j.id===repairSourceDraftJobId).status,'failed')
+ const fixed=writing().blocks[0];fixed.internalNotes=['模型无权覆盖的备注。']
+ const malformed={blocks:[fixed,{...fixed.items[0],id:approvedId+'-item-1'}]}
+ f.trace.archiveById={[repairSourceDraftJobId]:broken}
+ f.setWriting(()=>malformed)
+ const edit=await f.request('POST',route,{...base,requestId:randomUUID(),approvedSourceJobId,repairSourceDraftJobId,allowStageDraft:true})
+ assert.equal(edit.statusCode,200,edit.body);await f.app.waitForJobs()
+ const resumeEditorialJobId=edit.json().id
+ const failed=(await f.state()).jobs.find(j=>j.id===resumeEditorialJobId)
+ assert.equal(failed.error,'局部汇报修订超出已退回位置，已停止且未改动原稿。')
+ f.trace.archiveById[resumeEditorialJobId]=malformed
+ const callsBeforeRecovery=f.trace.writing.length
+ const stage={...base,approvedSourceJobId,repairSourceDraftJobId,resumeEditorialJobId}
+ assert.equal((await f.request('POST',recovery,{...stage,requestId:randomUUID()},f.owner)).statusCode,403)
+ assert.equal((await f.request('POST',recovery,{...stage,resumeEditorialJobId:randomUUID(),requestId:randomUUID()},f.admin)).statusCode,409)
+ const started=await f.request('POST',recovery,{...stage,requestId:randomUUID()},f.admin)
+ assert.equal(started.statusCode,200,started.body);await f.app.waitForJobs()
+ const s=await f.state(),draft=s.workflow.current
+ assert.equal(s.jobs.find(j=>j.id===started.json().id).status,'partial',JSON.stringify(s.jobs.find(j=>j.id===started.json().id)))
+ assert.equal(draft.research.completion,'partial')
+ assert.equal(draft.sourceOnlyResearchJobId,approvedSourceJobId)
+ assert.deepEqual(draft.blocks[0].items[0].paragraphs,writing().blocks[0].items[0].paragraphs)
+ assert.deepEqual(draft.blocks[0].internalNotes,[])
+ assert.equal((await f.request('POST',recovery,{...stage,requestId:randomUUID()},f.admin)).statusCode,409)
+ assert.equal(f.trace.writing.length,callsBeforeRecovery,'archive-only continuation submits no writing call')
+})
+
+test('partial editorial lead mirror requires the exact prior failed recovery and publishes no other edits',{
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t,{asAdmin:true}),base={baseRevision:0,outlineVersion:1}
+ const post=async(suffix,body)=>f.request('POST',f.base+'/workflow/'+suffix,{...base,requestId:randomUUID(),...body})
+ const source=await post('section-research',{projectSourceOnly:true})
+ assert.equal(source.statusCode,200,source.body);await f.app.waitForJobs()
+ const approvedSourceJobId=source.json().id,broken=writing()
+ const oldLead=proposal+' 详见原件'
+ broken.editorial.chapters[0].lead=oldLead;broken.blocks[0].items[0].paragraphs[0]=oldLead
+ f.setWriting(()=>broken)
+ const posted=await post('source-only-draft',{approvedSourceJobId,allowStageDraft:true})
+ assert.equal(posted.statusCode,200,posted.body);await f.app.waitForJobs()
+ const repairSourceDraftJobId=posted.json().id
+ assert.equal((await f.state()).jobs.find(j=>j.id===repairSourceDraftJobId).status,'failed')
+ const evidence={approvedSourceJobId,repairSourceDraftJobId}
+ const fixed=writing().blocks[0],malformed={blocks:[fixed,{...fixed.items[0],id:approvedId+'-item-1'}]}
+ f.trace.archiveById={[repairSourceDraftJobId]:broken};f.setWriting(()=>malformed)
+ const edit=await post('source-only-draft',{...evidence,allowStageDraft:true})
+ assert.equal(edit.statusCode,200,edit.body);await f.app.waitForJobs()
+ const resumeEditorialJobId=edit.json().id;f.trace.archiveById[resumeEditorialJobId]=malformed
+ const receipts={...evidence,resumeEditorialJobId}
+ const missing=await post('source-only-stage-editorial-recovery',{...receipts,priorStageStructureRecoveryJobId:randomUUID()})
+ assert.equal(missing.statusCode,409,missing.body)
+ const noMirror=await post('source-only-stage-editorial-recovery',receipts)
+ assert.equal(noMirror.statusCode,200,noMirror.body);await f.app.waitForJobs()
+ const priorStageStructureRecoveryJobId=noMirror.json().id
+ const failed=(await f.state()).jobs.find(j=>j.id===priorStageStructureRecoveryJobId)
+ assert.equal(failed.error,'阶段修订合并后仍未通过正文审核，未保存。')
+ const callsBefore=f.trace.writing.length
+ const repaired=await post('source-only-stage-editorial-recovery',{...receipts,priorStageStructureRecoveryJobId})
+ assert.equal(repaired.statusCode,200,repaired.body);await f.app.waitForJobs()
+ const s=await f.state(),draft=s.workflow.current
+ assert.equal(s.jobs.find(j=>j.id===repaired.json().id).status,'partial',JSON.stringify(s.jobs.find(j=>j.id===repaired.json().id)))
+ assert.equal(draft.clientReport.editorial.chapters[0].lead,proposal)
+ assert.equal(draft.blocks[0].items[0].paragraphs[0],proposal)
+ assert.equal(f.trace.writing.length,callsBefore)
+ const replay=await post('source-only-stage-editorial-recovery',{...receipts,priorStageStructureRecoveryJobId})
+ assert.equal(replay.statusCode,409,replay.body)
 })

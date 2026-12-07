@@ -319,3 +319,11 @@ Detailed implementation handoff: handoff/PRE_DESIGN_PRESENTATION_STANDARD_PROJEC
 Workspace spec: docs/superpowers/specs/2026-09-04-pre-v2.0.0-workspace-root-and-ui-recovery-design.md
 Workspace plan: docs/superpowers/plans/2026-09-04-pre-v2.0.0-workspace-root-and-ui-recovery.md
 ```
+
+## 2026-12-07 · R32 runtime reproduction on the outcome branch
+
+- Comparison anchor: `7e0cc6ecc581b476e6b885b8b1fb2030d4760be3` remains the unmodified branch baseline. This commit contains the tested app source from the 4320 trial, including the narrow dependencies already in main at `a26248fd1f34b5cb7d21e60594045c7c7706e922` required to reproduce the trial. It does not update `main`.
+- Included: preserve authored text/evidence through stage-only handoff and bounded editorial recovery; reject scope additions; reflow overlong chapter lead paragraphs without losing text; measure unbound table overflow and recompile using the existing compact renderer, without changing authored content or user-bound layouts. Match a same-project original only when the image depicts a relevant page object and fits the actual preview. Keep the one-time native review-after-deadline guard tied to the original candidate, policy and frozen dossier; only matching derived stage drafts are ignored for staleness.
+- Native acceptance remains **partial**: the tested project saved a 9-body-page stage preview from 2/35 independently approved sections. Layout verification is not independent approval of the other 33 sections. The saved deck contains tables and a relationship diagram, but **zero project-original photographs**. Neither full-deck visual quality nor original-photo matching on that project has passed. The separately verified review-after-deadline trial produced a revise decision, not a pass.
+- For an A/B comparison, run exact baseline and corrected commit separately through the native 4320 / configured DSH entry with original materials only. Audit the exported files, page-fit, actual project image hashes, and page-specific relevance. Do not count stage preview geometry, synthetic media tests, or code checks as successful photo acceptance.
+- Only track repository source and tests. Project documents, deployment config, credentials, database snapshots, and runtime transcripts are not included.

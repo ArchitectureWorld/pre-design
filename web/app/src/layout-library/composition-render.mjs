@@ -1,3 +1,4 @@
+import {FORMAL_DECISION_PAIR,renderFormalDecisionParagraph} from './formal-decision-pair.mjs'
 import {validateTextBlocks,renderTextBlock} from './text-blocks.mjs'
 import {renderStructuredTable,renderPresentationTable,renderReadingGroups,isQualitativePresentationTable} from './table-structure.mjs'
 import {figureAssetKey,acceptEmbeddedFigure} from './figure-source.mjs'
@@ -305,10 +306,13 @@ export const CHART_COMPARISON='chart-comparison-v1'
 export function comparisonChartGeometry(page,spec=page?.nativeLayout){
  const item=page?.item,c=item?.chart,slots=spec?.layout?.slots?.filter(x=>x.role==='chart')??[]
  const manual=spec?.manual,slot=slots[0],n=c?.categories?.length,[series]=c?.series??[]
+ const intent=item?.pageIntent
+ // Allow short comparisons only when this page is explicitly explaining a comparison.
+ const shortComparison=n>=3&&n<=4&&intent?.relationship==='comparison'&&['data','balanced'].includes(intent.visualPriority)
  if(!page?.finalVisual||page.protectedLayout||page.contentMappingSource||!spec?.platformStructuredDefault||
   spec.platformReportLayout!=='data'||spec.resourceRefs?.length||manual?.layoutId||Object.keys(manual?.theme??{}).length||
   item.table||item.figure||item.figures?.length||item.illustration||item.illustrations?.length||item.diagram||item.timeline||
-  slots.length!==1||slot.style?.padding||c?.type!=='bar'||c.series.length!==1||!n||n<5||n>12||
+  slots.length!==1||slot.style?.padding||c?.type!=='bar'||c.series.length!==1||!n||n>12||n<5&&!shortComparison||
   typeof c.unit!=='string'||!c.unit.trim()||[...c.unit].length>10||series.values?.length!==n||
   c.categories.some(x=>typeof x!=='string'||![...x.trim()].length||[...x].length>6||/[\r\n]/u.test(x))||
   series.values.some(x=>!Number.isFinite(x)||x<0||String(x).length>8)||Math.max(...series.values)<.01)return null
@@ -524,7 +528,7 @@ export function renderCompositionPage(page,spec){
   let content=''
   if(slot.role==='title')content=presentationTitle(item,page.hierarchyNumber)
   if(slot.role==='text'){const b=item.textBlocks.find(b=>b.key===slot.binding);const value=renderTextBlock(b,s.emphasisColor??foreground);content=s.presentationVersion===1&&s.textMarker==='disc'?`<ul class="ln-text-list" data-presentation-origin="derived-style"><li data-text-block="${esc(b.key)}">${value}</li></ul>`:`<p data-text-block="${esc(b.key)}">${value}</p>`}
-  if(slot.role==='claim')content=select(item.paragraphs,slot).map(text=>`<p>${page.finalVisual?alignedCopy(text,item):esc(text)}</p>`).join('')
+  if(slot.role==='claim')content=select(item.paragraphs,slot).map(text=>`<p>${spec.platformReportLayout===FORMAL_DECISION_PAIR&&!nativeFigures(item).length?renderFormalDecisionParagraph(text,esc):page.finalVisual?alignedCopy(text,item):esc(text)}</p>`).join('')
   if(slot.role==='body')content=s.bodyPresentationVersion===1&&s.bodyPresentation==='labeled-paragraph'?select(item.points,slot).map(editorialBody).join(''):`<ul${s.columns?` style="columns:${number(s.columns,1,3)};column-gap:1.2em"`:''}>${select(item.points,slot).map(text=>`<li>${page.finalVisual?alignedCopy(text,item):esc(text)}</li>`).join('')}</ul>`
   if(slot.role==='image')content=renderFigureContent(page,slot,spec)
   if(slot.role==='table')content=item.table?(page.finalVisual?renderPresentationTable:renderStructuredTable)(item.table,{className:[s.tableDensity==='compact'?'ln-table-compact':'',s.tableGrid?'ln-table-grid':''].filter(Boolean).join(' '),columnWidths:s.tableColumnWidths,continuationCards:page.visualWeight==='composition-continuation-cards-v1',preserveStructure:isQualitativePresentationTable(item)}):'<div class="ln-missing">缺少表格内容</div>'

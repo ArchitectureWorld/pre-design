@@ -42,10 +42,10 @@ function fixture(options={}){
  else delete job.payload.researchContinuationVersion
  const path={jobId:sourceId,projectId,ownerId,status:'completed',jobStatus:'completed',outlineVersion:outline.version,
   policyRevision:sourceJob.policy_snapshot.revision,payload:structuredClone(sourceJob.payload),inputHash:sectionInputHash(sourceJob)}
- const reads=[]
+ const reads=[];let snapshot
  const read=()=>readProjectSourceHandoff({job,outline,tasks:buildSectionTasks,hash:sectionInputHash,handoff:sectionHandoff,
   getRun:async(project,id)=>{reads.push(['run',project,id]);return path},
-  getApproved:async id=>{reads.push(['approved',id]);return approved}})
+  getApproved:async id=>{reads.push(['approved',id]);return approved},getStatus:async(project,id)=>{reads.push(['status',project,id]);return snapshot}})
  const copy={
   '01':[['南侧入口位置','项目入口位于南侧，与既有街道相连。'],['街道连接条件','现有街道通过南侧入口与项目联系。']],
   '02':[['周边服务空间','入口周边分布着可利用的服务空间。'],['现有服务条件','可利用的服务空间位于项目入口附近。']],
@@ -60,7 +60,7 @@ function fixture(options={}){
   requireStructured:true,requireReport:true,sectionPages:true,deepReport:true,sourceOnlyEditorial:true,
   researchPlan:plan,sectionHandoff:handoff,requireSectionHandoff:true,researchContinuationVersion:job.payload.researchContinuationVersion,
  })
- return {outline,plan,tasks,targets,card,approved,sourceJob,job,path,reads,read,response,write}
+ return {outline,plan,tasks,targets,card,approved,sourceJob,job,path,reads,read,response,write,setStatus:value=>{snapshot=value}}
 }
 
 test('新版完整项目原资料研究经真实交接进入正式写稿，保留研究版本和已审来源',async()=>{
@@ -148,4 +148,47 @@ test('新版交接执行真实候选哈希核验，不能丢掉版本后走旧�
   const f=fixture();mutate(f.approved[0].candidate)
   await assert.rejects(f.read(),/已审候选内容与交接版本不一致/u)
  }
+})
+
+
+function partialSource(options={}){
+ const f=fixture(options);f.path.status=f.path.jobStatus='partial';f.job.payload.allowStageDraft=true
+ const [accepted,deferred]=f.tasks
+ f.approved.pop()
+ const terminal={jobId:sourceId,status:'partial',inputHash:f.path.inputHash,outlineVersion:f.outline.version,sections:[
+  {taskId:accepted.id,status:'approved'},
+  {taskId:deferred.id,status:'blocked',blockReason:'insufficient_gate',platformGate:{gaps:['实际服务范围仍待复核。']}}
+ ]}
+ f.setStatus(terminal);return {f,terminal,accepted,deferred}
+}
+
+test('explicit project-only stage hands over only the matching confirmed subset and exact frozen candidate',async()=>{
+ const {f,accepted,deferred}=partialSource()
+ const result=await f.read()
+ assert.equal(result.completion,'partial')
+ assert.deepEqual(result.findings.map(row=>row.taskId),[accepted.id])
+ assert.deepEqual(result.sourceVersions,[{taskId:accepted.id,candidateHash:f.approved[0].candidate.candidateHash}])
+ assert.deepEqual(result.deferredTasks.map(row=>[row.taskId,row.reason]),[[deferred.id,'missing_input']])
+ assert.ok(result.deferredTasks[0].gaps.includes('实际服务范围仍待复核。'))
+ assert.deepEqual(result.webReads,[])
+})
+
+test('stage source rejects old runs, open tasks, conflicting rosters, modified proof and zero accepted rows',async()=>{
+ await assert.rejects(partialSource({sourceVersion:undefined}).f.read(),sourceOnlyError)
+ for(const invalidate of [
+  ({terminal})=>{terminal.status='running'},
+  ({terminal})=>{terminal.inputHash='b'.repeat(64)},
+  ({terminal})=>{terminal.sections[1].taskId=terminal.sections[0].taskId},
+  ({terminal})=>{terminal.sections[1].status='researching'},
+  ({terminal})=>{terminal.sections[1].status='approved'},
+  ({f})=>{f.path.jobStatus='completed'},
+  ({f})=>{f.approved.pop()},
+  ({f})=>{f.job.payload.policyResearch=true},
+ ]){
+  const data=partialSource();invalidate(data)
+  await assert.rejects(data.f.read(),sourceOnlyError)
+ }
+ const {f}=partialSource()
+ f.approved[0].candidate.candidateHash='e'.repeat(64)
+ await assert.rejects(f.read(),/已审候选内容与交接版本不一致/u)
 })

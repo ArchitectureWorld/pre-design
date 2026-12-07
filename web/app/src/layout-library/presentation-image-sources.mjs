@@ -175,10 +175,11 @@ export function prepareStaticSvg(input){
  return {dataUrl:'data:image/svg+xml;base64,'+Buffer.from(svg).toString('base64'),format:'svg',transform:'verified-static-svg'}
 }
 
-export async function prepareRasterFigure(bytes,expected){
+export async function prepareRasterFigure(bytes,expected,registered){
  const image=sharp(bytes,{limitInputPixels:40_000_000,failOn:'error'})
  const info=await image.metadata()
- if(info.format!==expected||!info.width||!info.height||(info.pages??1)!==1)throw sourceError('实际图片格式与来源声明不符。')
+ if(info.format!==expected||!info.width||!info.height||(info.pages??1)!==1||registered&&(info.width!==registered.width||info.height!==registered.height))
+  throw sourceError('实际图片格式、尺寸或帧数与来源声明不符。')
  const {data,info:{width,height}}=await image.rotate().resize({width:1800,height:1200,fit:'inside',withoutEnlargement:true}).webp({quality:88}).toBuffer({resolveWithObject:true})
  return {dataUrl:'data:image/webp;base64,'+data.toString('base64'),width,height,format:'raster',transform:'webp-88-inside-1800x1200-no-enlargement'}
 }

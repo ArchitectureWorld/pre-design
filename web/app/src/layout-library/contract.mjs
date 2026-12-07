@@ -251,7 +251,7 @@ function compactTableSlots(item,theme){
  slots.push({id:'source',role:'source',rect:rect(825,57)})
  return slots
 }
-export function resolvePage({page,globalPackage,globalOverrides,local,manual,resourceRefs=[],imageGeometry,forceStacked=false}){
+export function resolvePage({page,globalPackage,globalOverrides,local,manual,resourceRefs=[],imageGeometry,forceStacked=false,measuredCompactTable=false}){
  assertInstanceContent(page,{requireId:false})
  const global=validatePackage(globalPackage??createPackage())
  let p=local?.package?validatePackage(local.package):global
@@ -274,7 +274,11 @@ export function resolvePage({page,globalPackage,globalOverrides,local,manual,res
  const pureContinuation=unbound&&!Object.keys({...globalPatch.theme,...localPatch.theme,...manualPatch.theme}).length&&
   part?.part>1&&part.part<=part.parts&&part.rowStart>0&&part.rowEnd-part.rowStart===item.table?.rows.length&&
   !item.paragraphs.length&&!item.points.length&&!item.textBlocks?.length&&!figures.length&&!item.diagram&&!item.timeline&&!item.chart
- if(pureContinuation){
+ if(measuredCompactTable&&unbound&&!Object.keys({...globalPatch.theme,...localPatch.theme,...manualPatch.theme}).length&&
+   item.table&&!figures.length&&!item.chart&&!item.diagram&&!item.timeline){
+  p=structuredDefault(item,theme,compactTableSlots(item,theme))
+  platformStructuredDefault=true
+ }else if(pureContinuation){
   p=structuredDefault(item,theme,compactTableSlots(item,theme))
   platformStructuredDefault=true
  }else if(authored){

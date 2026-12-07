@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict'
+import {test} from 'node:test'
+import {createHash} from 'node:crypto'
+import {deriveStrictCopyPreview as derive,rebindStrictCopyPages as rebind,preservesStrictCopyPreview as exactly} from '../src/strict-copy-preview.mjs'
+const uuid=i=>'00000000-0000-4000-8000-'+String(i).padStart(12,'0')
+const scope='f'.repeat(64),p=uuid(1),old=uuid(2),next=uuid(3),root=uuid(4),writer=uuid(5),baseWriter=uuid(6),visual=uuid(7)
+const oldItem={id:'b-item-1',title:'Before',paragraphs:['Before'],points:['Confirmed'],table:{columns:['A','B'],rows:[['5','Unknown']]},presentation:{layout:'table'},evidenceIndexes:[0]}
+const newItem={...oldItem,title:'After',paragraphs:['Not established']}
+const row={projectId:p,jobKind:'workflow',jobStatus:'completed'}
+const basic={formatVersion:2,outlineVersion:3,inputHash:scope,evidence:[{type:'original'}]}
+const prior={...row,id:old,version:2,jobId:baseWriter,document:{...basic,id:old,version:2,jobId:baseWriter,sourceOnlyResearchJobId:root,research:{jobId:root,reviewStatus:'approved',findings:[{f:'F'}]},blocks:[{id:'b',items:[oldItem]},{id:'c',items:[]} ]}}
+const current={...row,id:next,version:3,jobId:writer,payload:{baseDraftId:old,copyOnlyRevision:true,blockId:'b',itemId:oldItem.id,outlineInputHash:scope,outlineVersion:3},result:{workflowDraftId:next},document:{...basic,id:next,version:3,jobId:writer,sourceDraftId:old,changedBlockId:'b',changedItemId:oldItem.id,research:{...prior.document.research,writingOnlyRevision:true},blocks:[{id:'b',items:[newItem]},{id:'c',items:[]} ]}}
+const research={id:root,projectId:p,kind:'workflow',status:'completed',payload:{sectionResearchOnly:true,projectSourceOnly:true}}
+const frozen={projectId:p,taskInstructionSourceId:'job:'+writer,snapshotHash:scope,inputHash:scope}
+const seed={projectId:p,prior,current,research,frozen}
+const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
+const page={id:'v1',item:oldItem,itemId:oldItem.id,blockId:'b',nativeLayout:{schemaVersion:'test'},nativeAssets:{images:[{sha:'fixture'}]}}
+const second={...page,id:'v2',itemId:'b-item-2'}
+const source={id:visual,draftId:old,reviewPreview:true,layoutBindingRevision:0,evidence:basic.evidence,pages:[page,second]}
+const options={sourceVisualId:visual,pageId:page.id,bindingRevision:0,expectedItemDigest:digest(page.item)}
+test('source-only provenance is carried in a read-only grant; only two copy fields change',()=>{
+ const proof=derive(seed)
+ assert.equal(proof.researchJobId,root)
+ const pages=rebind({source,draft:current.document,proof:proof.copyOnlyProof,options,digest})
+ assert.ok(exactly(source,pages,proof.copyOnlyProof,options))
+ assert.equal(pages[1],second);assert.equal(pages[0].nativeAssets,page.nativeAssets)
+})
+for(const [name,change] of [
+ ['different source project',s=>s.research.projectId=uuid(9)],
+ ['wrong frozen job',s=>s.frozen.taskInstructionSourceId='job:'+uuid(9)],
+ ['external research',s=>s.research.payload.publicResearch=true],
+ ['changed evidence',s=>s.current.document.evidence.push({new:'value'})],
+ ['one altered table cell',s=>s.current.document.blocks[0].items[0].table.rows[0][0]=0],
+ ['one unrelated block',s=>s.current.document.blocks[1].title='Changed'],
+ ['added internal notes',s=>s.current.document.blocks[0].internalNotes=['Changed']],
+ ['stale or alternate job',s=>s.current.result.workflowDraftId=uuid(8)],
+ ['unapproved research',s=>s.current.document.research.reviewStatus='pending']
+])test('fails closed for '+name,()=>{const x=JSON.parse(JSON.stringify(seed));change(x);assert.equal(derive(x),null)})
+test('fails on stale render, selection or binding and ambiguous multipage target',()=>{
+ const proof=derive(seed).copyOnlyProof
+ const invoke=(s,o)=>rebind({source:s,draft:current.document,proof,options:o,digest})
+ assert.equal(invoke({...source,reviewPreview:false},options),null)
+ assert.equal(invoke({...source,layoutBindingRevision:2},options),null)
+ assert.equal(invoke(source,{...options,expectedItemDigest:scope}),null)
+ assert.equal(invoke({...source,pages:[page,{...page,id:'continued'}]},options),null)
+})
+test('new layout or collateral page changes are disallowed',()=>{
+ const proof=derive(seed).copyOnlyProof
+ const pages=rebind({source,draft:current.document,proof,options,digest})
+ assert.equal(exactly(source,[{...pages[0],layout:'unset'},pages[1]],proof,options),false)
+ assert.equal(exactly(source,[pages[0],{...pages[1],number:42}],proof,options),false)
+})
