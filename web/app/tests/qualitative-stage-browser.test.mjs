@@ -48,15 +48,18 @@ test('real Chromium renders the approved qualitative table and partial scope cov
     return [...root.querySelectorAll('h1,p,th,td')].map(node=>{
      const box=node.getBoundingClientRect(),hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)
      return {tag:node.tagName,text:node.textContent,visible:box.width>0&&box.height>0&&hit&&node.contains(hit),
+      width:node.clientWidth,scrollWidth:node.scrollWidth,height:node.clientHeight,scrollHeight:node.scrollHeight,
       outside:box.left<frame.left-2||box.top<frame.top-2||box.right>frame.right+2||box.bottom>frame.bottom+2,
       overflowing:node.scrollWidth>node.clientWidth+2||node.scrollHeight>node.clientHeight+2}
     })
    })
    assert(geometry.length>0)
-   assert.deepEqual(geometry.filter(row=>!row.visible||row.outside||row.overflowing),[])
-   metrics.push({id,geometry});await root.screenshot({path:join(directory,id==='report-cover'?'stage-cover.png':'qualitative-table.png')})
+   metrics.push({id,geometry});await root.screenshot({path:join(directory,id==='report-cover'?'stage-cover-diagnostic.png':'qualitative-table-diagnostic.png')})
   }
+  await writeFile(join(directory,'qualitative-stage-diagnostics.json'),JSON.stringify({scope:'real-chromium-diagnostics-not-a-pass-receipt',metrics},null,2))
+  assert.deepEqual(metrics.flatMap(({id,geometry})=>geometry.filter(row=>!row.visible||row.outside||row.overflowing).map(row=>({id,...row}))),[])
   assert.match(await tab.locator('[data-visual-page="report-cover"]').textContent(),/阶段成果 · 2 项专题成果，1 项待深化/)
+  for(const {id} of metrics)await tab.locator(`[data-visual-page="${id}"]`).screenshot({path:join(directory,id==='report-cover'?'stage-cover.png':'qualitative-table.png')})
   await writeFile(join(directory,'qualitative-stage.html'),html)
   await writeFile(join(directory,'qualitative-stage-receipt.json'),JSON.stringify({scope:'real-chromium-approved-qualitative-table-and-partial-cover',model:'controlled-fixture',browserVersion:browser.version(),htmlSha256:createHash('sha256').update(html).digest('hex'),receipt,metrics},null,2))
  }finally{await browser.close()}

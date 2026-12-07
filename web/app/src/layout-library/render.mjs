@@ -17,7 +17,7 @@ ${NATIVE_V3_CSS}
 .report-opening article,.report-opening nav{position:absolute;inset:9% 7%;overflow-wrap:anywhere}
 .report-opening h1,.report-opening h2,.report-opening p{margin:0}
 .report-cover article{display:flex;flex-direction:column;justify-content:center}
-.report-cover h1{font-size:var(--cover-title-size,4.5cqw);line-height:1.17;font-weight:700;text-wrap:balance;overflow-wrap:normal}
+.report-cover h1{font-size:var(--cover-title-size,4.5cqw);line-height:normal;font-weight:700;text-wrap:balance;overflow-wrap:normal}
 .report-cover p{margin-top:2cqw;font-size:2.05cqw;color:var(--ln-muted);line-height:1.45;max-width:85%;text-wrap:balance}
 .report-cover h1::before{content:'';display:block;width:3.4cqw;height:.28cqw;background:var(--ln-accent);margin-bottom:1.5cqw}
 .report-contents h2{font-size:3.4cqw;line-height:1.1;margin-bottom:1.6cqw}
