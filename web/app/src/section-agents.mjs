@@ -1,3 +1,4 @@
+import {omitUnsupportedDeferredExample} from './scope-aside.mjs'
 import {gapProjectionMode} from './gap-projection-source.mjs'
 import {projectReviewedGap} from './gap-projection.mjs'
 import {bindReviewedAnswerSentences,decodeBoundAnswerPatch} from './answer-spans.mjs'
@@ -1612,7 +1613,7 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
        !isOriginalMaterialsLane(job.payload)||grant.sourceCandidateHash!==claim.candidate?.candidateHash||
        digest(grant.review)!==grant.normalizedReviewHash)
       throw failure('待核清单修正须绑定同一候选和原独立审核。','SECTION_REVIEW_REVISION_SOURCE')
-    const next=projectReviewedGap(claim.candidate,grant.review)
+    const next=grant.projectionKind==='deferred-aside'?omitUnsupportedDeferredExample(claim.candidate,grant.review,claim.spec):projectReviewedGap(claim.candidate,grant.review)
     if(!next)throw failure('未找到原审核唯一允许的待核事项。','SECTION_REVIEW_REVISION_SOURCE')
     const {candidateHash:_,...previous}=claim.candidate
     const body={...previous,finding:next.finding},candidateHash=jsonHash(body)
@@ -1990,7 +1991,15 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
      prompt=compactOutputLimitedReview(prompt,claim.outputLimitReview.variant)
     }
     const answerReview=role==='review'&&(amended?.answerSentences===true||amended?.mode===gapProjectionMode)&&amended.taskId===claim.spec.id
-    if(answerReview)prompt=compactOutputLimitedReview(prompt)
+    if(answerReview){
+      if(amended.projectionKind==='deferred-aside'){
+        const marker='\n任务数据：',i=prompt.lastIndexOf(marker)
+        if(i<0||claim.candidate?.candidateHash!==amended.correctedCandidateHash)
+         throw failure('定点范围审核须对应修正后的冻结候选。','SECTION_REVIEW_REVISION_SOURCE')
+        prompt=prompt.slice(0,i)+'\n上一轮有明确的、无直接依据的举例；本轮仅撤去那一个括注，保留任务范围、待核清单及已有事实。对照原意见核对此删减没有改变范围类别，历史观察与管理要求不得混同。仍需完整列出本节必要范围中真实存在的实质证据问题；不得因没有执行明确暂缓的工作而退回，也不要把尚未证实的事项当成事实。对剩余没有实质问题的成果给出独立判断，不要求补造数据。'+prompt.slice(i)
+      }
+      prompt=compactOutputLimitedReview(prompt)
+    }
     result=await invoke(prompt,answerReview?false:allowWebRead,role==='research'?calculationContext(claim.spec,materials,context.baseEvidence):null,!claim.outputLimitReview&&!answerReview)
      if(claim.gapContinuation)execution={...execution,gapContinuation:claim.gapContinuation}
     accepted=role==='review'?sectionReview(result.response,claim.spec,claim.candidate,sectionReviewEvidence(claim.candidate,claim.dependencies),sectionReviewEcho(claim.candidate,claim.dependencies,claim.feedback,job.payload.researchContinuationVersion)):candidate(scoped?JSON.stringify(checkedScopeFinding(decodeSectionResearchResponse(result.response),scoped)):result.response,result,execution.calculations)

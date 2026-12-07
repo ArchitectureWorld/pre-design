@@ -90,7 +90,7 @@ const runSchema = z.object({
       editCount:z.number().int().min(1).max(100),authorizedBy:nonempty}).strict(),
     z.object({mode:z.literal(gapProjectionMode),taskId:nonempty,reviewAttemptId:z.uuid(),sourceCandidateId:z.uuid(),
       sourceCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),sourceRevision:z.number().int().nonnegative(),
-      sourceResearchCount:z.literal(4),sourceReviewCount:z.literal(4),normalizedReviewHash:z.string().regex(/^[a-f0-9]{64}$/),
+      sourceResearchCount:z.literal(4),sourceReviewCount:z.union([z.literal(4),z.literal(5)]),projectionKind:z.literal('deferred-aside').optional(),normalizedReviewHash:z.string().regex(/^[a-f0-9]{64}$/),
       correctedCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),authorizedBy:nonempty}).strict()]).optional(),
 })
 const reviewSchema = z.object({
@@ -741,7 +741,8 @@ async function verifyAuthorizedRevision(c,run,task,attemptId,value,receipt,faile
    if(!authorizedBy||receipt?.scope!=='gap-projection-editorial'||receipt.role!=='research'||
       receipt.attemptId||receipt.calls||receipt.parent||receipt.actualRoute||
       task.task_id!==grant.taskId||task.candidate_id!==grant.sourceCandidateId||task.review_id!==grant.reviewAttemptId||
-      task.revision!==grant.sourceRevision+1||task.research_count!==5||task.review_count!==4||
+      task.revision!==grant.sourceRevision+1||task.research_count!==5||task.review_count!==grant.sourceReviewCount||
+      (grant.sourceReviewCount===5)!==(grant.projectionKind==='deferred-aside')||
       receipt.reviewAttemptId!==grant.reviewAttemptId||receipt.sourceCandidateHash!==grant.sourceCandidateHash||
       receipt.correctedCandidateHash!==grant.correctedCandidateHash||receipt.normalizedReviewHash!==grant.normalizedReviewHash)throw mismatch()
    const frozen=await frozenGapProjection(c,run.project_id,run.resume_from,task.task_id,run.job_id)
