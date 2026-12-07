@@ -4,7 +4,7 @@ const fail=()=>Object.assign(new Error('阶段稿的修订边界或证据已变�
 export {scopedBatchLimitMessage}
 const key=x=>JSON.stringify([x.target,x.field,x.category,x.statement,x.instruction])
 const sameSet=(x,y)=>x.length===y.length&&JSON.stringify(x.map(key).sort())===JSON.stringify(y.map(key).sort())
-export async function repairProjectStage({original,makePlan,check,revise,resolveRows,evidence,signal}){
+export async function repairProjectStage({original,makePlan,check,revise,resolveRows,evidence,signal,clientReframe}){
  const originalIssues=await check(original)
  if(!Array.isArray(originalIssues)||!originalIssues.length||originalIssues.length>32)throw fail()
  const plan=makePlan(original,originalIssues)
@@ -31,6 +31,7 @@ export async function repairProjectStage({original,makePlan,check,revise,resolve
  const projected=JSON.stringify(doc), remaining=await check(projected)
  if(!Array.isArray(remaining)||remaining.some(x=>!['汇报用语','调研安排'].includes(x.category))||
     !sameSet(remaining.filter(x=>!repaired.has(x.target)),originalIssues.filter(x=>!repaired.has(x.target))))throw fail()
+ if(clientReframe)return clientReframe({projected,remaining})
  if(!remaining.length)return {response:projected,modelCalls:0,eventCount:0}
  return runEditorialBatches({original:projected,makePlan,check,revise,signal,previouslyEligible:true})
 }

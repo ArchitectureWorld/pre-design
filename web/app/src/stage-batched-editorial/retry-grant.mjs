@@ -3,7 +3,7 @@ import {scopedBatchLimitMessage} from './run-batches.mjs'
 const originalRejection=/^图文交付检查退回 ([1-9]\d?) 处。/u
 const safeLane=x=>x?.projectSourceOnly===true&&x.allowStageDraft===true&&x.researchContinuationVersion===1&&
  !x.generatePresentation&&!x.proofreadDraftId&&!x.resumeEditorialJobId&&!x.recoverStageEditorialDuplicate&&
- !x.replayConditionArchiveJobId&&!x.restoreEditorialMediaJobId&&!x.stageBatchAfterJobId&&
+ !x.stageBatchReframeAfterJobId&&!x.replayConditionArchiveJobId&&!x.restoreEditorialMediaJobId&&!x.stageBatchAfterJobId&&
  !x.policyResearch&&!x.publicResearch&&!x.automaticPublicResearch&&!x.scopedResearch&&!x.publicEvidence?.length
 export const grantsBatchedStage=(body,policy,original,priorRepairs)=>{
  const originalMatch=originalRejection.exec(original?.error??'')
@@ -21,5 +21,16 @@ export function grantsResidualStage(body,policy,original,retries){
  const {stageBatchAfterJobId,...rehydrated}=r.payload??{}
  return stageBatchAfterJobId===cap.id&&safeLane(rehydrated)&&!rehydrated.stageBatchResidualAfterJobId&&
   isDeepStrictEqual(r.policy_snapshot,policy)&&r.status==='failed'&&r.error==='分批改稿超出定点文字范围，原稿未变。'&&
+  ['approvedSourceJobId','repairSourceDraftJobId','inputFingerprint','outlineVersion','baseDraftId','baseRevision'].every(key=>r.payload[key]===body[key])
+}
+
+export function grantsClientReframe(body,policy,original,retries){
+ if(retries.length!==3)return false
+ const r=retries.find(x=>x.id===body.stageBatchReframeAfterJobId)
+ if(!r||!grantsResidualStage(body,policy,original,retries.filter(x=>x!==r)))return false
+ const {stageBatchAfterJobId,stageBatchResidualAfterJobId,...rest}=r.payload??{}
+ return !rest.stageBatchReframeAfterJobId&&safeLane(rest)&&stageBatchAfterJobId===body.stageBatchAfterJobId&&
+  stageBatchResidualAfterJobId===body.stageBatchResidualAfterJobId&&isDeepStrictEqual(r.policy_snapshot,policy)&&
+  r.status==='failed'&&r.error==='分批改稿超出定点文字范围，原稿未变。'&&
   ['approvedSourceJobId','repairSourceDraftJobId','inputFingerprint','outlineVersion','baseDraftId','baseRevision'].every(key=>r.payload[key]===body[key])
 }
