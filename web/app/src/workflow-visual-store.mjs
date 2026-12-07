@@ -1,3 +1,4 @@
+import {onlyPhotoLayoutChanged,photoBalanceTarget} from './balance-source-photo-preview.mjs'
 import {fitPhotoCompanionClaim} from './photo-companion-proof.mjs'
 import {chronologyOnly,chronologyPreview} from './chronology-preview.mjs'
 import {photoOnlyRenderPreservesContent} from './source-only-photo-preview-proof.mjs'
@@ -121,7 +122,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    signal?.throwIfAborted()
    const previous=(await conn.query('SELECT * FROM workflow_visuals WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id])).rows[0]
    const source=hydrate(previous),isRevision=!!body.baseVisualId
-   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures&&!body.formalPair&&!body.photoReview&&!body.archivedPhotoCompanion&&!body.chronology)throw workflowError('此稿已有排版，未创建重复预览。')
+   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures&&!body.formalPair&&!body.balanceOriginalPhoto&&!body.photoReview&&!body.archivedPhotoCompanion&&!body.chronology)throw workflowError('此稿已有排版，未创建重复预览。')
    if(job?.payload.sourceVisualId&&source?.id!==job.payload.sourceVisualId)throw workflowError('批注对应的汇报版本已更新，请重新定位。')
    const noteTargets=new Map(job?.payload.noteTargets?.map(target=>[target.blockId,target]))
    const untouched=new Map(),edited=new Map(),changedMasters=new Set(),oldDays=new Map()
@@ -184,6 +185,21 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     assertProjectSourceMedia(pages,projectPhotos)
     bindingRevision=cfg.revision
     requiredVisualPageIds=[body.chronology.pageId]
+    keepExistingMedia=true
+   }else if(body.balanceOriginalPhoto){
+    if(!eligiblePreview||!isRevision||!layoutLibrary||!projectPhotos)
+     throw workflowError('仅可对当前仅用项目原图的已审预览试排。')
+    const opts=body.balanceOriginalPhoto,cfg=await layoutLibrary.bindings(p,conn)
+    const photo=photoBalanceTarget(source,draft,cfg,opts,packageDigest)
+    if(!photo)throw workflowError('目标页、原图或排版配置已变更。')
+    assertProjectSourceMedia([photo],projectPhotos)
+    const [verified]=await resolveLayoutAssets([photo],p,conn,{signal})
+    if(packageDigest(verified.nativeAssets)!==packageDigest(photo.nativeAssets))
+      throw workflowError('重新核验的原图与已存页面不一致，原预览保留。')
+    const fitted=await fitOriginalPhotoCandidate(photo)
+    pages=source.pages.map(page=>page===photo?fitted:page)
+    bindingRevision=cfg.revision
+    requiredVisualPageIds=[photo.id]
     keepExistingMedia=true
    }else if(body.formalPair){
     if(!eligiblePreview||!isRevision||!layoutLibrary||!projectPhotos||body.focusFigures||body.compareCharts||body.pairMedia)
@@ -404,7 +420,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     pages=pages.map(page=>untouched.get(page.id)??mediaPages.get(page.id))
    }
    }
-   const numberedPages=photoProof?.change.companion?pages:bindReportNumbers(draft,pages)
+   const numberedPages=(photoProof?.change.companion||body.balanceOriginalPhoto)?pages:bindReportNumbers(draft,pages)
    if(body.applyHierarchyNumbering&&numberedPages.every((page,i)=>page.hierarchyNumber===pages[i].hierarchyNumber&&page.hierarchyChapterNumber===pages[i].hierarchyChapterNumber))
     throw workflowError('当前成果已经采用统一编号。')
    pages=numberedPages
@@ -414,6 +430,8 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     throw workflowError('试排改变了原结构或非目标页，原预览保留。')
    if(body.chronology&&!chronologyOnly(source.pages,pages,body.chronology.pageId,packageDigest))
     throw workflowError('时间序列试排改变了原标题、正文或非目标页；原预览保留。')
+   if(body.balanceOriginalPhoto&&!onlyPhotoLayoutChanged(source.pages,pages,body.balanceOriginalPhoto.pageId))
+    throw workflowError('试排改变了原图、正文、编号或非目标页，原预览保留。')
    if(body.formalPair&&!isFormalDecisionLayoutOnly(source.pages,pages,body.formalPair.pageId,packageDigest))
     throw workflowError('试排改变了正文或非目标页，原预览保留。')
    if(draft.clientReport?.editorial){
@@ -462,7 +480,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
        pages=fixed
        return
       }
-      if(body.formalPair||body.chronology||body.photoReview||body.archivedPhotoCompanion||job?.payload.publishPinned&&!atomicStage)throw error
+      if(body.formalPair||body.chronology||body.balanceOriginalPhoto||body.photoReview||body.archivedPhotoCompanion||job?.payload.publishPinned&&!atomicStage)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
        const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions),splitMeasuredPreviewTables)

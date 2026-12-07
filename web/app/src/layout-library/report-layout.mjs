@@ -66,6 +66,33 @@ function measureTable(table,fs,width){
  return {weights,minHeight}
 }
 
+// A page that explicitly links a short observation to a single original portrait
+// should read as one group: measured adjacent copy, uncropped photo, and its own
+// caption. Keep the earlier default for longer copy and non-evidence images.
+function balancedSourcePhoto(item,theme,geometry){
+ const [f]=nativeFigures(item),ratio=geometry[0]?.ratio
+ if(item.presentation?.figureReference!=='见图'||f?.source!=='project'||!f.caption||
+   f.caption!==f.textAnchor||!item.paragraphs.some(p=>p.includes(f.textAnchor))||
+   item.paragraphs.length>3||item.points.length||item.textBlocks?.length||
+   !Number.isFinite(ratio)||ratio<.53||ratio>1.08)return null
+ const photoTop=78,photoHeight=726,photoW=Math.min(672,Math.round((photoHeight-55)*ratio)+10)
+ const x=left+photoW+70,copyWidth=left+width-x,titleSize=Math.min(theme.titleSize,56)
+ const titleLines=lines(item.title,copyWidth-(item.presentation?.icon?titleSize*1.2:0),titleSize)
+ if(titleLines>2)return null
+ const titleHeight=Math.ceil(titleLines*titleSize*1.19)+18
+ const groups=measuredText(item,theme,copyWidth)
+ const copyHeight=titleHeight+29+groups.reduce((total,group)=>total+group.height+12,0)
+ if(!groups.length||copyHeight>415)return null
+ const top=Math.round(photoTop+photoHeight*.46-copyHeight*.50)
+ const slots=[slot('title',x,top,copyWidth,titleHeight,{fontSize:titleSize,lineHeight:1.19,color:theme.ink,fontWeight:700})]
+ stack(slots,groups,x,top+titleHeight+29,copyWidth,12)
+ slots.push(slot('image',left,photoTop,photoW,photoHeight,{
+  fit:'contain',presentationVersion:1,captionPolicy:'when-present',fontSize:24,align:'center',
+ }))
+ slots.push(slot('source',x,834,copyWidth,34,{fontSize:17,fontWeight:500}))
+ return {type:'scene-evidence-dual',slots}
+}
+
 function edgeScene(item,theme,geometry,number){
  const ratios=geometry.map(image=>image?.ratio)
  if(!ratios.length||ratios.some(ratio=>!Number.isFinite(ratio)||ratio<=0))return null
@@ -144,6 +171,10 @@ export function composeReportPage(item,theme,figureCount,{geometry=[],number=0,f
  const scene=media.length===1&&media[0]==='image'
  const relation=media.length===1&&['diagram','timeline'].includes(media[0])
  const data=media.length===1&&['table','chart'].includes(media[0])
+ if(!forceStacked&&scene&&figureCount===1){
+  const proof=balancedSourcePhoto(item,theme,geometry)
+  if(proof)return proof
+ }
  if(!forceStacked&&scene&&figureCount<=4&&!geometry.some(image=>image?.analytical)){
   // A new illustration can be composed directly for the half-page frame.
   const target=figureCount===1&&(item.illustration||item.illustrations?.length)&&!item.figure&&!item.figures?.length&&geometry[0]?.unassigned?
