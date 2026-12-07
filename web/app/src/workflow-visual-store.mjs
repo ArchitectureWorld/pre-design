@@ -29,6 +29,7 @@ import {workflowBlockItems,bindReportNumbers} from './workflow-content.mjs'
 import {verifyPages} from './layout-library/validation.mjs'
 import {packageDigest,resolvePage,RENDERER,RENDERER_V2,RENDERER_V3} from './layout-library/contract.mjs'
 import {VISUAL_THEME,PUBLIC_COPY_VERSION,OPENING_LAYOUT_VERSION,renderVisualDeck,reportOpeningPages} from './workflow-visual-view.mjs'
+import {OPENING_COPY_VERSION} from './workflow-opening-copy.mjs'
 const fingerprint=body=>createHash('sha256').update(JSON.stringify(body)).digest('hex')
 export async function fitOriginalPhotoCandidate(page){
  const layout=page.nativeLayout,item=page.item
@@ -488,7 +489,11 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    const id=randomUUID(),version=(previous?.version??0)+1,createdAt=new Date().toISOString(),document={id,version,publicCopyVersion:PUBLIC_COPY_VERSION,projectName:draft.projectName,...(eligiblePreview?{reviewPreview:true}:{}),draftId:draft.id,draftVersion:draft.version,theme:source?.theme??VISUAL_THEME,pages,evidence:draft.evidence,...(draft.clientReport?.editorial?{editorial:{...draft.clientReport.editorial,title:draft.clientReport.title}}:{}),createdAt,sourceVisualId:source?.id??null,...(draft.generationMode==='one-pass'?{generationMode:draft.generationMode}:{})}
    const researchScope=workflowResearchScope(draft.research)
    if(researchScope)document.researchScope=researchScope
-   if(bindingRevision!==null&&document.editorial)document.openingLayoutVersion=OPENING_LAYOUT_VERSION
+   if(bindingRevision!==null&&document.editorial){
+    document.openingLayoutVersion=OPENING_LAYOUT_VERSION
+    // Layout-only revisions keep the opening policy of their source visual.
+    if((!isRevision&&!body.copyRefresh)||source?.openingCopyVersion===OPENING_COPY_VERSION)document.openingCopyVersion=OPENING_COPY_VERSION
+   }
    if(document.editorial||researchScope?.completion==='partial')document.pageCount=pages.length+reportOpeningPages(document).length
    if(bindingRevision!==null){
     document.layoutBindingRevision=bindingRevision;document.renderer=pages.some(p=>p.nativeLayout.renderer===RENDERER_V3)?RENDERER_V3:pages.some(p=>p.nativeLayout.renderer===RENDERER_V2)?RENDERER_V2:RENDERER;document.layoutQa=qa;document.layoutSkillIds=['V07','V08','V10','V11','V12','V13','Q07']

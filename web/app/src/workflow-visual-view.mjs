@@ -4,6 +4,7 @@ import {generatedDiagram,pendingWorkflowGraphics} from './layout-library/composi
 import {publicSurfaceText,projectPublicVisualPage} from './workflow-public-copy.mjs'
 import {researchScopeNote} from './workflow-research-delivery.mjs'
 import {isQualitativePresentationTable} from './layout-library/table-structure.mjs'
+import {reportCoverSubtitle} from './workflow-opening-copy.mjs'
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 export const PUBLIC_COPY_VERSION='report-public-copy-v1'
 function usesPublicCopy(version){return version===PUBLIC_COPY_VERSION}
@@ -54,7 +55,7 @@ export function reportOpeningPages(deck){
   contents.push({id:'report-contents-'+(contents.length+1),nativeLayout:first.nativeLayout,opening:{title,entries:entries.slice(i,i+size).map((entry,index)=>({...entry,number:entry.number??String(i+index+1).padStart(2,'0')}))}})
   i+=size
  }
- return [{id:'report-cover',nativeLayout:first.nativeLayout,opening:{title:reportTitle(editorial?.title??deck.projectName,deck.publicCopyVersion),subtitle:[editorial?.subtitle&&reportTitle(editorial.subtitle,deck.publicCopyVersion),scopeNote].filter(Boolean).join('｜')}},...contents]
+ return [{id:'report-cover',nativeLayout:first.nativeLayout,opening:{title:reportTitle(editorial?.title??deck.projectName,deck.publicCopyVersion),subtitle:reportCoverSubtitle({subtitle:editorial?.subtitle&&reportTitle(editorial.subtitle,deck.publicCopyVersion),scopeNote,version:deck.openingCopyVersion})}},...contents]
 }
 export function renderVisualDeck(deck){
  const scopeNote=researchScopeNote(deck.researchScope),deliveryLabel=scopeNote?'阶段成果':'汇报成果'

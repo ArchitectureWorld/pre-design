@@ -439,3 +439,7 @@ Workspace plan: docs/superpowers/plans/2026-09-04-pre-v2.0.0-workspace-root-and-
 ### R33 archive-only admission
 
 The admin-only batched archive path obtains the same current policy snapshot as the existing condition-archive replay. This is a metadata read, not a model request or quota reservation. It retains the original policy revision, source, and archive lineage checks. The admission fixture confirms that an invalid lineage still fails before job creation or model dispatch. This change alone does not prove a production draft was saved.
+
+### R33 public-facing cover copy
+
+New native renders use a versioned cover rule that removes only narrowly recognized standalone or parenthetical source-preparation labels from the subtitle. It never rewrites the stored draft, conditions, body, or stage disclosure. Layout revisions inherit the opening policy, and both existing Shaotan previews still render byte-identically. Against the exact approved stage document, a read-only render equivalence check proved all 38 body pages and the contents are unchanged and the updated cover retains the 13/11 stage scope. Isolated PostgreSQL/API and focused opening tests: 43 passed. The existing PDF is historical, not regenerated in place.
