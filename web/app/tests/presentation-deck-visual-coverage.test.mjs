@@ -34,6 +34,6 @@ test('explicit source-only projects retain their no-generated-image constraint b
 })
 
 test('transition pages do not distort the public-content coverage ratio',()=>{
- const pages=[imagePage('image-1'),chartPage('chart-1'),chartPage('chart-2'),textPage('text-1'),{id:'transition',pageRole:'transition'}]
+ const pages=[imagePage('image-1'),imagePage('image-2'),chartPage('chart-1'),chartPage('chart-2'),textPage('text-1'),{id:'transition',pageRole:'transition'}]
  assert.equal(presentationDeckVisualCoverageIssue(pages),null)
 })
