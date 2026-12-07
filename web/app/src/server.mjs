@@ -2217,7 +2217,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     const focusFigures=z.object({sourceVisualId:idSchema,pageIds:z.array(z.string().min(1).max(150)).min(1).max(4).refine(ids=>new Set(ids).size===ids.length),bindingRevision:z.number().int().nonnegative()}).strict()
     const formalPair=z.object({sourceVisualId:idSchema,pageId:z.string().min(1).max(150),bindingRevision:z.number().int().nonnegative(),expectedItemDigest:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
     const photoReview=z.object({sourceVisualId:idSchema,reviewJobId:idSchema,scopeHash:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
-    const body=base.extend({draftId:idSchema,photoReview:photoReview.optional(),pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional(),copyRefresh:formalPair.extend({fitMeasuredClaim:z.literal(true).optional()}).optional()}).strict().refine(value=>[value.photoReview,value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair,value.copyRefresh].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
+    const body=base.extend({draftId:idSchema,photoReview:photoReview.optional(),pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional(),chronology:formalPair.optional(),copyRefresh:formalPair.extend({fitMeasuredClaim:z.literal(true).optional()}).optional()}).strict().refine(value=>[value.photoReview,value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair,value.chronology,value.copyRefresh].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
     return serial(`enqueue:${p.id}`,async()=>{
       if((await query("SELECT id FROM jobs WHERE project_id=$1 AND status IN ('queued','running','cancelling') LIMIT 1",[p.id])).length)
         throw Object.assign(fail(409,'项目任务正在执行，请结束后预览。'),{code:'WORKFLOW_BUSY'})
@@ -2226,8 +2226,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         const getReviewedDraft=id=>reviewedDraftRow(p.id,id)
         const draft=await getReviewedDraft(body.draftId)
         if(!draft)throw fail(404,'找不到此项目的初稿。')
-        const revisionSource=body.photoReview??body.pairMedia??body.compareCharts??body.focusFigures??body.formalPair
-        if(body.photoReview)requireAdmin(req)
+        const revisionSource=body.photoReview??body.pairMedia??body.compareCharts??body.focusFigures??body.formalPair??body.chronology
+        if(body.photoReview||body.chronology)requireAdmin(req)
         let derivedSource
         if(body.copyRefresh){
           const prior=await getReviewedDraft(draft.document.sourceDraftId)

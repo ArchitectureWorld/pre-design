@@ -1,3 +1,4 @@
+import {eventTableMarkup,eventTableCss} from './event-table-visual.mjs'
 /** Header groups are explicit, and may cover only strictly empty cells. */
 export function tableHeaderMap(table){
  const invalid=()=>{throw Object.assign(new Error('表头合并越界、重叠或覆盖非空标题。'),{code:'LAYOUT_TABLE_INVALID',statusCode:409})}
@@ -70,6 +71,10 @@ export function renderReadingGroups(rows,columns,{numeric=false,continuationCard
 }
 
 export function renderPresentationTable(table,options){
+ if(options?.chronologySequence===true&&options?.preserveStructure!==true){
+  const chronological=eventTableMarkup(table)
+  if(chronological)return '<style>'+eventTableCss+'</style>'+chronological
+ }
  const labels=expandedTableColumns(table)
  const sourceLabel=/^(?:资料来源|附件出处|原件位置|引用来源|原件定位|原文定位|引文出处|证据索引|资料引用)$/u
  const indices=labels.map((label,i)=>i>0&&sourceLabel.test(label.trim())?-1:i).filter(i=>i>=0)

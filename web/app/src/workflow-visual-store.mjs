@@ -1,3 +1,4 @@
+import {chronologyOnly,chronologyPreview} from './chronology-preview.mjs'
 import {photoOnlyRenderPreservesContent} from './source-only-photo-preview-proof.mjs'
 import {rebindStrictCopyPages,preservesStrictCopyPreview,fitStrictCopyClaim} from './strict-copy-preview.mjs'
 import {pairedEvidenceLayout} from './paired-evidence-preview.mjs'
@@ -118,7 +119,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    signal?.throwIfAborted()
    const previous=(await conn.query('SELECT * FROM workflow_visuals WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id])).rows[0]
    const source=hydrate(previous),isRevision=!!body.baseVisualId
-   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures&&!body.formalPair&&!body.photoReview)throw workflowError('此稿已有排版，未创建重复预览。')
+   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures&&!body.formalPair&&!body.photoReview&&!body.chronology)throw workflowError('此稿已有排版，未创建重复预览。')
    if(job?.payload.sourceVisualId&&source?.id!==job.payload.sourceVisualId)throw workflowError('批注对应的汇报版本已更新，请重新定位。')
    const noteTargets=new Map(job?.payload.noteTargets?.map(target=>[target.blockId,target]))
    const untouched=new Map(),edited=new Map(),changedMasters=new Set(),oldDays=new Map()
@@ -166,6 +167,16 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     if(!pages)throw workflowError('原成果页面、资料或结构已变化，原预览保留。')
     assertProjectSourceMedia(pages,projectPhotos)
     bindingRevision=cfg.revision
+    keepExistingMedia=true
+   }else if(body.chronology){
+    if(!eligiblePreview||!isRevision||!layoutLibrary||!projectPhotos)
+     throw workflowError('仅可对当前项目待审预览的已核日期表试排。')
+    const cfg=await layoutLibrary.bindings(p,conn)
+    pages=chronologyPreview(source,draft,cfg,body.chronology,packageDigest)
+    if(!pages)throw workflowError('日期、记录顺序、内容或版式已变；原预览保留。')
+    assertProjectSourceMedia(pages,projectPhotos)
+    bindingRevision=cfg.revision
+    requiredVisualPageIds=[body.chronology.pageId]
     keepExistingMedia=true
    }else if(body.formalPair){
     if(!eligiblePreview||!isRevision||!layoutLibrary||!projectPhotos||body.focusFigures||body.compareCharts||body.pairMedia)
@@ -394,6 +405,8 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     throw workflowError('单页试排改变了受保护内容，原预览保留。')
    if(body.copyRefresh&&!preservesStrictCopyPreview(source,pages,derivedSource.copyOnlyProof,body.copyRefresh))
     throw workflowError('试排改变了原结构或非目标页，原预览保留。')
+   if(body.chronology&&!chronologyOnly(source.pages,pages,body.chronology.pageId,packageDigest))
+    throw workflowError('时间序列试排改变了原标题、正文或非目标页；原预览保留。')
    if(body.formalPair&&!isFormalDecisionLayoutOnly(source.pages,pages,body.formalPair.pageId,packageDigest))
     throw workflowError('试排改变了正文或非目标页，原预览保留。')
    if(draft.clientReport?.editorial){
@@ -420,7 +433,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(bindingRevision!==null){
     await layout(async()=>{
      const qaOptions={signal,requiredVisualPageIds:requiredVisualPageIds?.filter(id=>{
-      if(body.photoReview||job?.payload.publishPinned&&pages.find(p=>p.id===id)?.blockId===job.pinnedArchivePhoto?.blockId&&nativeFigures(pages.find(p=>p.id===id).item).some(f=>f.materialId===job.pinnedArchivePhoto.materialId))return true
+      if(body.chronology?.pageId===id||body.photoReview||job?.payload.publishPinned&&pages.find(p=>p.id===id)?.blockId===job.pinnedArchivePhoto?.blockId&&nativeFigures(pages.find(p=>p.id===id).item).some(f=>f.materialId===job.pinnedArchivePhoto.materialId))return true
       const item=pages.find(page=>page.id===id)?.item
       return !isTextLedPresentationPage(item)&&!isQualitativePresentationTable(item)
      })}
@@ -435,7 +448,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
        pages=fixed
        return
       }
-      if(body.formalPair||body.photoReview||job?.payload.publishPinned&&!atomicStage)throw error
+      if(body.formalPair||body.chronology||body.photoReview||job?.payload.publishPinned&&!atomicStage)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
        const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions),splitMeasuredPreviewTables)

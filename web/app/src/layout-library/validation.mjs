@@ -41,9 +41,17 @@ export async function measureHtml(html,{signal,contentSelectors,requiredVisualPa
   if(requiredVisualPageIds?.length){
    const missing=await page.evaluate(ids=>{
     const rendered=new Map([...document.querySelectorAll('[data-native-page]')].map(el=>[el.dataset.nativePage,el]))
-    const hasVisual=container=>[...(container?.querySelectorAll('.ln-image img,.ln-diagram img,.ln-timeline img,.ln-timeline [data-structured-timeline],.ln-chart-content[data-chart-type]')??[])].some(el=>{
+    const hasVisual=container=>[...(container?.querySelectorAll('.ln-image img,.ln-diagram img,.ln-timeline img,.ln-timeline [data-structured-timeline],.ln-chart-content[data-chart-type],.ln-table .ln-event-figure > ol[data-event-sequence="ordered-not-to-scale"]')??[])].some(el=>{
      const bounds=el.getBoundingClientRect(),style=getComputedStyle(el)
-     return bounds.width>1&&bounds.height>1&&style.visibility!=='hidden'&&Number(style.opacity)>0
+     const chronology=el.hasAttribute('data-event-sequence')
+     const nodes=[...el.children]
+     const orderedChronology=!chronology||nodes.length>=3&&nodes.length<=6&&
+       nodes.every((node,i)=>node.tagName==='LI'&&node.dataset.orderedEvent===String(i)&&
+        !!node.querySelector('b')?.textContent?.trim()&&!!node.querySelector('span')?.textContent?.trim()&&
+        node.getBoundingClientRect().width>1&&node.getBoundingClientRect().height>1&&
+        node.scrollWidth<=node.clientWidth+2&&node.scrollHeight<=node.clientHeight+2)&&
+       !!el.parentElement?.querySelector('figcaption')?.textContent?.trim()
+     return orderedChronology&&bounds.width>1&&bounds.height>1&&style.visibility!=='hidden'&&Number(style.opacity)>0
       &&(el.tagName!=='IMG'||(el.complete&&el.naturalWidth>0))
       &&(!el.hasAttribute('data-structured-timeline')||(el.children.length>=3&&[...el.children].every(li=>li.scrollHeight<=li.clientHeight+2&&li.scrollWidth<=li.clientWidth+2)))
     })
