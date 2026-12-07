@@ -121,7 +121,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    signal?.throwIfAborted()
    const previous=(await conn.query('SELECT * FROM workflow_visuals WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id])).rows[0]
    const source=hydrate(previous),isRevision=!!body.baseVisualId
-   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures&&!body.formalPair&&!body.photoReview&&!body.chronology)throw workflowError('此稿已有排版，未创建重复预览。')
+   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures&&!body.formalPair&&!body.photoReview&&!body.archivedPhotoCompanion&&!body.chronology)throw workflowError('此稿已有排版，未创建重复预览。')
    if(job?.payload.sourceVisualId&&source?.id!==job.payload.sourceVisualId)throw workflowError('批注对应的汇报版本已更新，请重新定位。')
    const noteTargets=new Map(job?.payload.noteTargets?.map(target=>[target.blockId,target]))
    const untouched=new Map(),edited=new Map(),changedMasters=new Set(),oldDays=new Map()
@@ -140,7 +140,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(!isRevision&&(body.pageIds||body.layout))throw workflowError('首次生成须使用整份脚本与统一版式。',400)
    let pages, bindingRevision=null,qa=null,observedBindingRevision,carry,keepExistingMedia=false,requiredVisualPageIds
    let photoProof
-   if(body.photoReview){
+   if(body.photoReview||body.archivedPhotoCompanion){
     if(!eligiblePreview||!isRevision||!layoutLibrary||!projectPhotos||!providePhoto)
      throw workflowError('只可对当前已审项目预览补配项目原图。')
     photoProof=await providePhoto(conn)
@@ -440,7 +440,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(bindingRevision!==null){
     await layout(async()=>{
      const qaOptions={signal,requiredVisualPageIds:requiredVisualPageIds?.filter(id=>{
-      if(body.chronology?.pageId===id||body.photoReview||job?.payload.publishPinned&&pages.find(p=>p.id===id)?.blockId===job.pinnedArchivePhoto?.blockId&&nativeFigures(pages.find(p=>p.id===id).item).some(f=>f.materialId===job.pinnedArchivePhoto.materialId))return true
+      if(body.chronology?.pageId===id||body.photoReview||body.archivedPhotoCompanion||job?.payload.publishPinned&&pages.find(p=>p.id===id)?.blockId===job.pinnedArchivePhoto?.blockId&&nativeFigures(pages.find(p=>p.id===id).item).some(f=>f.materialId===job.pinnedArchivePhoto.materialId))return true
       const item=pages.find(page=>page.id===id)?.item
       return !isTextLedPresentationPage(item)&&!isQualitativePresentationTable(item)
      })}
@@ -462,7 +462,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
        pages=fixed
        return
       }
-      if(body.formalPair||body.chronology||body.photoReview||job?.payload.publishPinned&&!atomicStage)throw error
+      if(body.formalPair||body.chronology||body.photoReview||body.archivedPhotoCompanion||job?.payload.publishPinned&&!atomicStage)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
        const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions),splitMeasuredPreviewTables)
