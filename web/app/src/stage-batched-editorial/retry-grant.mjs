@@ -3,7 +3,7 @@ import {scopedBatchLimitMessage} from './run-batches.mjs'
 const originalRejection=/^图文交付检查退回 ([1-9]\d?) 处。/u
 const safeLane=x=>x?.projectSourceOnly===true&&x.allowStageDraft===true&&x.researchContinuationVersion===1&&
  !x.generatePresentation&&!x.proofreadDraftId&&!x.resumeEditorialJobId&&!x.recoverStageEditorialDuplicate&&
- !x.stageBatchReframeAfterJobId&&!x.replayConditionArchiveJobId&&!x.restoreEditorialMediaJobId&&!x.stageBatchAfterJobId&&
+ !x.stageBatchEvidenceAfterJobId&&!x.stageBatchReframeAfterJobId&&!x.replayConditionArchiveJobId&&!x.restoreEditorialMediaJobId&&!x.stageBatchAfterJobId&&
  !x.policyResearch&&!x.publicResearch&&!x.automaticPublicResearch&&!x.scopedResearch&&!x.publicEvidence?.length
 export const grantsBatchedStage=(body,policy,original,priorRepairs)=>{
  const originalMatch=originalRejection.exec(original?.error??'')
@@ -32,5 +32,16 @@ export function grantsClientReframe(body,policy,original,retries){
  return !rest.stageBatchReframeAfterJobId&&safeLane(rest)&&stageBatchAfterJobId===body.stageBatchAfterJobId&&
   stageBatchResidualAfterJobId===body.stageBatchResidualAfterJobId&&isDeepStrictEqual(r.policy_snapshot,policy)&&
   r.status==='failed'&&r.error==='分批改稿超出定点文字范围，原稿未变。'&&
+  ['approvedSourceJobId','repairSourceDraftJobId','inputFingerprint','outlineVersion','baseDraftId','baseRevision'].every(key=>r.payload[key]===body[key])
+}
+
+export function grantsEvidenceSeam(body,policy,original,retries){
+ if(retries.length!==4)return false
+ const r=retries.find(x=>x.id===body.stageBatchEvidenceAfterJobId)
+ if(!r||!grantsClientReframe(body,policy,original,retries.filter(x=>x!==r)))return false
+ const {stageBatchAfterJobId,stageBatchResidualAfterJobId,stageBatchReframeAfterJobId,...rest}=r.payload??{}
+ return safeLane(rest)&&stageBatchAfterJobId===body.stageBatchAfterJobId&&
+  stageBatchResidualAfterJobId===body.stageBatchResidualAfterJobId&&stageBatchReframeAfterJobId===body.stageBatchReframeAfterJobId&&
+  isDeepStrictEqual(r.policy_snapshot,policy)&&r.status==='failed'&&r.error==='分批改稿超出定点文字范围，原稿未变。'&&
   ['approvedSourceJobId','repairSourceDraftJobId','inputFingerprint','outlineVersion','baseDraftId','baseRevision'].every(key=>r.payload[key]===body[key])
 }
