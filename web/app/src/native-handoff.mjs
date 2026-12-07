@@ -10,8 +10,13 @@ export async function readProjectSourceHandoff({job,outline,getRun,getApproved,t
     path.inputHash!==hash({...job,payload:{...job.payload,text:path.payload.text}}))throw fail()
  const required=tasks(job.payload.researchPlan,outline)
  const approved=await getApproved(id)
- const result=handoff(id,outline.draft.evidence,[],required,approved)
+ if(job.payload.researchContinuationVersion!==path.payload.researchContinuationVersion||
+    path.payload.researchContinuationVersion!==undefined&&path.payload.researchContinuationVersion!==1)throw fail()
+ const result=path.payload.researchContinuationVersion===1
+  ?handoff(id,outline.draft.evidence,[],required,approved,{researchContinuationVersion:1,sections:[]})
+  :handoff(id,outline.draft.evidence,[],required,approved)
  if(result.runJobId!==id||result.findings?.length!==required.length||result.webReads?.length||
+    result.completion&&result.completion!=='completed'||
     [...outline.draft.evidence,...result.evidence].some(e=>e.url||['official_policy','official_public'].includes(e.kind)))throw fail()
  return result
 }

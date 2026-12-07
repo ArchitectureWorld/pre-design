@@ -4,7 +4,7 @@ import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
 import {workflowBlockItems} from '../web/app/src/workflow-content.mjs'
 import {reportOpeningPages} from '../web/app/src/workflow-visual-view.mjs'
-import {isTextLedPresentationPage} from '../web/app/src/presentation-page-policy.mjs'
+import {isTextLedPresentationPage,isQualitativePresentationTable} from '../web/app/src/presentation-page-policy.mjs'
 
 const exec=promisify(execFile)
 const sha256=value=>createHash('sha256').update(value).digest('hex')
@@ -87,9 +87,10 @@ export function inspectMarkup(html,deck,pageIds){
     const images=[...originals.map((asset,i)=>imageReceipt(asset,'source-'+(i+1),fragment,false)),
       ...Object.entries(assets.generated??{}).map(([role,asset])=>imageReceipt(asset,role,fragment,true))]
     const chart=!!page.item.chart&&/data-chart-type=/.test(fragment)
+    const qualitativeTable=isQualitativePresentationTable(page.item)&&/<table\b/.test(fragment)
     return {pageId:page.id,itemId:page.itemId,blockId:page.blockId,title:page.item.title,paragraphs:page.item.paragraphs,points:page.item.points,
-      visualAnchor:page.item.presentation?.visualAnchor,visualException:page.item.presentation?.visualException,images,chart,
-      visualVerified:chart||images.some(image=>image.displayed)||page.item.presentation?.visualException==='calculation'||isTextLedPresentationPage(page.item)}
+      visualAnchor:page.item.presentation?.visualAnchor,visualException:page.item.presentation?.visualException,images,chart,qualitativeTable,
+      visualVerified:chart||images.some(image=>image.displayed)||page.item.presentation?.visualException==='calculation'||isTextLedPresentationPage(page.item)||qualitativeTable}
   })
   return {pageEvidence:pages,missingVisuals:pages.filter(p=>!p.visualVerified).map(p=>p.pageId),htmlSha256:sha256(html)}
 }

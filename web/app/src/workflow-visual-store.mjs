@@ -15,7 +15,8 @@ import {unavailableLayoutMedia} from './workflow-visual-media.mjs'
 import {groupedCases} from './report-editorial.mjs'
 import {assertSiteViewLineage} from './workflow-site-design.mjs'
 import sharp from 'sharp'
-import {pageVisualIssue,isTextLedPresentationPage} from './presentation-page-policy.mjs'
+import {pageVisualIssue,isTextLedPresentationPage,isQualitativePresentationTable} from './presentation-page-policy.mjs'
+import {workflowResearchScope,workflowDeliveryResult} from './workflow-research-delivery.mjs'
 import {hasLogicGraphic,hasVisualMedia,nativeFigures,illustrationKey,effectiveDiagramApproach,pendingWorkflowGraphics,resolvePageFigureAsset} from './layout-library/composition-render.mjs'
 import {randomUUID,createHash} from 'node:crypto'
 import {taskProgress} from './task-progress.mjs'
@@ -223,7 +224,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(draft.visualPolicy==='linked-visual-per-page-v1'){
     const invalid=pages.map(page=>({number:page.number,issue:pageVisualIssue(page.item)})).filter(page=>page.issue)
     if(invalid.length)throw workflowError('图文页存在未满足配图要求的内容：'+invalid.slice(0,6).map(p=>`第${p.number}页：${p.issue}`).join(' '))
-    requiredVisualPageIds=pages.filter(page=>page.item.presentation?.visualException!=='calculation'&&!isTextLedPresentationPage(page.item)).map(page=>page.id)
+    requiredVisualPageIds=pages.filter(page=>page.item.presentation?.visualException!=='calculation'&&!isTextLedPresentationPage(page.item)&&!isQualitativePresentationTable(page.item)).map(page=>page.id)
    }
 
    if(body.diagramApproaches){
@@ -345,7 +346,10 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    report?.({stage:'checking_presentation'})
    if(bindingRevision!==null){
     await layout(async()=>{
-     const qaOptions={signal,requiredVisualPageIds:requiredVisualPageIds?.filter(id=>!isTextLedPresentationPage(pages.find(page=>page.id===id)?.item))}
+     const qaOptions={signal,requiredVisualPageIds:requiredVisualPageIds?.filter(id=>{
+      const item=pages.find(page=>page.id===id)?.item
+      return !isTextLedPresentationPage(item)&&!isQualitativePresentationTable(item)
+     })}
      try{qa=await verifyLayoutPages(pages,qaOptions)}
      catch(error){
       if(eligiblePreview){
@@ -376,8 +380,10 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    }
 
    const id=randomUUID(),version=(previous?.version??0)+1,createdAt=new Date().toISOString(),document={id,version,publicCopyVersion:PUBLIC_COPY_VERSION,projectName:draft.projectName,...(eligiblePreview?{reviewPreview:true}:{}),draftId:draft.id,draftVersion:draft.version,theme:source?.theme??VISUAL_THEME,pages,evidence:draft.evidence,...(draft.clientReport?.editorial?{editorial:{...draft.clientReport.editorial,title:draft.clientReport.title}}:{}),createdAt,sourceVisualId:source?.id??null,...(draft.generationMode==='one-pass'?{generationMode:draft.generationMode}:{})}
+   const researchScope=workflowResearchScope(draft.research)
+   if(researchScope)document.researchScope=researchScope
    if(bindingRevision!==null&&document.editorial)document.openingLayoutVersion=OPENING_LAYOUT_VERSION
-   if(document.editorial)document.pageCount=pages.length+reportOpeningPages(document).length
+   if(document.editorial||researchScope?.completion==='partial')document.pageCount=pages.length+reportOpeningPages(document).length
    if(bindingRevision!==null){
     document.layoutBindingRevision=bindingRevision;document.renderer=pages.some(p=>p.nativeLayout.renderer===RENDERER_V3)?RENDERER_V3:pages.some(p=>p.nativeLayout.renderer===RENDERER_V2)?RENDERER_V2:RENDERER;document.layoutQa=qa;document.layoutSkillIds=['V07','V08','V10','V11','V12','V13','Q07']
     document.renderedHtml=renderVisualDeck(document);document.renderedHtmlHash=packageDigest(document.renderedHtml)
@@ -386,11 +392,12 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(bindingRevision!==null)for(const page of pages)for(const ref of page.nativeLayout.resourceRefs){
     await conn.query('INSERT INTO layout_library_usage(visual_id,resource_id,resource_version,page_id,project_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT(visual_id,resource_id,page_id) DO NOTHING',[id,ref.resourceId,ref.version,page.id,p.id])
    }
-   const result={id,version,draftId:draft.id,pageCount:document.pageCount??pages.length,...(eligiblePreview?{reviewPreview:true}:{})}
+   const pageCount=document.pageCount??pages.length,delivery=workflowDeliveryResult(draft,{visualVersion:version,pageCount})
+   const result={id,version,draftId:draft.id,pageCount,status:delivery.status,...(eligiblePreview?{reviewPreview:true}:{})}
 
    await conn.query('INSERT INTO workflow_visual_requests(project_id,request_id,fingerprint,result) VALUES($1,$2,$3,$4)',[p.id,body.requestId,hash,result])
-   if(job)await conn.query("UPDATE jobs SET status='completed',result=$2,finished_at=now(),progress=$3 WHERE id=$1",[
-    job.id,{...jobResult,response:`整套图文成果 V${version} 已生成，共 ${result.pageCount} 页。`,workflowDraftId:draft.id,workflowVersion:draft.version,visualId:id,visualVersion:version,pageCount:result.pageCount},taskProgress('completed'),
+   if(job)await conn.query("UPDATE jobs SET status=$4,result=$2,finished_at=now(),progress=$3 WHERE id=$1",[
+    job.id,{...jobResult,...delivery,workflowDraftId:draft.id,workflowVersion:draft.version,visualId:id,visualVersion:version,pageCount},taskProgress(delivery.status),delivery.status,
    ])
    if(job?.payload.noteTargets){
     if(sourceJobId){
@@ -403,7 +410,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    await conn.query('COMMIT');return result
   }catch(error){if(transaction)await conn.query('ROLLBACK');throw error}finally{if(conn!==db)conn.release()}
  }
- const filename=doc=>`${doc.projectName.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').slice(0,90)}_${doc.reviewPreview?'排版预览':'汇报成果'}_V${doc.version}.html`
+ const filename=doc=>`${doc.projectName.replace(/[<>:"/\\|?*\u0000-\u001f]/g,'_').slice(0,90)}_${doc.reviewPreview?'排版预览':doc.researchScope?.completion==='partial'?'阶段成果':'汇报成果'}_V${doc.version}.html`
  async function listArtifacts(p){return(await query('SELECT * FROM workflow_visuals WHERE project_id=$1 ORDER BY version DESC',[p.id])).map(row=>{const doc=hydrate(row);return {id:`workflow-visual-${row.id}-html`,filename:filename(doc),kind:'workflow-visual',bytes:Buffer.byteLength(renderVisualDeck(doc)),version:doc.version,draftVersion:doc.draftVersion,pageCount:doc.pageCount??doc.pages.length,status:doc.reviewPreview?'review-pending':'generated',...(doc.reviewPreview?{reviewPreview:true}:{})}})}
  async function readArtifact(p,id){const match=/^workflow-visual-([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})-html$/.exec(id);if(!match)throw workflowError('成果文件不存在。',404);const row=(await query('SELECT * FROM workflow_visuals WHERE project_id=$1 AND id=$2',[p.id,match[1]]))[0];if(!row)throw workflowError('成果文件不存在。',404);const doc=hydrate(row);return {data:Buffer.from(renderVisualDeck(doc)),filename:filename(doc),reviewPreview:doc.reviewPreview===true,contentType:'text/html; charset=utf-8'}}
  async function presentationHtml(p,draftId){

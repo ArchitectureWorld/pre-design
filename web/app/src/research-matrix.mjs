@@ -16,7 +16,9 @@ for(const {sectionId,skillId,role} of registry.relations)rolesBySection.get(sect
 const fail=message=>{throw Object.assign(new Error(message),{code:'WORKFLOW_RESEARCH_INVALID',statusCode:409})}
 const narrative=z.string().trim().min(1)
 const text=narrative.max(1600)
-const conclusion=z.object({kind:z.enum(['fact','inference','proposal','internal_note']),text:narrative,evidenceIndexes:z.array(z.number().int().nonnegative()),assumptions:z.array(text)}).strict()
+const upstreamRef=z.object({taskId:z.string().regex(/^outline-(0[1-9]|1[01])-([1-9]|1[0-2])$/),
+ conclusionIndex:z.number().int().nonnegative(),candidateHash:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
+const conclusion=z.object({kind:z.enum(['fact','inference','proposal','internal_note']),text:narrative,evidenceIndexes:z.array(z.number().int().nonnegative()),assumptions:z.array(text),upstreamRef:upstreamRef.optional()}).strict()
 export const researchFindingsSchema=z.array(z.object({taskId:z.string().regex(/^outline-(0[1-9]|1[01])-([1-9]|1[0-2])$/),skillIds:z.array(z.string()).max(5),status:z.enum(['supported','conditional','insufficient']),answer:narrative,conclusions:z.array(conclusion),gaps:z.array(text)}).strict()).max(132)
 
 function professionalMethods(roles){
@@ -115,17 +117,63 @@ function validateRequiredResults(task,finding,available){
   fail('缺少本节必需的已审成果：'+missing.map(r=>r.title).join('、')+'。不得声明已完成有据比较或推荐；保留有据部分，定性设想须写明前提和缺口，不能回答时标记资料不足')
  }
 }
-function validateReferencedConclusions(task,finding,available){
+function referenceOnlyRoles(task){
  const roles=task.sectionBinding?.roles
  if(!roles)return
  const dossierOnly=roles.owner.includes('D09')&&!task.skillIds.length
  if(roles.owner.length&&!dossierOnly)return
+ return roles
+}
+function referencedFindings(task,available){
+ const roles=referenceOnlyRoles(task)
+ if(!roles)return []
+ return available.filter(source=>source.taskId!==task.id&&source.status!=='insufficient'
+  &&source.skillIds.some(id=>roles.reference.includes(id)))
+}
+
+// Only server-supplied, approved candidate versions can open this exception.
+// conclusionIndex belongs to the current adopted candidate, before any later filtering.
+export function referencedProposalCatalog(task,upstreamFindings=[]){
+ if(!sectionWithoutProfessionalMethod(task)||!referenceOnlyRoles(task))return []
+ const counts=new Map()
+ for(const source of upstreamFindings)counts.set(source.taskId,(counts.get(source.taskId)??0)+1)
+ return referencedFindings(task,upstreamFindings).flatMap(source=>{
+  if(counts.get(source.taskId)!==1||source.status!=='conditional'||!/^[a-f0-9]{64}$/u.test(source.candidateHash??''))return []
+  const scopeConditions=source.scopeReview?.conditions??[]
+  if(!Array.isArray(scopeConditions)||scopeConditions.some(value=>typeof value!=='string'||!value.trim()))return []
+  return source.conclusions.flatMap((c,conclusionIndex)=>{
+   if(c.kind!=='proposal'||c.evidenceIndexes.length||!c.assumptions.length)return []
+   return [{taskId:source.taskId,conclusionIndex,candidateHash:source.candidateHash,
+    kind:'proposal',text:c.text,assumptions:[...new Set([...c.assumptions,...scopeConditions])]}]
+  })
+ })
+}
+
+function validateReferencedConclusions(task,finding,available){
+ const inherited=finding.conclusions.filter(c=>c.upstreamRef!==undefined),roles=referenceOnlyRoles(task)
+ if(inherited.some(c=>c.kind!=='proposal')||inherited.length&&(!roles||!sectionWithoutProfessionalMethod(task))){
+  fail('上游结论身份只用于引用型综述精确继承已审定性方案，不能给事实、推断或内部备注变更性质')
+ }
+ if(!roles)return
+ const dossierOnly=roles.owner.includes('D09')&&!task.skillIds.length
  const assertions=finding.conclusions.filter(c=>c.kind!=='internal_note'&&(!dossierOnly||c.kind!=='fact'))
  if(!assertions.length)return
- const conclusions=available
-  .filter(source=>source.taskId!==task.id&&source.status!=='insufficient'&&source.skillIds.some(id=>roles.reference.includes(id)))
+ const conclusions=referencedFindings(task,available)
   .flatMap(source=>source.conclusions.map(c=>({...c,conditional:source.status==='conditional'||c.assumptions.length>0})))
+ const proposals=inherited.length?referencedProposalCatalog(task,available):[]
  for(const c of assertions){
+  if(c.upstreamRef){
+   const ref=c.upstreamRef,source=proposals.find(entry=>entry.taskId===ref.taskId&&entry.conclusionIndex===ref.conclusionIndex&&entry.candidateHash===ref.candidateHash)
+   if(!source||c.evidenceIndexes.length||finding.status==='insufficient'){
+    fail('定性方案须引用本轮获准上游的当前已审候选版本及原结论序号；无引文例外不能由缺失、资料不足或伪造版本开启')
+   }
+   if(c.text!==source.text||new Set(c.assumptions).size!==c.assumptions.length||c.assumptions.length!==source.assumptions.length||
+      source.assumptions.some(value=>!c.assumptions.includes(value))){
+    fail('继承已审定性方案须保留原结论文本和全部适用前提，不能新增主张、替换假设或消除受限审核条件')
+   }
+   finding.status='conditional'
+   continue
+  }
   const matching=conclusions.filter(upstream=>upstream.kind===c.kind)
   if(!c.evidenceIndexes.length||c.evidenceIndexes.some(i=>!matching.some(upstream=>upstream.evidenceIndexes.includes(i)))){
    fail('本节须引用对应已有研究结论的原文依据，并保留原有事实、推断或建议的性质。资料不足时应列出缺口')

@@ -66,3 +66,12 @@ test('历史未知范围与明确无额外限制不同，缺少范围不能开�
  assert.equal(approvedReportConclusionCatalog(findings,{scopedResearch:{}}).length,3)
  assert.equal(resolveReportResearchRefs(refs,options).length,2)
 })
+test('已审结论目录连同受限审核前提交给写作者，引用哈希仍绑定原卡',()=>{
+ const condition='以入口组织保留应急通行为前提。'
+ const scopeReviews=[{taskId:second.taskId,conditions:[condition]}]
+ const catalog=approvedReportConclusionCatalog(findings,{scopedResearch:{},scopeReviews})
+ const entry=catalog.find(conclusion=>conclusion.taskId===second.taskId)
+ assert.deepEqual(entry.assumptions,[...second.conclusions[0].assumptions,condition])
+ assert.equal(entry.findingHash,researchFindingHash(second))
+ assert.ok(!second.conclusions[0].assumptions.includes(condition),'不暗改原已审卡及其版本')
+})

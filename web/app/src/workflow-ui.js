@@ -1,5 +1,6 @@
 import {agentJobView} from './outline-agent.js'
 import {presentationRequest} from './presentation-request.mjs'
+import {workflowResearchScope} from './workflow-research-delivery.mjs'
 import {compactWorkflowNotes,renderWorkflowItem,workflowBlockItems,workflowDataGaps,workflowBodyMarkdown,presentationLayouts} from './workflow-content.mjs'
 
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -37,19 +38,21 @@ export const currentWorkflowVisual=project=>{
 export function workflowRecord(project,block,item){
  const draft=project.workflow.current,stale=workflowIsStale(project),id=item?.id??block.id
  const finding=draft.research?.findings?.find(f=>f.taskId===(block.sourceTaskId??block.id))
+ const deferredResearch=draft.research?.researchContinuationVersion===1?draft.research.deferredTasks?.find(task=>task.taskId===(block.sourceTaskId??block.id)):undefined
  const evidence=[...new Set([...(item?.evidenceIndexes??block.sectionEvidenceIndexes??block.evidenceIndexes??[]),...(finding?.conclusions??[]).flatMap(c=>c.evidenceIndexes)])].flatMap(index=>draft.evidence?.[index]?[{...draft.evidence[index],index}]:[])
  const subdivided=!!item&&workflowBlockItems(block).length>1,title=subdivided||item?.presentation?item.title:block.title
  const approved=draft.approval?.draftId===draft.id||(item?(draft.reviewedItemIds??[]).includes(item.id):(draft.reviewedBlockIds??[]).includes(block.id))
  return {id:draft.outlineVersion===project.outline?.version?id:`workflow-${draft.id}:${id}`,objectId:id,blockId:block.id,itemId:item?.id,item,subdivided,
   outlineTask:true,workflowDraft:true,workflowDraftId:draft.id,workflowVersion:draft.version,outlineVersion:draft.outlineVersion,legacy:draft.formatVersion!==2,
   chapterId:block.chapterId,taskIndex:block.taskIndex,title,sectionBody:!item&&(!!block.sectionText||block.publication==='notes-only'),pageScripts:!item&&block.sectionText?block.items.map(v=>({id:v.id,title:v.title})):[],body:item?workflowBodyMarkdown([item]):block.sectionText??block.body,thesis:title,internalNotes:block.internalNotes??[],
-  dataGaps:workflowDataGaps(block,draft.research?.findings),illustrative:!!block.illustrative,researchFinding:finding,independentlyReviewed:draft.research?.reviewStatus==='approved',researchWritingOnly:!!draft.research?.writingOnlyRevision,workflowEvidence:evidence,limitations:[...new Set([...(draft.limitations??[]),...(block.limitations??[])])],
+  dataGaps:workflowDataGaps(block,draft.research?.findings),deferredResearch,illustrative:!!block.illustrative,researchFinding:finding,independentlyReviewed:!!finding&&draft.research?.reviewStatus==='approved',researchWritingOnly:!!draft.research?.writingOnlyRevision,workflowEvidence:evidence,limitations:[...new Set([...(draft.limitations??[]),...(block.limitations??[])])],
   approved,textGenerated:true,generated:false,stale,revision:project.revision}
 }
 
 export function workflowStatusLabel(record){
  if(record.stale)return '旧版初稿'
  if(record.legacy)return '旧版脚本'
+ if(record.deferredResearch)return '本轮暂缓'
  if(record.dataGaps?.length)return '缺数据'
  if(record.illustrative)return '情景假设'
  const label=record.sectionBody?'本节':record.item?.presentation?'页脚本':'条目'
@@ -88,7 +91,8 @@ export function workflowPreviewMarkup(record,section){
  const sources=record.workflowEvidence??[],notes=compactWorkflowNotes(record),readOnly=record.stale||record.legacy
  const sourceLink=source=>['official_policy','official_public'].includes(source.kind)?`<p><a href="${escape(source.url)}" target="_blank" rel="noopener noreferrer">官方原文 ↗</a></p><p>${escape(source.status)} · 检索于 ${escape(source.retrievedAt?.slice(0,10))}</p>`:''
  const item=record.item,script=!!item?.presentation,paneName=script?'页脚本':'汇报正文'
- const alarm=record.dataGaps?.length?`<div class="workflow-data-alert" role="status" data-workflow-data-alert><strong>缺数据 · 暂缓产出</strong><ul>${record.dataGaps.map(gap=>`<li>${escape(gap)}</li>`).join('')}</ul>${!readOnly?'<button type="button" data-workflow-use-assumptions>采用情景假设</button>':''}</div>`:''
+ const gaps=record.deferredResearch?.gaps??record.dataGaps
+ const alarm=gaps?.length?`<div class="workflow-data-alert" role="status" data-workflow-data-alert><strong>${record.deferredResearch?'本轮暂缓 · 已保留原因':'缺数据 · 暂缓产出'}</strong><ul>${gaps.map(gap=>`<li>${escape(gap)}</li>`).join('')}</ul>${!readOnly&&!record.deferredResearch?'<button type="button" data-workflow-use-assumptions>采用情景假设</button>':''}</div>`:''
  const presentation=script?`<div class="script-aside-card"><span>呈现方式 · ${presentationLayouts[item.presentation.layout]}</span><p>${escape(item.presentation.note)}</p></div>`:''
  const body=item?.pageRole==='transition'?'':script?`<h4>本页结论</h4><p>${escape(item.paragraphs[0])}</p><h4>上屏内容</h4>${renderWorkflowItem({...item,paragraphs:[]},null,{visualOutput:true})}`:
   item?renderWorkflowItem(item,null,{visualOutput:true}):String(record.body??'').split(/\n+/).filter(Boolean).map((paragraph,index)=>`<p class="selectable" data-block="paragraph-${index+1}">${escape(paragraph)}</p>`).join('')
@@ -207,20 +211,21 @@ export function mountWorkflowStatus(before,{onOpen,onGenerate,onGenerateFresh,on
   return agentJobView((project?.jobs??[]).filter(job=>job.kind==='workflow'&&(run||job.id!==latestResearchId)))
  }
  function render(){
-  const project=current.project,draft=project?.workflow?.current,deck=currentWorkflowVisual(project),view=jobView()
+  const project=current.project,draft=project?.workflow?.current,deck=currentWorkflowVisual(project),view=jobView(),scope=workflowResearchScope(draft?.research),partial=scope?.completion==='partial'
   panel.hidden=!project?.outline?.draft&&!draft&&!view&&!run
   panel.dataset.status=view?.status??'idle'
   const trackingResearch=run?.status==='running'&&(!view||view.id===run.jobId)
   const lastReportState=view&&view.id!==run?.jobId?view.label:'尚未生成'
   const draftState=draft?(workflowIsStale(project)?'旧版待更新':'暂无图文页'):lastReportState
-  const reportState=view?.active?view.label:deck?`V${deck.version}`:draftState
+  const reportState=view?.active?view.label:deck?`${partial?'阶段成果 · ':''}V${deck.version}`:draftState
   find('[data-workflow-state]').textContent=trackingResearch?`逐节研究 · ${view?.active?view.label:'运行中'}`:`图文汇报 · ${reportState}`
   find('[data-workflow-time]').textContent=view?.elapsedSeconds!=null?`${view.status==='queued'?'已等待':view.active?'已运行':'用时'} ${duration(view.elapsedSeconds)}`:''
   find('[data-workflow-activity]').textContent=view?.error||(view?.active?view.activity||'任务已提交，等待 Agent 开始。':'')
   find('[data-workflow-activity]').hidden=!find('[data-workflow-activity]').textContent
   const structured=draft?.formatVersion===2,busy=!!current.loading||workflowBusy(project),stale=workflowIsStale(project)
-  const reviewSummary=draft?.presentationBlocked?'缺数据':deck?'可审阅整套成果':'可生成图文'
-  const summary=structured?`${draft.blocks.length} 节 · ${stale?'资料需更新':reviewSummary}${deck?` · ${deck.pageCount??deck.pages.length} 页成果`:''}`:draft?`${draft.blocks.length} 节 · 已审阅 ${draft.reviewedBlockIds?.length??0} 节${stale?' · 旧稿只读':''}`:'按已确认章节生成，缺口随稿保留。'
+  const reviewSummary=draft?.presentationBlocked?'缺数据':deck?partial?'可审阅阶段成果':'可审阅整套成果':'可生成图文'
+  const scopeSummary=partial?`已审 ${scope.approvedTaskCount} 项 · 暂缓 ${scope.deferredTaskCount} 项`:`${draft?.blocks.length} 节`
+  const summary=structured?`${scopeSummary} · ${stale?'资料需更新':reviewSummary}${deck?` · ${deck.pageCount??deck.pages.length} 页成果`:''}`:draft?`${draft.blocks.length} 节 · 已审阅 ${draft.reviewedBlockIds?.length??0} 节${stale?' · 旧稿只读':''}`:'按已确认章节生成，缺口随稿保留。'
   find('[data-workflow-summary]').textContent=summary+(draft?.clientReport?.policyResearch?.status==='missing'?' · 政策背景待补充':'')+({polling:' · 连接中断，轮询中',offline:' · 连接中断，重试中'}[current.connection]??'')
   const open=find('[data-workflow-open]');open.hidden=!draft;open.textContent='章节与备注'
   const generate=find('[data-workflow-generate]')

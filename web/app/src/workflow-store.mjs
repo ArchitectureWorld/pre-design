@@ -198,8 +198,16 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
   }
   workflowTargets(outline)
   if(body.blockId&&body.researchMatrix)throw workflowError('局部文字编辑不能重跑研究，请重新生成整稿。')
-  const researchPlan=body.researchMatrix?compileResearchPlan(outline):undefined
   const revision=body.blockId||body.noteTargets
+  const inheritedContinuation=revision&&previous?.document.research?.researchContinuationVersion===1?previous.document.research:undefined
+  const researchPlan=body.researchMatrix?compileResearchPlan(outline):inheritedContinuation?.plan
+  let resumedContinuationVersion
+  if(body.resumeSectionRunJobId){
+   const [source]=await query("SELECT payload FROM jobs WHERE id=$1 AND project_id=$2 AND kind='workflow'",[body.resumeSectionRunJobId,p.id])
+   if(!source?.payload.sectionAgents)throw workflowError('未找到本项目可承接的原逐节研究。')
+   resumedContinuationVersion=source.payload.researchContinuationVersion
+  }
+  const newSectionResearch=body.researchMatrix&&body.sectionAgents&&!body.resumeSectionRunJobId&&!body.recoverSectionRunJobId&&!body.approvedSourceJobId&&!body.frozenReviewSelector&&!body.resumeReportJobId
   const sectionPages=!revision||previous?.document.clientReport?.sectionPages===true
   const inputFingerprint=workflowFingerprint(outline)
   const policyRequested=!revision&&outline.flow.includes('01')
@@ -216,6 +224,8 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
    ?previous.document.evidence.slice(outline.draft.evidence.length)
    :(policyDraft?.document.evidence??[]).filter(e=>['official_policy','official_public'].includes(e.kind))
   return {formatVersion:2,sectionPages,reportSkillHash,...(carryEvidence?{carryOutlineEvidence:carryEvidence}:{}),...(researchPlan?{researchPlan}:{}),
+   ...(newSectionResearch||inheritedContinuation?{researchContinuationVersion:1}:{}),
+   ...(resumedContinuationVersion!==undefined?{researchContinuationVersion:resumedContinuationVersion}:{}),
    ...(revision&&previous?.document.research?{inheritedResearch:previous.document.research}:{}),skillIds:reportSkills,outlineInputHash:outline.currentInputHash,inputFingerprint,baseDraftId:previous?.id??null,
    policyRequested,...(body.deepReport||revision&&previous?.document.clientReport?.editorial?{deepReport:true,...(!revision?{automaticPublicResearchRequested:outline.flow.some(id=>['01','02','04','05','06','09','10'].includes(id))}:{})}:{}),
    ...(publicEvidence.length?{publicEvidence}:{}),
@@ -223,7 +233,7 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
   }
  }
  function checkSnapshot(outline,job){
-  if(job.payload.researchPlan?.skillHash&&job.payload.researchPlan.skillHash!==researchSkillHash)throw workflowError('排队期间研究 Skill 已更新，请重新生成。')
+  if(!job.payload.inheritedResearch&&job.payload.researchPlan?.skillHash&&job.payload.researchPlan.skillHash!==researchSkillHash)throw workflowError('排队期间研究 Skill 已更新，请重新生成。')
   requireOutline(outline)
   if(outline.version!==job.payload.outlineVersion||outline.currentInputHash!==job.payload.outlineInputHash||workflowFingerprint(outline)!==job.payload.inputFingerprint)throw workflowError('资料或章节确认版本已变化，本次初稿未保存；请按新流程重试。')
  }
@@ -250,7 +260,8 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
    }))}
   }
   const normalized=parseWorkflowResult(response,outline,blockId,{requireStructured:true,itemId,sectionPages,sourceOnlyEditorial:!!job.payload.approvedSourceJobId,requirePageVisuals:!!job.payload.generatePresentation,requireReport:!!job.payload.reportSkillHash,allowAssumptions:!!job.payload.allowAssumptions,existingSectionText:previous?.blocks.find(b=>b.id===blockId)?.sectionText,noteTargets,previousBlocks:previous?.blocks,
-   researchPlan:job.payload.researchPlan,sectionHandoff:job.sectionHandoff,requireSectionHandoff:job.payload.sectionAgents,
+   researchPlan:job.payload.researchPlan??job.payload.inheritedResearch?.plan,sectionHandoff:job.sectionHandoff,requireSectionHandoff:job.payload.sectionAgents,
+   researchContinuationVersion:job.payload.researchContinuationVersion,existingResearchContinuation:job.payload.inheritedResearch,
    existingResearchFindings:job.payload.inheritedResearch?.findings,existingResearchReviewed:job.payload.inheritedResearch?.reviewStatus==='approved',
    scopedResearch:job.payload.scopedResearch??job.payload.inheritedResearch?.reportReferenceScopes,
    policyResearch:job.payload.policyResearch,publicResearch:job.payload.publicResearch,automaticPublicResearch:job.payload.automaticPublicResearch,deepReport:job.payload.deepReport,requireDecisionLedger:job.payload.reportSkillHash===reportSkillHash&&!!job.payload.generatePresentation,policySections:job.payload.policySections,policyRequested:job.payload.policyRequested,publicEvidence:job.payload.publicEvidence,webReads})
@@ -345,7 +356,7 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
     const carryNow=await proveCarryConfirmedOutline(p,outline,previous,conn)
     if(!isDeepStrictEqual(carryNow,job.payload.carryOutlineEvidence))throw workflowError('已确认范围或原稿绑定发生变化，保留现有结果。')
    }
-   const {blocks:generated,reportTitle,editorial,evidence,policyResearch,researchFindings}=readResponse(response,outline,job,previous?.document,webReads)
+   const {blocks:generated,reportTitle,editorial,evidence,policyResearch,researchFindings,publicResearchStatus}=readResponse(response,outline,job,previous?.document,webReads)
    if(job.payload.blockId&&!job.payload.itemId&&job.payload.sectionPages&&previous.document.blocks.some(b=>b.id!==job.payload.blockId&&b.chapterId===generated[0].chapterId&&(b.title===generated[0].title||b.sectionText===generated[0].sectionText)))throw workflowError('本章已有相同的节标题或正文，当前稿保留。')
    const noteTargets=new Map(job.payload.noteTargets?.map(target=>[target.blockId,target]))
    const isRevision=job.payload.blockId||job.payload.noteTargets||job.payload.sitePlan
@@ -365,7 +376,10 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
    }):generated
    checkTransitionOrder(blocks)
    if(isRevision&&previous.document.clientReport?.editorial){
-    const issues=caseStudyIssues(blocks,evidence,undefined,{researchPlan:previous.document.research?.reviewStatus==='approved'?previous.document.research.plan:undefined})
+    const inherited=previous.document.research,adoptedIds=new Set(inherited?.findings?.map(finding=>finding.taskId))
+    const plan=inherited?.reviewStatus==='approved'?inherited.plan:undefined
+    const publicPlan=plan&&inherited.researchContinuationVersion===1?{...plan,tasks:plan.tasks.filter(task=>adoptedIds.has(task.id))}:plan
+    const issues=caseStudyIssues(blocks,evidence,undefined,{researchPlan:publicPlan})
     if(issues.length)throw workflowError(issues[0].instruction)
    }
    if(job.payload.noteTargets&&!blocks.some(block=>workflowBlockItems(block).length))throw workflowError('批注修订后没有可展示的页面，已保留当前成果。')
@@ -379,6 +393,9 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
     research={
      plan:approved?{...job.payload.researchPlan,mode:'section-agents',acceptance:'independently-reviewed'}:job.payload.researchPlan,
      findings:researchFindings,jobId:approved?.runJobId??job.id,reviewStatus:approved?'approved':'unreviewed',
+     ...(publicResearchStatus?{publicResearch:publicResearchStatus}:{}),
+     ...(approved?.researchContinuationVersion===1?{researchContinuationVersion:1,completion:approved.completion,
+      deferredTasks:approved.deferredTasks,sourceVersions:approved.sourceVersions}:{}),
      ...(approved?.calculations?.length?{calculations:approved.calculations}:{}),
      ...(approved?.scopeReviews?.length?{scopeReviews:approved.scopeReviews}:{}),
      ...(approved?{reportReferenceScopes:Object.fromEntries(Object.entries(job.payload.scopedResearch??{}).map(([taskId,scope])=>[taskId,{groundingEvidence:!!scope.groundingEvidence}]))}:{}),

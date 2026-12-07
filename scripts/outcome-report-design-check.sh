@@ -108,19 +108,27 @@ run_suite outcome-contracts \
   web/app/tests/reference-expression-workflow.test.mjs \
   web/app/tests/report-research-refs.test.mjs \
   web/app/tests/workflow-outcome-writing.test.mjs \
+  web/app/tests/referenced-proposal-inheritance.test.mjs \
+  web/app/tests/workflow-qualitative-visuals.test.mjs \
+  web/app/tests/workflow-research-continuation.test.mjs \
+  web/app/tests/workflow-partial-delivery.test.mjs \
+  web/app/tests/native-handoff-continuation.test.mjs \
   web/app/tests/workflow-reference-layout-integration.test.mjs
 
 # Real transactions, reviewed hand-offs, and frozen upstream dependency versions.
 run_suite postgres-integration \
   web/app/tests/professional-result-dependencies.test.mjs \
   web/app/tests/workflow-outcome-store.test.mjs \
+  web/app/tests/section-research-continuation.test.mjs \
+  web/app/tests/workflow-partial-api.test.mjs \
   web/app/tests/section-agent-writing.test.mjs \
   web/app/tests/section-agent-collaboration.test.mjs
 
 # Real Chromium assertions emit the screenshots and receipt; no synthetic receipt.
 run_suite native-editorial-browser \
-  web/app/tests/native-editorial-workflow.test.mjs
-for filename in native-editorial.html prose-image.png parallel-list.png receipt.json; do
+  web/app/tests/native-editorial-workflow.test.mjs \
+  web/app/tests/qualitative-stage-browser.test.mjs
+for filename in native-editorial.html prose-image.png parallel-list.png receipt.json qualitative-stage.html qualitative-table.png stage-cover.png qualitative-stage-receipt.json; do
   if [[ ! -s "$PRE_LAYOUT_SCREENSHOTS/$filename" ]]; then
     printf 'Missing browser-test output: %s\n' "$filename" >&2
     exit 1

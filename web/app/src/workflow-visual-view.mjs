@@ -2,6 +2,7 @@ import {renderNativePage,renderNativeDocument,NATIVE_CSS,VISUAL_CONTENT_VERSION}
 import {renderWorkflowItem,conciseChapterHeading} from './workflow-content.mjs'
 import {generatedDiagram,pendingWorkflowGraphics} from './layout-library/composition-render.mjs'
 import {publicSurfaceText,projectPublicVisualPage} from './workflow-public-copy.mjs'
+import {researchScopeNote} from './workflow-research-delivery.mjs'
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 export const PUBLIC_COPY_VERSION='report-public-copy-v1'
 function usesPublicCopy(version){return version===PUBLIC_COPY_VERSION}
@@ -31,9 +32,9 @@ function contentsBatchSizes(entries,version){
  return Array.from({length:count},(_,i)=>base+(i<extra?1:0))
 }
 export function reportOpeningPages(deck){
- const editorial=deck.editorial,first=deck.pages[0]
- if(!editorial||!first?.nativeLayout)return []
- const entries=editorial.chapters.flatMap(chapter=>{
+ const editorial=deck.editorial,first=deck.pages[0],scopeNote=researchScopeNote(deck.researchScope)
+ if((!editorial&&!scopeNote)||!first?.nativeLayout)return []
+ const entries=(editorial?.chapters??[]).flatMap(chapter=>{
   const page=deck.pages.find(page=>(page.chapterId??page.blockId?.split('-')[1])===chapter.id&&page.item.pageRole!=='transition')
   if(!page)return []
   return [{pageId:page.id,...(page.hierarchyChapterNumber?{number:page.hierarchyChapterNumber}:{}),title:reportTitle(conciseChapterHeading(chapter.heading)?chapter.heading:page.chapterTitle||chapter.heading,deck.publicCopyVersion)}]
@@ -45,13 +46,14 @@ export function reportOpeningPages(deck){
   contents.push({id:'report-contents-'+(contents.length+1),nativeLayout:first.nativeLayout,opening:{title,entries:entries.slice(i,i+size).map((entry,index)=>({...entry,number:entry.number??String(i+index+1).padStart(2,'0')}))}})
   i+=size
  }
- return [{id:'report-cover',nativeLayout:first.nativeLayout,opening:{title:reportTitle(editorial.title,deck.publicCopyVersion),subtitle:reportTitle(editorial.subtitle,deck.publicCopyVersion)}},...contents]
+ return [{id:'report-cover',nativeLayout:first.nativeLayout,opening:{title:reportTitle(editorial?.title??deck.projectName,deck.publicCopyVersion),subtitle:[editorial?.subtitle&&reportTitle(editorial.subtitle,deck.publicCopyVersion),scopeNote].filter(Boolean).join('｜')}},...contents]
 }
 export function renderVisualDeck(deck){
+ const scopeNote=researchScopeNote(deck.researchScope),deliveryLabel=scopeNote?'阶段成果':'汇报成果'
  const unverifiedGraphics=deck.pages.some(pendingWorkflowGraphics)
  if(deck.renderedHtml?.includes('data-visual-presentation="'+VISUAL_CONTENT_VERSION+'"')&&!unverifiedGraphics&&!/data-verified-(?:edge|node)=|data-timeline-event=|ln-evidence-backdrop/.test(deck.renderedHtml)&&!hasLegacyBodySvg(deck.renderedHtml))return deck.renderedHtml
- if(deck.pages.every(p=>p.nativeLayout))return renderNativeDocument([...reportOpeningPages(deck),...(usesPublicCopy(deck.publicCopyVersion)?deck.pages.map(projectPublicVisualPage):deck.pages)],{title:reportTitle(deck.editorial?.title??deck.projectName+" · 汇报成果 V"+deck.version,deck.publicCopyVersion),visualOutput:true})
+ if(deck.pages.every(p=>p.nativeLayout))return renderNativeDocument([...reportOpeningPages(deck),...(usesPublicCopy(deck.publicCopyVersion)?deck.pages.map(projectPublicVisualPage):deck.pages)],{title:reportTitle(deck.editorial?.title??deck.projectName+" · "+deliveryLabel+" V"+deck.version,deck.publicCopyVersion),visualOutput:true})
  const counts=new Map();for(const page of deck.pages)counts.set(page.blockId,(counts.get(page.blockId)??0)+1)
  const pages=deck.pages.map(page=>({...page,itemCount:counts.get(page.blockId)}))
- return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(reportTitle(deck.projectName,deck.publicCopyVersion))} · 汇报成果 V${deck.version}</title><style>body{margin:0;background:#dfe6ef;padding:24px}.deck{max-width:1440px;margin:auto}.workflow-visual-page{margin:0 0 24px;box-shadow:0 8px 30px #33415517}${VISUAL_CSS}@page{size:A4 landscape;margin:8mm}@media print{body{padding:0;background:white}.workflow-visual-page{margin:0;box-shadow:none}}</style></head><body><main class="deck" data-visual-presentation="${VISUAL_CONTENT_VERSION}">${pages.map(page=>visualPageMarkup(page,{publicCopyVersion:deck.publicCopyVersion})).join('')}</main></body></html>`
+ return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(reportTitle(deck.projectName,deck.publicCopyVersion))} · ${deliveryLabel} V${deck.version}</title><style>body{margin:0;background:#dfe6ef;padding:24px}.deck{max-width:1440px;margin:auto}.workflow-visual-page{margin:0 0 24px;box-shadow:0 8px 30px #33415517}${VISUAL_CSS}@page{size:A4 landscape;margin:8mm}@media print{body{padding:0;background:white}.workflow-visual-page{margin:0;box-shadow:none}}</style></head><body><main class="deck" data-visual-presentation="${VISUAL_CONTENT_VERSION}">${scopeNote?'<header data-research-completion="partial">'+escape(scopeNote)+'</header>':''}${pages.map(page=>visualPageMarkup(page,{publicCopyVersion:deck.publicCopyVersion})).join('')}</main></body></html>`
 }

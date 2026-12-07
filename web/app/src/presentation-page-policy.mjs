@@ -40,6 +40,19 @@ export function isTextLedPresentationPage(item){
   .some(text=>typeof text==='string'&&text.trim())
 }
 
+// Source authority is checked by resolveQualitativeReportVisual before saving.
+// Downstream visual consumers share this shape check and the frozen refs; a
+// model flag alone is never sufficient to make an arbitrary table eligible.
+export function isQualitativePresentationTable(item){
+ const basis=item?.presentation?.qualitativeBasis,refs=item?.researchRefs,table=item?.table
+ return !!(basis?.version===1&&basis.kind==='comparison'&&item.pageRole!=='transition'
+  &&!item.figure&&!item.figures?.length&&!item.chart&&!item.timeline&&!item.diagram
+  &&Array.isArray(refs)&&refs.length&&refs.every(ref=>/^[a-f0-9]{64}$/u.test(ref.findingHash??'')&&Array.isArray(ref.conclusionIndexes)&&ref.conclusionIndexes.length)
+  &&table?.columns?.length===2&&table.columns[0]==='拟议方向与条件判断'&&table.columns[1]==='成立前提'
+  &&Array.isArray(table.rows)&&table.rows.length>=2&&table.rows.length===refs.reduce((count,ref)=>count+ref.conclusionIndexes.length,0)
+  &&table.rows.every(row=>Array.isArray(row)&&row.length===2&&row.every(cell=>typeof cell==='string'&&cell.trim())))
+}
+
 // Only enforce this editorial rule on incoming designs. Archived assets still open.
 export function diagramValueIssue(diagram){
  if(!diagram)return null
@@ -106,6 +119,7 @@ export function bindExistingVisualAnchors(value){
   ...(item.diagram?[item.diagram.title,...item.diagram.nodes.map(node=>node.label),...item.diagram.edges.map(edge=>edge.label)]:[]),
   ...(item.timeline?[item.timeline.title,...item.timeline.events.flatMap(event=>[event.label,event.description])]:[]),
   ...(isSubstantivePresentationChart(item.chart)?[item.chart.title,...item.chart.categories,...item.chart.series.map(series=>series.name)]:[]),
+  ...(isQualitativePresentationTable(item)?[...item.table.columns,...item.table.rows.flat()]:[]),
  ]
  const anchor=sharedPhrase([item.title,...prose],topics,48)
  if(anchor)item.presentation={...item.presentation,visualAnchor:anchor}
@@ -161,6 +175,7 @@ export function pageVisualIssue(item){
   ...diagramTopics,
   ...(item.timeline?[item.timeline.title,...item.timeline.events.flatMap(event=>[event.label,event.description])]:[]),
   ...(isSubstantivePresentationChart(item.chart)?[item.chart.title,...item.chart.categories,...item.chart.series.map(series=>series.name)]:[]),
+  ...(isQualitativePresentationTable(item)?[...item.table.columns,...item.table.rows.flat()]:[]),
  ].filter(Boolean)
  if(!visualTopics.length)return '本页缺配图。使用与本页内容相关的原图、插画、关系图、时间轴或有效图表，装饰图标不计为配图。'
  const anchor=clean(p?.visualAnchor)

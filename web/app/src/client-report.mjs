@@ -6,6 +6,7 @@ import {join} from 'node:path'
 import {pathToFileURL} from 'node:url'
 import {resolveBrowserExecutable} from '../../../src/report/browser-executable.ts'
 import {renderWorkflowItem,reportHierarchy} from './workflow-content.mjs'
+import {workflowResearchScope,researchScopeNote} from './workflow-research-delivery.mjs'
 
 const run=promisify(execFile)
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
@@ -33,11 +34,11 @@ export function clientReportHtml(doc){
   })
   return `<article id="chapter-${escape(chapter.id)}"><h2>${heading(chapter.number,chapterNames.get(chapter.id)??chapter.title)}</h2>${sections.join('')}</article>`
  })
- const title=escape(doc.clientReport.title)
+ const title=escape(doc.clientReport.title),scopeNote=researchScopeNote(workflowResearchScope(doc.research))
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${title}</title><style>
  nav a{color:inherit;text-decoration:none}header .report-subtitle{font-size:13pt;color:#284b78}@page{size:A4;margin:16mm 19mm}*{box-sizing:border-box}body{margin:0;font:11pt/1.58 "Noto Sans CJK SC","Microsoft YaHei",sans-serif;color:#213046;overflow-wrap:anywhere}header{padding-bottom:4mm;border-bottom:2px solid #446392}h1{font-size:23pt;line-height:1.35;margin:0 0 2mm}time,small{font-size:8.5pt;color:#53647c}h2,h3,h4{break-after:avoid;line-height:1.45}h2{font-size:16pt;margin:4.5mm 0 1.5mm;color:#284b78}h3{font-size:13pt;margin:2.5mm 0 1mm}h4{font-size:11pt;margin:2.8mm 0 1mm}p,ul,ol{margin:1.2mm 0}p,li{orphans:2;widows:2}ul,ol{padding-left:1.4em}li{margin:.7mm 0}small{display:block;margin:.8mm 0 1.8mm}.sources{border-top:1px solid #cdd5df;margin-top:4mm}.sources li{font-size:9pt}
  main section,.sources{break-inside:avoid}sup{font-size:8pt;color:#53647c}
- </style></head><body><header><h1>${title}</h1>${editorial?'<p class="report-subtitle">'+escape(editorial.subtitle)+'</p>':''}<time>${escape(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'long',day:'numeric'}).format(new Date(doc.createdAt)))}</time></header>${contents}<main>${chapters.join('')}</main></body></html>`
+ </style></head><body><header><h1>${title}</h1>${editorial?'<p class="report-subtitle">'+escape(editorial.subtitle)+'</p>':''}${scopeNote?'<p>'+escape(scopeNote)+'</p>':''}<time>${escape(new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',year:'numeric',month:'long',day:'numeric'}).format(new Date(doc.createdAt)))}</time></header>${contents}<main>${chapters.join('')}</main></body></html>`
 }
 
 async function printReportPdf(markup,{timeout=45000}={}){

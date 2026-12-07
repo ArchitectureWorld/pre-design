@@ -62,6 +62,7 @@ import {prepareScopeRecheck,scopeRecheckSource} from './section-scope-recheck.mj
 import {ARCHIVED_IDENTITY_REVISION} from './archived-revise-positions.mjs'
 import {authorizedSectionReviewRevisionSource,matchingSectionInstructionRetry,sectionRecoverySource,stoppedResearchSource,verifiedIncompleteReview} from './section-recovery-source.mjs'
 import {sectionContractHash,previousGapOnlyReviewContractHash,buildSectionTasks,sectionInputHash,sectionHandoff} from './section-agents.mjs'
+import {workflowDeliveryResult} from './workflow-research-delivery.mjs'
 import {allowsMixedFrozenSectionAmendment} from './section-source-amendment.mjs'
 import {runSectionAgents} from './agent-activity-sections.mjs'
 import {assertProjectSourceMedia,sourceProjectPhotoIds} from './media-gate.mjs'
@@ -682,7 +683,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           await event(p.id,{type:'task-running',id:job.id})
           activity.report({stage:'finalizing'})
           await activity.close()
-          await serial(`workflow-finalize:${job.id}`,()=>serial(`dossier-finalize:${p.id}`,async()=>{
+          const archivedStatus=await serial(`workflow-finalize:${job.id}`,()=>serial(`dossier-finalize:${p.id}`,async()=>{
             controller.signal.throwIfAborted()
             await dossierIntegration.store.assertLayoutSourceCurrent(p,old.id)
             const outline=await outlines.current(p)
@@ -692,11 +693,13 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                 throw Object.assign(fail(409,'回读样页仍未达到普通写稿检查。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
             }
             const saved=await workflows.save(p,outline,job,response,[])
-            const result={response:'已无损承接原节修订，当前稿仍待审阅。',workflowDraftId:saved.id,workflowVersion:saved.version,archivedCarrySourceJobId:old.id,archiveResponseHash:selector.responseHash,modelCalls:0}
-            await query("UPDATE jobs SET status='completed',result=$2,finished_at=now(),progress=$3 WHERE id=$1 AND status='running'",
-             [job.id,result,taskProgress('completed')])
+            const delivery=workflowDeliveryResult(saved)
+            const result={...delivery,response:delivery.status==='partial'?delivery.response:'已无损承接原节修订，当前稿仍待审阅。',workflowDraftId:saved.id,workflowVersion:saved.version,archivedCarrySourceJobId:old.id,archiveResponseHash:selector.responseHash,modelCalls:0}
+            await query("UPDATE jobs SET status=$4,result=$2,finished_at=now(),progress=$3 WHERE id=$1 AND status='running'",
+             [job.id,result,taskProgress(delivery.status),delivery.status])
+            return delivery.status
           }))
-          await event(p.id,{type:'task-completed',id:job.id,revision:job.payload.baseRevision}).catch(()=>console.error('[web-api] ARCHIVED_CARRY_EVENT_WRITE_FAILED'))
+          await event(p.id,{type:'task-'+archivedStatus,id:job.id,revision:job.payload.baseRevision}).catch(()=>console.error('[web-api] ARCHIVED_CARRY_EVENT_WRITE_FAILED'))
           return
         }
         if(job.kind==='workflow'&&job.payload.resumeLayoutJobId){
@@ -709,11 +712,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           await event(p.id,{type:'task-running',id:job.id})
           activity.report({stage:'checking_presentation'})
           const renderJob={...job,policy_snapshot:source.sourcePolicy,payload:{...source.sourcePayload,...job.payload}}
-          await workflows.publishPresentation(p,source.draft,renderJob,{
+          const published=await workflows.publishPresentation(p,source.draft,renderJob,{
             signal:controller.signal,report:activity.report,reuseMediaOnly:!source.resumeMedia,resumePendingVisualMedia:source.resumeMedia===true,verifyInputs,jobResult:{resumedFromJobId:sourceId},
             beforeSave:async()=>{controller.signal.throwIfAborted();await activity.close()},
           })
-          await event(p.id,{type:'task-completed',id:job.id,revision:job.payload.baseRevision}).catch(()=>console.error('[web-api] PRESENTATION_EVENT_WRITE_FAILED'))
+          await event(p.id,{type:'task-'+published.status,id:job.id,revision:job.payload.baseRevision}).catch(()=>console.error('[web-api] PRESENTATION_EVENT_WRITE_FAILED'))
           return
         }
         const state = await snapshot(p); revision(p, job.payload.baseRevision)
@@ -834,8 +837,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                   const restored=archived&&status.sections?.some(section=>section.taskId===archived.taskId&&section.status==='awaiting_review')
                   const selective=job.payload.sectionRecovery?.restoredIndependentReview??job.payload.sectionRecovery?.publicEvidenceRetry
                   const reviewResult=selective&&status.sections?.find(section=>section.taskId===selective.taskId)
-                  const completed=selective?(reviewResult?.modelDecision?'partial':'failed'):savedTechnical?(reviewed?'partial':'failed'):archived?(restored?'partial':'failed'):handoff?'completed':status.counts.approved?'partial':'failed'
-                  const summary=selective?(reviewResult?.status==='approved'?'本节独立审核通过，其他章节未启动。':reviewResult?.modelDecision?'本节独立审核未通过，已保留原意见，未继续调用。':'本节独立审核未能保存，未自动重试。'):savedTechnical?(reviewed?'已保存原独立审核，其他章节保持原状态。':'原独立审核未保存，未调用模型。'):archived?(restored?'已恢复原签名研究候选，等待另行独立审核。':'未能恢复原签名研究候选，未调用模型。'):handoff?`逐节研究已通过独立审核，共 ${status.counts.approved} 节。`:
+                  const completed=selective?(reviewResult?.modelDecision?'partial':'failed'):savedTechnical?(reviewed?'partial':'failed'):archived?(restored?'partial':'failed'):handoff?handoff.completion??'completed':status.counts.approved?'partial':'failed'
+                  const summary=selective?(reviewResult?.status==='approved'?'本节独立审核通过，其他章节未启动。':reviewResult?.modelDecision?'本节独立审核未通过，已保留原意见，未继续调用。':'本节独立审核未能保存，未自动重试。'):savedTechnical?(reviewed?'已保存原独立审核，其他章节保持原状态。':'原独立审核未保存，未调用模型。'):archived?(restored?'已恢复原签名研究候选，等待另行独立审核。':'未能恢复原签名研究候选，未调用模型。'):handoff?.completion==='partial'?`已审 ${status.counts.approved} 项、暂缓 ${handoff.deferredTasks.length} 项，可用成果已保留。`:handoff?`逐节研究已通过独立审核，共 ${status.counts.approved} 节。`:
                     `独立审核通过 ${status.counts.approved}/${status.counts.total} 节，其余各节的状态见逐节研究。`
                   const done=await query("UPDATE jobs SET status=$2,result=$3,error=$4,finished_at=now(),progress=$5 WHERE id=$1 AND status='running' RETURNING id",
                     [job.id,completed,{response:summary,sectionRunId:status.jobId,counts:status.counts},handoff?null:summary,taskProgress(completed)])
@@ -1236,7 +1239,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           }))
           if(!generatedDraft.presentationBlocked){
             activity.report({stage:'generating_visual_media'})
-            await workflows.publishPresentation(p,generatedDraft,job,{
+            const published=await workflows.publishPresentation(p,generatedDraft,job,{
               signal:controller.signal,report:activity.report,jobResult:result,
               beforeSave:async()=>{
                 activity.report({stage:'finalizing'})
@@ -1244,7 +1247,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                 await dossierIntegration.store.assertJobCurrent(p,job.dossierTask)
               },
             })
-            await event(p.id,{type:'task-completed',id:job.id,revision:p.state.project.currentRevision})
+            await event(p.id,{type:'task-'+published.status,id:job.id,revision:p.state.project.currentRevision})
               .catch(()=>console.error('[web-api] PRESENTATION_EVENT_WRITE_FAILED'))
             return
           }
@@ -1261,8 +1264,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           if(job.kind==='workflow'){
             controller.signal.throwIfAborted()
             const saved=generatedDraft??await workflows.save(p,await outlines.current(p),job,workflowResponse,workflowWebReads)
-            const summary=saved.presentationBlocked?'关键资料不足，请查看各节缺项。':`本轮初稿 V${saved.version} 已生成，共 ${saved.blocks.length} 节，待逐节审阅。`
-            result={...result,response:summary,workflowDraftId:saved.id,workflowVersion:saved.version}
+            result={...result,...workflowDeliveryResult(saved),workflowDraftId:saved.id,workflowVersion:saved.version}
           }
           const completedStatus = ['partial', 'failed', 'cancelled', 'unreviewed'].includes(result?.status) ? result.status : 'completed'
           const [finished] = await query(`UPDATE jobs SET status=CASE WHEN status='cancelling' THEN 'cancelled' ELSE $3 END,
@@ -1448,6 +1450,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         if(body.sectionAgents)body.sectionContractHash=sectionContractHash
         if(frozenFrame){
           const prior=frozenFrame.payload
+          if(prior.researchContinuationVersion!==undefined)body.researchContinuationVersion=prior.researchContinuationVersion
+          else delete body.researchContinuationVersion
           if(prior.inputFingerprint!==body.inputFingerprint||prior.sectionContractHash!==body.sectionContractHash||
             !isDeepStrictEqual(prior.researchPlan,JSON.parse(JSON.stringify(body.researchPlan))))
             throw Object.assign(fail(409,'原编排或冻结输入已变化。'),{code:'SECTION_FROZEN_REVIEW_MISMATCH'})
@@ -1487,6 +1491,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             await sectionAgents.proveArchivedReviewRequest(workers,p,body.recoverSectionRunJobId,body.recoverArchivedReviewTask):body.resumeStoppedAttempt?await stoppedResearchSource(db,p.id,body.recoverSectionRunJobId,body.resumeStoppedAttempt):body.recheckScope?await scopeRecheckSource(db,p.id,body.recoverSectionRunJobId,body.recheckScope.taskId):body.authorizeReviewRevision?await authorizedSectionReviewRevisionSource(db,p.id,body.recoverSectionRunJobId,body.authorizeReviewRevision,!!body.consistencyRevision):
             abortedReview??await sectionRecoverySource(db,p.id,body.recoverSectionRunJobId)
           const prior=source?.payload
+          if(prior?.researchContinuationVersion!==undefined)body.researchContinuationVersion=prior.researchContinuationVersion
+          else delete body.researchContinuationVersion
           if(body.retryOutputLimitedReviewTask&&(!!source?.binding?.sourceOnly!==sourceOnlyOutputRetry))
             throw fail(409,'输出限额补审与原任务来源范围不同。')
           const exactInlineRepair=body.repairInlineCitations===true&&source?.authorizedReviewRevision?.mode===citationRepairMode
@@ -1638,6 +1644,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           if(!r?.payload.sectionResearchOnly||r.payload.projectSourceOnly!==true||r.payload.policyResearch||r.payload.publicResearch||
              r.policy_revision!==policy?.revision||r.outline_version!==body.outlineVersion||r.payload.inputFingerprint!==body.inputFingerprint)
             throw Object.assign(fail(409,'请选用同一确认大纲下已完成的项目原资料研究。'),{code:'SOURCE_ONLY_HANDOFF'})
+          if(r.payload.researchContinuationVersion!==undefined)body.researchContinuationVersion=r.payload.researchContinuationVersion
+          else delete body.researchContinuationVersion
           await dossierIntegration.store.assertLayoutSourceCurrent(current,body.approvedSourceJobId,conn)
           if(body.proofreadDraftId){
             const [original]=await query(`SELECT d.job_id,d.outline_version,d.input_hash,d.document->>'sourceOnlyResearchJobId' source, j.status
@@ -1689,7 +1697,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         else if(kind==='workflow'){
           const retry=await dossierIntegration.store.assertWorkflowInputsCurrent(current,body,conn,
             ()=>matchingSectionInstructionRetry(conn,current.id,body,policy))
-          if(retry)body={...body,recoverSectionRunJobId:retry.id,sectionRecovery:{jobId:retry.id,contractHash:retry.payload.sectionContractHash}}
+          if(retry){
+            body={...body,recoverSectionRunJobId:retry.id,sectionRecovery:{jobId:retry.id,contractHash:retry.payload.sectionContractHash}}
+            if(retry.payload.researchContinuationVersion!==undefined)body.researchContinuationVersion=retry.payload.researchContinuationVersion
+            else delete body.researchContinuationVersion
+          }
         }
         const inserted = (await conn.query("INSERT INTO jobs(id,project_id,request_id,fingerprint,kind,payload,status,policy_snapshot,progress) VALUES($1,$2,$3,$4,$5,$6,'queued',$7,$8) RETURNING *", [id, p.id, body.requestId, fingerprint, kind, body, policy,taskProgress('queued')])).rows[0]
         if (paid) await conn.query("INSERT INTO job_reservations(job_id,owner_id,day,status) VALUES($1,$2,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date,'reserved')", [id, req.user.id])

@@ -4,7 +4,9 @@ import {caseStudyIssues,caseStudySchema,editorialIssues,reportEditorialSchema,ma
 import {diagramValueIssue,pageVisualIssue,normalizeCoveredCalculationException} from './presentation-page-policy.mjs'
 import {nativeFigures,workflowIllustrations} from './layout-library/composition-render.mjs'
 import {publicCopyIssue} from './workflow-public-copy.mjs'
-import {reportResearchRefsSchema,resolveReportResearchRefs,referencedEvidenceIndexes,approvedReportConclusionCatalog,hasKnownReportReferenceScopes} from './report-research-refs.mjs'
+import {reportResearchRefsSchema,resolveReportResearchRefs,referencedEvidenceIndexes,approvedReportConclusionCatalog,hasKnownReportReferenceScopes,qualitativeReportBasisSchema,resolveQualitativeReportVisual} from './report-research-refs.mjs'
+import {validateResearchContinuationHandoff} from './section-research-continuation.mjs'
+import {workflowResearchScope,researchScopeNote} from './workflow-research-delivery.mjs'
 import {pageIntentSchema} from './layout-library/page-intent.mjs'
 import {assertPresentationWebFigures} from './layout-library/presentation-image-sources.mjs'
 import {researchFindingsSchema,validateResearchFindings,researchPrompt} from './research-matrix.mjs'
@@ -86,7 +88,7 @@ const itemSchema=z.object({
  points:z.array(textSchema(500)).max(8),evidenceIndexes:evidenceSchema,
  researchRefs:reportResearchRefsSchema.optional(),pageIntent:pageIntentSchema.optional(),
  textBlocks:nativeTextBlocksSchema.optional(),table:nativeTableSchema.optional(),figure:reportFigure.optional(),figures:reportFigures.optional(),illustration:nativeIllustrationSchema.optional(),illustrations:nativeIllustrationsSchema.optional(),chart:nativeChartSchema.optional(),timeline:nativeTimelineSchema.optional(),diagram:nativeDiagramSchema.optional(),
- presentation:z.object({layout:z.preprocess(value=>value==='images'?'composition':value,z.enum(['points','columns','focus','image-left','table','composition'])),note:textSchema(320),visualAnchor:textSchema(48).optional(),visualException:z.literal('calculation').optional(),icon:z.enum(['site','people','activity','route','chart','calendar','check']).optional(),archetypeId:z.string().regex(/^[a-z][a-z0-9-]{0,47}$/).optional()}).strict().optional(),
+ presentation:z.object({layout:z.preprocess(value=>value==='images'?'composition':value,z.enum(['points','columns','focus','image-left','table','composition'])),note:textSchema(320),visualAnchor:textSchema(48).optional(),visualException:z.literal('calculation').optional(),qualitativeBasis:qualitativeReportBasisSchema.optional(),icon:z.enum(['site','people','activity','route','chart','calendar','check']).optional(),archetypeId:z.string().regex(/^[a-z][a-z0-9-]{0,47}$/).optional()}).strict().optional(),
 }).strict().refine(item=>item.paragraphs.length+item.points.length<=28,'正文超过版式的段落与要点总容量。').refine(item=>!(item.figure&&item.figures),'figure 和 figures 不能同时声明。').refine(item=>!(item.illustration&&item.illustrations),'illustration 和 illustrations 不能同时声明。').refine(item=>item.pageRole==='transition'||item.paragraphs.length||item.points.length||item.textBlocks?.length||item.table||item.figure||item.figures||item.illustrations||item.chart||item.timeline||item.diagram||item.presentation?.layout==='composition')
 const structuredBlockSchema=z.object({
  id:blockIdSchema,heading:textSchema(120).optional(),publication:z.literal('notes-only').optional(),missingData:z.array(textSchema(100)).min(1).max(8).optional(),items:z.array(itemSchema).max(maxSectionPages),internalNotes:z.array(textSchema(1600)),
@@ -126,7 +128,7 @@ function concreteHeading(title,chapterId){
  if(/本阶段的?决策重点|区位联系与判断尺度|(?:核验|讨论|研判)(?:方法|流程)|会议(?:目标|议程)|本轮工作重点/u.test(title))throw workflowError('节标题须直接指向具体项目对象或数据。')
  if(chapterId==='01'&&/机会摸底|决策重点|资料基础|位置资料|资料边界|证据用途|会议|问题筛选/u.test(title))throw workflowError('项目基本情况的节名须直接指向原件支持的项目属性。')
 }
-function approvedWritingInputs(outline,plan,handoff,required){
+function approvedWritingInputs(outline,plan,handoff,required,researchContinuationVersion){
  if(!handoff){
   if(required)throw workflowError('正式写稿缺少已审核的逐节研究交接。')
   return null
@@ -135,17 +137,44 @@ function approvedWritingInputs(outline,plan,handoff,required){
   throw workflowError('已审核的逐节研究交接缺少来源任务、冻结依据或读取回执。')
  }
  const evidence=[...outline.draft.evidence,...handoff.evidence]
- const checked=validateResearchFindings(handoff.findings,plan,evidence)
+ const continued=['researchContinuationVersion','completion','deferredTasks','sourceVersions'].some(key=>Object.hasOwn(handoff,key))
+ let continuation
+ if(continued){
+  if(researchContinuationVersion!==1||handoff.researchContinuationVersion!==1)throw workflowError('部分成果交接须由本轮明确启用的研究续写版本接收；历史任务不能借用新版交接。')
+  try{continuation=validateResearchContinuationHandoff(handoff,plan.tasks)}catch(error){throw workflowError(error.message)}
+ }
+ const scopeReviews=handoff.scopeReviews??[]
+ if(!Array.isArray(scopeReviews))throw workflowError('受限审核的适用前提须与本节已审结论一致。')
+ const versions=new Map(continuation?.sourceVersions.map(source=>[source.taskId,source.candidateHash]))
+ const upstreamFindings=continuation?handoff.findings.map(finding=>({...finding,candidateHash:versions.get(finding.taskId),
+  ...(scopeReviews.find(scope=>scope.taskId===finding.taskId)?{scopeReview:scopeReviews.find(scope=>scope.taskId===finding.taskId)}:{})})):undefined
+ const checked=validateResearchFindings(handoff.findings,continuation?{...plan,tasks:continuation.approvedTasks}:plan,evidence,{upstreamFindings})
  const byId=new Map(handoff.findings.map(f=>[f.taskId,f]))
  if(checked.some(f=>!isDeepStrictEqual(f,byId.get(f.taskId))))throw workflowError('已审核的逐节结论与交接依据不一致，请重新核对。')
- const scopeReviews=handoff.scopeReviews??[]
  if(!Array.isArray(scopeReviews)||new Set(scopeReviews.map(s=>s.taskId)).size!==scopeReviews.length||
     scopeReviews.some(s=>byId.get(s.taskId)?.status!=='conditional'||!isDeepStrictEqual(s.remainingGaps,byId.get(s.taskId).gaps)||
       !Array.isArray(s.conditions)||s.conditions.some(c=>typeof c!=='string'||!c.trim())||
       ![s.scopeHash,s.sourceCandidateHash].every(h=>typeof h==='string'&&/^[a-f0-9]{64}$/.test(h)))){
   throw workflowError('受限审核的适用前提须与本节已审结论一致。')
  }
- return {findings:handoff.findings,evidence,calculations:handoff.calculations??[],scopeReviews}
+ return {findings:handoff.findings,evidence,calculations:handoff.calculations??[],scopeReviews,
+  ...(continuation?{researchContinuationVersion:1,completion:handoff.completion,approvedTasks:continuation.approvedTasks,deferredTasks:continuation.deferredTasks,sourceVersions:continuation.sourceVersions}:{})}
+}
+function inheritedWritingContinuation(continuation,findings,plan,reviewed,version){
+ if(continuation===undefined)return null
+ if(continuation&&['researchContinuationVersion','completion','deferredTasks','sourceVersions'].every(key=>!Object.hasOwn(continuation,key)))return null
+ if(!reviewed||version!==1||continuation?.researchContinuationVersion!==1||!Array.isArray(plan?.tasks)){
+  throw workflowError('续写须保留已审研究的原计划、版本及暂缓范围。')
+ }
+ let checked
+ try{checked=validateResearchContinuationHandoff({...continuation,findings},plan.tasks)}catch(error){throw workflowError(error.message)}
+ return {researchContinuationVersion:1,completion:continuation.completion,...checked}
+}
+const deferredResearchReasons=Object.freeze({missing_input:'缺少形成结论所需的输入',dependency:'依赖成果尚未通过审核',explicit_pause:'本轮明确暂缓',review_rejected:'专业审核未通过',retry_limit:'已达到本轮修订上限',execution_failure:'研究执行未完成'})
+function deferredWritingBlock(target,deferred,outline){
+ const explanation='本节暂缓：'+deferredResearchReasons[deferred.reason]+'。'
+ return {...target,taskTitle:target.title,title:target.title,publication:'notes-only',body:'',items:[],
+  missingData:[...deferred.gaps],internalNotes:[explanation,...deferred.gaps],evidenceIndexes:[],limitations:workflowLimitations(outline,target.chapterId)}
 }
 function sectionEvidenceAllowance(block,{card,evidence,findingsByTask,policySourceIndexes=[],localPolicy=[],policyReviewed=false}){
  const allowed=new Set(card?.conclusions.flatMap(c=>c.evidenceIndexes)??[])
@@ -171,7 +200,7 @@ function formalFocusPage(item,deepReport){
    item.paragraphs.every(line=>typeof line==='string'&&line.trim())&&
    item.evidenceIndexes.length>0);
 }
-export function parseWorkflowResult(response,outline,blockId,{requireStructured=false,itemId,requireReport=false,sectionPages=false,sourceOnlyEditorial=false,requirePageVisuals=false,allowAssumptions=false,existingSectionText,noteTargets,previousBlocks,researchPlan,sectionHandoff,requireSectionHandoff=false,existingResearchFindings,existingResearchReviewed=false,scopedResearch,policyResearch=false,publicResearch=false,automaticPublicResearch=false,deepReport=false,requireDecisionLedger=false,policySections=false,policyRequested=false,webReads=[],publicEvidence=[]}={}){
+export function parseWorkflowResult(response,outline,blockId,{requireStructured=false,itemId,requireReport=false,sectionPages=false,sourceOnlyEditorial=false,requirePageVisuals=false,allowAssumptions=false,existingSectionText,noteTargets,previousBlocks,researchPlan,sectionHandoff,requireSectionHandoff=false,researchContinuationVersion,existingResearchContinuation,existingResearchFindings,existingResearchReviewed=false,scopedResearch,policyResearch=false,publicResearch=false,automaticPublicResearch=false,deepReport=false,requireDecisionLedger=false,policySections=false,policyRequested=false,webReads=[],publicEvidence=[]}={}){
  let text,json,parsed,bytes=0
  const invalid=(category,issues)=>Object.assign(workflowError('模型未返回有效的阶段稿结构；原稿保留，请重试。'),{
   workflowStructure:{category,bytes},
@@ -196,15 +225,17 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
  const targetsById=new Map(noteTargets?.map(target=>[target.blockId,target]))
  if(parsed.policySources?.length&&!policyResearch)throw workflowError('本次局部修订须沿用已保存的政策依据。')
  if(parsed.externalSources?.length&&!publicResearch)throw workflowError('本次任务未启用外部公开资料研究。')
- const approved=approvedWritingInputs(outline,researchPlan,sectionHandoff,requireSectionHandoff)
+ const approved=approvedWritingInputs(outline,researchPlan,sectionHandoff,requireSectionHandoff,researchContinuationVersion)
+ const continuation=approved?.researchContinuationVersion===1?approved:inheritedWritingContinuation(existingResearchContinuation,existingResearchFindings,researchPlan,existingResearchReviewed,researchContinuationVersion)
  if(approved)webReads=[...sectionHandoff.webReads,...webReads]
  const external=publicResearch&&!approved?verifiedPublicSources(parsed.externalSources??[],webReads):[]
  const added=approved?sectionHandoff.evidence:[...publicEvidence,...(policyResearch?verifiedPolicySources(parsed.policySources??[],webReads):[]),...external]
  const hasPublicSource=approved?added.some(e=>e.kind==='official_public'):external.length>0
- if(publicResearch&&!hasPublicSource&&!automaticPublicResearch)throw workflowError('本轮未取得可核对的外部公开资料，已保留现有成果。')
+ if(publicResearch&&!hasPublicSource&&!automaticPublicResearch&&!(approved&&continuation))throw workflowError('本轮未取得可核对的外部公开资料，已保留现有成果。')
+ const publicResearchStatus=approved&&continuation&&publicResearch?{requested:true,status:hasPublicSource?'verified':'unavailable',sourceCount:added.filter(entry=>entry.kind==='official_public').length}:undefined
  const policySourceIndexes=added.flatMap((entry,i)=>entry.kind==='official_policy'?[outline.draft.evidence.length+i]:[])
  const evidence=approved?.evidence??[...outline.draft.evidence,...added]
- const researchFindings=approved?.findings??(researchPlan?validateResearchFindings(parsed.researchFindings,researchPlan,evidence):undefined)
+ const researchFindings=approved?.findings??(researchPlan&&!existingResearchReviewed?validateResearchFindings(parsed.researchFindings,researchPlan,evidence):undefined)
  if(parsed.researchFindings&&!researchPlan)throw workflowError('本轮未编排专业研究，不能追加研究结论。')
  const policyIndexes=unique(parsed.policyEvidenceIndexes??[])
  if(policyIndexes.some(i=>!evidence[i]?.quote||!['content','official_policy'].includes(evidence[i].kind)&&!(approved&&verifiedPolicyExcerpt(evidence[i],evidence,webReads))))throw workflowError('政策依据须绑定已实际读取的内容。')
@@ -213,7 +244,9 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
  const targets=workflowTargets(outline,{sectionPages,policyResearch:policyResearch||policyRequested?policyReady:policySections}).filter(t=>noteTargets?targetsById.has(t.id):!blockId||t.id===blockId),rows=new Map(parsed.blocks.map(b=>[b.id,b]))
  if(!targets.length||rows.size!==parsed.blocks.length||rows.size!==targets.length||targets.some(t=>!rows.has(t.id)))throw workflowError('阶段稿任务不完整或包含本轮未选任务；原稿保留。')
  const findingsByTask=new Map((researchFindings??existingResearchFindings??[]).map(f=>[f.taskId,f]))
- const referenceContext={findingsByTask,reviewed:!!approved||!researchFindings&&existingResearchReviewed,scopedResearch:approved?(scopedResearch??{}):scopedResearch,evidence}
+ const deferredByTask=new Map(continuation?.deferredTasks?.map(task=>[task.taskId,task]))
+ const referenceContext={findingsByTask,reviewed:!!approved||!researchFindings&&existingResearchReviewed,scopedResearch:approved?(scopedResearch??{}):scopedResearch,evidence,scopeReviews:approved?.scopeReviews??existingResearchContinuation?.scopeReviews??[]}
+ const publishableTasks=continuation?new Set(approvedReportConclusionCatalog([...findingsByTask.values()],referenceContext).map(conclusion=>conclusion.taskId)):new Set()
  const editorialFeedback=[]
  const checkPublicHeading=(statement,target,field,max)=>{
   try{checkHeading(statement,field,max)}
@@ -232,6 +265,13 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
  const blocks=targets.map(target=>{
   const value=rows.get(target.id),noteTarget=targetsById.get(target.id)
   const pageIds=noteTarget?.itemIds,partial=!!(itemId||pageIds)
+  const deferred=deferredByTask.get(target.sourceTaskId??target.id)
+  if(deferred){
+   if(partial||value.publication!=='notes-only'||value.items?.length||value.sectionText||value.sectionEvidenceIndexes?.length||value.researchRefs||value.evidenceIndexes?.length||value.body){
+    throw workflowError('暂缓研究任务只能保留内部缺口，不能补写正文、页面或新增结论引用。')
+   }
+   return deferredWritingBlock(target,deferred,outline)
+  }
   if(partial&&value.researchRefs)throw workflowError('单页修订只调整本页的结论引用，节正文来源保持不变。')
   const researchRefs=resolveReportResearchRefs(value.researchRefs,referenceContext)
   const oldSection=noteTarget&&previousBlocks?.find(block=>block.id===target.id)
@@ -239,6 +279,10 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
   if(requireReport&&!partial)checkPublicHeading(value.heading,target.id,'节标题',36)
   const finding=findingsByTask.get(target.sourceTaskId??target.id)
   const blockedByResearch=!allowAssumptions&&!partial&&!target.policyTopic&&!researchRefs?.length&&finding?.status==='insufficient'&&finding.conclusions.length===0
+  if(value.publication==='notes-only'&&publishableTasks.has(target.sourceTaskId??target.id)&&!(target.policyTopic&&target.sourceTaskId!==target.id)){
+   editorialFeedback.push({target:target.id,field:'已审成果',category:'report-structure',
+    instruction:'本节已有当前来源范围内可公开的已审结论。根据这些结论写出正式正文与页脚本，保留全部成立前提；不得因另一个任务暂缓而将本节全部移入备注。不要新增事实、证据或定量假设。'})
+  }
   if(value.publication==='notes-only'||blockedByResearch){
    if(partial)throw workflowError('请按整节修订将内容移至内部备注。')
    if(target.policyTopic)throw workflowError('已有已读原文的政策节须包含独立汇报正文。')
@@ -285,6 +329,7 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
     const id=itemId??(pageIds?item.id:undefined)??`${target.id}-item-${index+1}`
     const itemResearchRefs=resolveReportResearchRefs(item.researchRefs,referenceContext)
     if(itemResearchRefs)item={...item,researchRefs:itemResearchRefs}
+    item=resolveQualitativeReportVisual(item,referenceContext)
     if(requirePageVisuals){
      item=normalizeCoveredCalculationException(item)
      const issue=pageVisualIssue(item)??(item.diagram?.visualApproach==='illustrated'
@@ -293,7 +338,7 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
       ??(item.diagram&&!pageIds?diagramValueIssue(item.diagram):null)
      if(issue)editorialFeedback.push({target:id,statement:item.title,category:'page-visual',instruction:issue})
     }
-    if(((item.figures??(item.figure?[item.figure]:[])).some(figure=>figure.source!=='web')||!allowAssumptions&&(item.table||item.chart||item.timeline||item.diagram))&&!item.evidenceIndexes.length)throw workflowError('图像、表格、图表、时间轴或关系图须绑定实际来源依据。')
+    if(((item.figures??(item.figure?[item.figure]:[])).some(figure=>figure.source!=='web')||!allowAssumptions&&(item.chart||item.timeline||!item.presentation?.qualitativeBasis&&(item.table||item.diagram)))&&!item.evidenceIndexes.length)throw workflowError('图像、表格、图表、时间轴或关系图须绑定实际来源依据。')
     if(item.pageRole==='transition'){
      if(!/^[^？?]+[？?]$/u.test(item.title)||Array.from(item.title).length>36||publicCopyIssue(item.title,{transition:true})||requestForInformation.test(item.title)
       ||item.paragraphs.length||item.points.length||item.textBlocks?.length||item.table||item.chart||item.timeline||item.diagram
@@ -331,6 +376,7 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
  })
  if(researchFindings||existingResearchFindings){
   for(const block of blocks){
+   if(deferredByTask.has(block.sourceTaskId??block.id))continue
    const card=findingsByTask.get(block.sourceTaskId??block.id)
    const localPolicy=revision?previousBlocks?.find(b=>b.id===block.id&&b.policyTopic)?.sectionEvidenceIndexes:policyIndexes
    const allowed=sectionEvidenceAllowance(block,{card,evidence,findingsByTask,policySourceIndexes,localPolicy,policyReviewed:approved||existingResearchReviewed})
@@ -346,10 +392,12 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
   }
  }
  if(deepReport&&!revision){
-  if(requireDecisionLedger&&outline.flow.some(chapter=>['10','11'].includes(chapter))&&!parsed.editorial?.decisionLedger){
+  const reportingFlow=continuation?outline.flow.filter(chapter=>blocks.some(block=>block.chapterId===chapter&&block.publication!=='notes-only')):outline.flow
+  if(requireDecisionLedger&&reportingFlow.some(chapter=>['10','11'].includes(chapter))&&!parsed.editorial?.decisionLedger){
    editorialFeedback.push({target:'标题',field:'整册分期决策',category:'report-structure',instruction:'按适用范围填写 editorial.decisionLedger；确无实施分期决策时返回空数组，不扩写未委托的方案。'})
   }
-  editorialFeedback.push(...editorialIssues(parsed.editorial,outline.flow,blocks),...caseStudyIssues(blocks,evidence,parsed.editorial,{researchPlan:approved?researchPlan:undefined}))
+  const reviewedPlan=continuation?{...researchPlan,tasks:continuation.approvedTasks}:approved?researchPlan:undefined
+  editorialFeedback.push(...editorialIssues(parsed.editorial,reportingFlow,blocks),...caseStudyIssues(blocks,evidence,parsed.editorial,{researchPlan:reviewedPlan}))
   if(parsed.editorial){
    checkPublicText(parsed.editorial.subtitle,'标题','副标题')
    for(const chapter of parsed.editorial.chapters)checkPublicText(chapter.heading,'标题','章节标题')
@@ -373,7 +421,7 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
   const first=blocks.find(b=>b.chapterId==='01')
   if(first)first.internalNotes=unique([...first.internalNotes,...policyResult.gaps.map(g=>'政策背景待研究。'+g)])
  }
- return {reportTitle:parsed.reportTitle,...(deepReport&&parsed.editorial?{editorial:parsed.editorial}:{}),blocks,evidence,...(researchFindings?{researchFindings}:{}),...(policyResult?{policyResearch:policyResult}:{})}
+ return {reportTitle:parsed.reportTitle,...(deepReport&&parsed.editorial?{editorial:parsed.editorial}:{}),blocks,evidence,...(researchFindings?{researchFindings}:{}),...(policyResult?{policyResearch:policyResult}:{}),...(publicResearchStatus?{publicResearchStatus}:{})}
 }
 export function parseWorkflowResponse(...args){
  return parseWorkflowResult(...args).blocks
@@ -381,34 +429,44 @@ export function parseWorkflowResponse(...args){
 export function workflowPrompt(project,outline,job,previous){
  const {blockId,itemId,text,noteTargets}=job.payload
  const sectionPages=!!job.payload.sectionPages
- const approved=approvedWritingInputs(outline,job.payload.researchPlan,job.sectionHandoff,job.payload.sectionAgents)
- const writingFindings=approved?.findings??(job.payload.inheritedResearch?.reviewStatus==='approved'?job.payload.inheritedResearch.findings:undefined)
+ const approved=approvedWritingInputs(outline,job.payload.researchPlan,job.sectionHandoff,job.payload.sectionAgents,job.payload.researchContinuationVersion)
+ const inherited=job.payload.inheritedResearch
+ const inheritedReviewed=inherited?.reviewStatus==='approved'
+ const continuation=approved?.researchContinuationVersion===1?approved:inheritedWritingContinuation(inherited,inherited?.findings,job.payload.researchPlan??inherited?.plan,inheritedReviewed,job.payload.researchContinuationVersion)
+ const writingFindings=approved?.findings??(inheritedReviewed?inherited.findings:undefined)
  const writingEvidence=approved?.evidence??[...outline.draft.evidence,...(job.payload.publicEvidence??[])]
  const referenceScopes=job.payload.scopedResearch??(approved?{}:job.payload.inheritedResearch?.reportReferenceScopes)
- const approvedConclusions=writingFindings&&hasKnownReportReferenceScopes(referenceScopes)?approvedReportConclusionCatalog(writingFindings,{evidence:writingEvidence,scopedResearch:referenceScopes}):undefined
+ const approvedConclusions=writingFindings&&hasKnownReportReferenceScopes(referenceScopes)?approvedReportConclusionCatalog(writingFindings,{evidence:writingEvidence,scopedResearch:referenceScopes,scopeReviews:approved?.scopeReviews??inherited?.scopeReviews??[]}):undefined
  const availableConclusionKeys=new Set(approvedConclusions?.map(c=>c.taskId+':'+c.conclusionIndex))
- const inventoryScope=approved?marketInventoryScope(job.payload.researchPlan):null
- const writeResearch=approved?undefined:job.payload.researchPlan
- const writePolicySources=!approved&&job.payload.policyResearch,writePublicSources=!approved&&job.payload.publicResearch
+ const writingPlan=job.payload.researchPlan??inherited?.plan
+ const inventoryScope=approved||inheritedReviewed?marketInventoryScope(continuation?{...writingPlan,tasks:continuation.approvedTasks}:writingPlan):null
+ const writeResearch=approved||inheritedReviewed?undefined:job.payload.researchPlan
+ const writePolicySources=!approved&&!inheritedReviewed&&job.payload.policyResearch,writePublicSources=!approved&&!inheritedReviewed&&job.payload.publicResearch
  const exampleIndexes=approved||writeResearch?[]:[0]
  const targets=workflowTargets(outline,{sectionPages,policyResearch:writePolicySources||job.payload.policySections||job.payload.policyRequested}).filter(t=>noteTargets?noteTargets.some(note=>note.blockId===t.id):!blockId||t.id===blockId)
  const previousBlock=previous?.blocks.find(block=>block.id===blockId)
- const approvedCards=new Map(approved?.findings.map(f=>[f.taskId,f]))
- const approvedPolicySources=approved?job.sectionHandoff.evidence.flatMap((entry,i)=>entry.kind==='official_policy'?[outline.draft.evidence.length+i]:[]):[]
+ const approvedCards=new Map(writingFindings?.map(f=>[f.taskId,f]))
+ const deferredCards=new Map(continuation?.deferredTasks?.map(task=>[task.taskId,task]))
+ const publishableTasks=new Set(approvedConclusions?.map(conclusion=>conclusion.taskId))
+ const reportableChapterIds=outline.flow.filter(chapter=>targets.some(target=>target.chapterId===chapter&&!deferredCards.has(target.sourceTaskId??target.id)))
+ const approvedPolicySources=approved||inheritedReviewed?writingEvidence.flatMap((entry,index)=>entry.kind==='official_policy'?[index]:[]):[]
  const revision=!!(blockId||noteTargets)
- const writingTargets=approved?targets.map(target=>{
+ const writingTargets=approved||inheritedReviewed?targets.map(target=>{
+  const deferred=deferredCards.get(target.sourceTaskId??target.id)
+  if(deferred)return {...target,publication:'notes-only',approvedEvidenceIndexes:[],deferredResearch:deferred}
   const card=approvedCards.get(target.sourceTaskId??target.id)
-  const context={card,evidence:approved.evidence,findingsByTask:approvedCards,policySourceIndexes:approvedPolicySources,policyReviewed:true}
+  const context={card,evidence:writingEvidence,findingsByTask:approvedCards,policySourceIndexes:approvedPolicySources,policyReviewed:true}
   const localPolicy=revision?previous?.blocks.find(b=>b.id===target.id&&b.policyTopic)?.sectionEvidenceIndexes:[]
   const current=sectionEvidenceAllowance(target,{...context,localPolicy})
-  const policyLocalCandidates=!revision&&job.payload.policyRequested&&target.policyTopic?approved.evidence
+  const policyLocalCandidates=!revision&&job.payload.policyRequested&&target.policyTopic?writingEvidence
    .flatMap((entry,index)=>entry.kind==='content'&&entry.quote?[index]:[]):[]
   const optional=[...sectionEvidenceAllowance(target,{...context,localPolicy:policyLocalCandidates})].filter(index=>!current.has(index))
-  return {...target,approvedEvidenceIndexes:[...current],...(optional.length?{policyEvidenceIndexesIfReturned:optional}:{})}
+  return {...target,approvedEvidenceIndexes:[...current],...(continuation&&publishableTasks.has(target.sourceTaskId??target.id)&&!(target.policyTopic&&target.sourceTaskId!==target.id)?{requiredPublication:'public'}:{}),...(optional.length?{policyEvidenceIndexesIfReturned:optional}:{})}
  }):targets
  const input={project:{name:project.name,metadata:project.metadata??{}},flow:outline.flow,chapters:outline.flow.map(id=>outline.draft.chapters.find(c=>c.id===id)),conditions:outline.draft.conditions,
   evidence:writingEvidence.map(({snapshot,...e},index)=>({index,...e})),limitations:workflowLimitations(outline,blockId?targets[0]?.chapterId:undefined),tasks:writingTargets,
   ...(approvedConclusions?{approvedConclusions}:{}),
+  ...(continuation?{researchContinuation:{version:1,completion:continuation.completion,deferredTasks:continuation.deferredTasks},reportableChapterIds}:{}),
   ...(approved&&job.payload.scopedResearch?{userConfirmedSectionScopes:approved.findings
    .filter(f=>job.payload.scopedResearch[f.taskId]).map(f=>({taskId:f.taskId,instruction:job.payload.scopedResearch[f.taskId].instruction,...(job.payload.scopedResearch[f.taskId].presentationDecisions?.length?{presentationDecisions:job.payload.scopedResearch[f.taskId].presentationDecisions}:{})}))}:{}),
   ...(approved?{approvedFindings:approved.findings.map(omitDedupEditorialGaps).map(f=>({...f,
@@ -433,10 +491,16 @@ export function workflowPrompt(project,outline,job,previous){
   shape.blocks[0].items[0].researchRefs=[exampleRef]
   if(!itemId&&!noteTargets)shape.blocks[0].researchRefs=[exampleRef]
  }
- if(job.payload.deepReport&&!blockId&&!noteTargets){
-  shape.editorial={subtitle:'报告聚焦的真实项目议题',chapters:[{id:'已选章 ID',heading:'简短章节主题',lead:'本章首个内容页的 paragraphs[0] 原文'}],...(outline.flow.includes('05')?{caseCoverage:[{name:'真实案例名称',dimensions:[{aspect:'context',evidenceIndexes:[0]}]}]}:{})}
+ const deferredTargets=targets.filter(target=>deferredCards.has(target.sourceTaskId??target.id))
+ if(deferredTargets.length&&!itemId&&!noteTargets){
+  const example={id:deferredTargets[0].id,publication:'notes-only',items:[],internalNotes:['本节暂缓，具体缺口由平台保留。']}
+  if(blockId)shape.blocks=[example]
+  else shape.blocks.push(example)
  }
- if(shape.editorial&&outline.flow.some(chapter=>['10','11'].includes(chapter))){
+ if(job.payload.deepReport&&!blockId&&!noteTargets){
+  shape.editorial={subtitle:'报告聚焦的真实项目议题',chapters:[{id:continuation?'有公开成果的已选章 ID':'已选章 ID',heading:'简短章节主题',lead:'本章首个内容页的 paragraphs[0] 原文'}],...((continuation?reportableChapterIds:outline.flow).includes('05')&&!(continuation&&inventoryScope?.size)?{caseCoverage:[{name:'真实案例名称',dimensions:[{aspect:'context',evidenceIndexes:[0]}]}]}:{})}
+ }
+ if(shape.editorial&&(continuation?reportableChapterIds:outline.flow).some(chapter=>['10','11'].includes(chapter))){
   shape.editorial.decisionLedger=[{object:'本次正式汇报中的项目对象原称',condition:'仅记录尚需满足的业务条件',claims:[{pageId:'对应任务ID-item-1',step:'reserve',phase:'一期',when:'conditional'}]}]
  }
  if(job.payload.policyRequested){shape.policyEvidenceIndexes=[];shape.policyGaps=[]}
@@ -450,6 +514,8 @@ ${reportSkill}
 ${shape.editorial?.decisionLedger?'本轮跨章共用一份分期决策表 editorial.decisionLedger。正式写入实施方案或结论的关键对象用真实原称，每项 claims 列出相应公开页的实际编号（节ID-item-从1起的页序；仅在表里填写，不要给 items 额外添加 id）。step 分别为 reserve 预留、survey 调查测绘、design 设计论证、fund 资金落实、build 建设、trial 试运行、operate 正式运营；when 分别为 proposed 本轮拟安排、conditional 依明确前置条件安排、deferred 暂保留。proposed 必须给出有依据的明确编号分期，不得为通过检查编造分期。未定分期用 null；仍在比较或保留时用 deferred，deferred 的 phase 必须为 null；有可证前置条件才用 conditional，conditional 必须在 claim 写 condition（仅同一对象各动作共用条件时才放到对象行）；同一动作的前置条件沿用同一表达。比较用备选方案或测算假设不记作主推荐。把同一对象各章的前提和动作写一致；例如仅预留或开展论证不等于开工或投入运营，未取得审批不能当成已取得。涉及实施的同一前提在结论和分期页均须保留。没有适用的分期决策时返回空数组。':''}
 ${approved?'本次只承担正式汇报写作。approvedFindings 是已经独立审核通过的逐节判断，证据索引已绑定下方 evidence 的原件和公开原文。按已审核结论撰写正文和页脚本。scopeReviews 中保留的前提约束论断的适用范围，未核实事项放进内部备注。研究卡、政策来源及公开来源由平台随交接原样保存，写作输出省略 researchFindings、policySources、externalSources。图像可复核对应发布页，研究及证据表已冻结。每节的 sectionEvidenceIndexes 和各页的 evidenceIndexes 默认使用对应 tasks[].approvedEvidenceIndexes；综合其他专业判断时，分别在该节或该页的 researchRefs 显式引用 approvedConclusions 中的任务和原结论序号，只增加被引用结论所支持的依据。节引用不替代页引用，相邻页的来源不自动共享。只有新增政策节在 policyEvidenceIndexes 顶层确实列出相同编号后，才另外使用其 tasks[].policyEvidenceIndexesIfReturned。若无相应依据可留空、明确为定性拟议，或记入内部备注。':''}
 ${approvedConclusions?'跨专业汇报以读者需要理解的判断组织内容，可合并已审成果、调整段落和拆合页。需要综合时使用 researchRefs:[{taskId,conclusionIndexes:[原卡零起始序号],findingHash:目录中的版本}]；也可省略 findingHash 由平台绑定。block.researchRefs 仅支撑节正文，item.researchRefs 仅支撑该页，分别声明；不需要时省略字段。索引来自 approvedConclusions，不能按过滤后的 approvedFindings 位置猜测；不能引用内部备注、未审或缺失结论。保持引用结论的事实/推断/建议性质及影响选择的前提。已审研究卡、来源和版本不能在写稿时改变，不能仅因全局 evidence 可见就借用。单页修订仅返回页引用，节来源保持原样。':''}
+${approvedConclusions?.some(conclusion=>['proposal','inference'].includes(conclusion.kind)&&conclusion.status==='conditional'&&conclusion.assumptions.length)?'已审定性方案可直接成为对照表或前提依赖图。在该页 researchRefs 仅选择要呈现的 conditional proposal/inference，填写 presentation.qualitativeBasis:{version:1,kind:"comparison"或"dependencies"}，由平台把完整结论和全部前提投影为 table/diagram，不必重复填写图件。comparison 至少选择两项；dependencies 至少产生三个节点和两条前提连线。保持正文中的实质判断及对应 visualAnchor。此途径只表达定性方向与成立条件，不承载数字、比例、日期、照片、数据图表或时间轴，不证明审批、位置或既有实情。结论过长或关系过简单时保留自然段；不得删前提、改节点或新增箭头来通过验收。':''}
+${continuation?'本轮允许已审部分先形成阶段成果。tasks 中 publication:"notes-only" 的暂缓任务仍须原位返回 id、publication:"notes-only"、items:[]、internalNotes:["本节暂缓，具体缺口由平台保留。"]；省略 sectionText、sectionEvidenceIndexes、researchRefs、missingData，不补事实或新依据。缺口、原因与适用范围由平台从冻结交接保存，不能改写为已完成或从计划中删去。其余已审任务正常写稿；requiredPublication:"public" 表示已有本轮来源范围内可公开的结论，须产出正文与页面，不能用一个暂缓任务把整章已审成果一并清空。editorial.chapters 只登记本次实际有公开页面的已选章节，保持原顺序；全为暂缓记录的章不虚构首句。caseCoverage 和 decisionLedger 也只登记实际公开内容，暂缓案例不补造名称、照片或实绩。':''}
 ${job.payload.deepReport?'可在内容页填写轻量 pageIntent:{purpose,relationship,visualPriority}；purpose 说明读者要理解的问题，relationship 选 explanation 连续解释、comparison 同维度比较、spatial 空间关系、sequence 时序、hierarchy 层级、evidence 证据支撑或 overview 概览；visualPriority 选 text、image、data 或 balanced。只填写确有作用的字段，可随正文和构图调整。它用于实际参考原型选择，不显示为对外正文。不要把所有页面写成同一种关系，也不为满足该字段增加内容。':''}
 ${decisionYieldInstruction({approved,deepReport:job.payload.deepReport,blockId,itemId,noteTargets,inheritedResearch:job.payload.inheritedResearch})}
 ${inventoryScope?.size?'竞品章 '+[...inventoryScope].join('、')+' 的已审主责只是本地设施盘点和差异研判，不是完整个案。保留有据的纳入范围、竞争态势、比较指标和缺失限制；只用已读原件证据、适当数据图或有真实关系的原生图，不补个案名、不生成所谓实景、不扩展搜索。只有比较缺口没有独立结论时在相应节留内部备注。\n':''}根据已确认的章、节顺序生成可向委托方交付的阶段初稿。${sectionPages?'表格、时间轴、关系图等页面也在 paragraphs 写本页实质判断，并填写 presentation；连续解释写为完整段落，只有真实并列信息才写 points，深稿允许 points:[]。只有资料缺口的节可按 notes-only 留内部说明，不把核对工作或汇报说明列为公开内容。 ':''}输入中的任务名称仅表明要回答的问题，产出任务所要求的判断。真实业务对象来自资料与委托，平台项目名仅是工作区标识。
@@ -464,7 +530,7 @@ ${job.payload.policyRequested?'若已读取的本地原件包含政策，把其 
 ${approved&&job.payload.policyRequested?'平台附加的政策节可直接采用冻结表中的 official_policy 原文，或首章已审核结论引用的本地政策原件；当前政策效力依照已核实的时点与地域说明。':''}
 ${!approved&&job.payload.policyRequested&&job.payload.publicEvidence?.length?'任务数据的 evidence 含此前已核验的政策原文与读取日期。按原编号和原文摘录引用，保留来源和时点。新检索的政策原文排在该证据表之后。没有核到最新效力状态时，只说明该原文在已核验时的内容与地域范围，不宣称地块已经获批或当前仍适用。归档原文足以说明政策背景时，不省略政策节；研究卡与正文都应引用同一来源。':''}
 ${noteTargets?`本次只处理 annotationEdits 列出的批注。blocks 仅返回相应节的 id、items 和 internalNotes；有明确 itemIds 的节只按原页编号返回被批注的页，每条的 id 原样保留。整节批注则一并返回该节标题和正文。图片批注只改图与排版，保持正文、证据和已有案例身份。已有 caseStudy 原样保留。按 annotationEdits 中的 mediaId 找到原插图，沿用其 id，仅修订被标记的图。若批注锚定旧关系图且要求拿掉，可省略 diagram，并用独立图片及原有正文表达。保留同页其他插图与流程数据。只输出 blocks，无须报告标题。`:itemId?`只修改任务 ${blockId} 的指定条目 ${itemId}，落实用户意见。只返回该任务和该条，item.id 必须精确匹配；其他任务和条目不返回。若无新增备注，internalNotes 返回空数组。`:blockId?'只返回指定任务，落实用户意见并为该节返回全部条目。':'首次生成时，仅将任务数据中 tasks[].id 原样写入 blocks[].id，不添加后缀或改写。按给定顺序为每个父节写标题、正文及页脚本；除下文明确允许省略的政策节外，不得遗漏、重复或新增父节。省略所有 items[].id，不要复制父节编号、编造编号或用空值占位；由服务端按节内顺序生成条目编号。关系图节点 ID 仍按下文约定独立填写。'}
-有实际来源且本页需要表格时，可额外返回 item.table 使用 columns（列名字符串数组）和 rows（每行一个单元格字符串数组）；每行列数与表头一致，2–8列、1–40行。表格所有单元格必须是 JSON 字符串，数值也用带引号的字符串（如 "12"），列名最多100字符，单元格最多300字符。图表 series.values 才使用 JSON 数值。真实图片用 item.figures=[{materialId:平台上传账本中的图片UUID,caption:真实图注}]，最多6张；单图兼容旧 figure 字段，figure 与 figures 不可同时返回。可以同页组合图片和表格，presentation.layout 使用 composition；应用时必须匹配能够完整容纳内容的 V2 组合版式，不能丢弃数据套入旧版布局。需要数据图表时用 item.chart={type:bar或line,categories:[分类],series:[{name:系列名,values:[对应数值]}],title:可选标题,unit:可选单位}，使用 2–12 个已有数据的分类和 1–4 条系列，每条系列须有 2–12 个对应数值，且数量与分类一致。时间轴仅在有 2–12 个可核实事件时使用 item.timeline；events 为事件数组，每项提供 label（阶段或日期）及可选 description。只有一个时间点时改用正文或要点，不编造事件补足；关系图用 item.diagram={title:可选标题,visualApproach:logic,direction:horizontal或vertical,purpose:branching或dependencies或network或sequence,nodes:[{id:英文节点ID,label:节点文字}],edges:[{from:节点ID,to:另一节点ID,label:可选关系文字}]}。普通邻接或能用一句话说清的短顺序用正文和相关图。若采用方向的区别、切换前后或服务不中断是关键，先用同维度并列、阶段表或有依据的结构关系图，让读者读出差异；场景插画可辅助，不负责证明方位、顺序或差异。不要为配图添加流程图。只有正文难以读清有区别的实际分流、明确依赖、多站路线网络或四个以上关键阶段时才使用 diagram，填写相应 purpose。分流和依赖说明实际条件或关系。diagram 使用 logic，节点和箭头沿用准确关系，不能把并列点位画成必经路线。保留流程图且需要场景时，每张场景图绑定实际节点。现场真实形状、方位、尺度以原件为准。关系图须有 2–12 个有依据的节点，最多24条连线，连线只能指向已有节点，不编造节点补足。原件图、表格、图表、时间轴与关系图均须绑定本节实际可用的 evidenceIndexes；单独的明确拟议示意可用 illustrations 和空 evidenceIndexes，不能代替实景证据；不得臆造数值、图像ID、事件或关系，不接受HTML、CSS、JS、SVG代码。无此类内容时省略字段。单独表格仍可用table布局，单张图片仍可用image-left布局；不能把图文要求只写在note而不返回对应数据。最终严格返回JSON：${JSON.stringify(shape)}。paragraphs、points、internalNotes 都须为字符串数组。evidenceIndexes 为资料数组的零起始编号；项目输入可用空数组。不得调用提交、确认、研究执行或专业写入工具。
+有实际来源且本页需要表格时，可额外返回 item.table 使用 columns（列名字符串数组）和 rows（每行一个单元格字符串数组）；每行列数与表头一致，2–8列、1–40行。表格所有单元格必须是 JSON 字符串，数值也用带引号的字符串（如 "12"），列名最多100字符，单元格最多300字符。图表 series.values 才使用 JSON 数值。真实图片用 item.figures=[{materialId:平台上传账本中的图片UUID,caption:真实图注}]，最多6张；单图兼容旧 figure 字段，figure 与 figures 不可同时返回。可以同页组合图片和表格，presentation.layout 使用 composition；应用时必须匹配能够完整容纳内容的 V2 组合版式，不能丢弃数据套入旧版布局。需要数据图表时用 item.chart={type:bar或line,categories:[分类],series:[{name:系列名,values:[对应数值]}],title:可选标题,unit:可选单位}，使用 2–12 个已有数据的分类和 1–4 条系列，每条系列须有 2–12 个对应数值，且数量与分类一致。时间轴仅在有 2–12 个可核实事件时使用 item.timeline；events 为事件数组，每项提供 label（阶段或日期）及可选 description。只有一个时间点时改用正文或要点，不编造事件补足；关系图用 item.diagram={title:可选标题,visualApproach:logic,direction:horizontal或vertical,purpose:branching或dependencies或network或sequence,nodes:[{id:英文节点ID,label:节点文字}],edges:[{from:节点ID,to:另一节点ID,label:可选关系文字}]}。普通邻接或能用一句话说清的短顺序用正文和相关图。若采用方向的区别、切换前后或服务不中断是关键，先用同维度并列、阶段表或有依据的结构关系图，让读者读出差异；场景插画可辅助，不负责证明方位、顺序或差异。不要为配图添加流程图。只有正文难以读清有区别的实际分流、明确依赖、多站路线网络或四个以上关键阶段时才使用 diagram，填写相应 purpose。分流和依赖说明实际条件或关系。diagram 使用 logic，节点和箭头沿用准确关系，不能把并列点位画成必经路线。保留流程图且需要场景时，每张场景图绑定实际节点。现场真实形状、方位、尺度以原件为准。关系图须有 2–12 个有依据的节点，最多24条连线，连线只能指向已有节点，不编造节点补足。原件图、数据表格、图表、时间轴与事实关系图均须绑定本节实际可用的 evidenceIndexes；仅上文由平台投影的 qualitativeBasis 定性表或前提图可使用已审结论引用；单独的明确拟议示意可用 illustrations 和空 evidenceIndexes，不能代替实景证据；不得臆造数值、图像ID、事件或关系，不接受HTML、CSS、JS、SVG代码。无此类内容时省略字段。单独表格仍可用table布局，单张图片仍可用image-left布局；不能把图文要求只写在note而不返回对应数据。最终严格返回JSON：${JSON.stringify(shape)}。paragraphs、points、internalNotes 都须为字符串数组。evidenceIndexes 为资料数组的零起始编号；项目输入可用空数组。不得调用提交、确认、研究执行或专业写入工具。
 使用 item.illustrations=[{id:"英文开头，最多32字符，可用字母、数字、连字符、下划线",kind:"example"或"effect",caption:"42字内的场景短语",textAnchor:"正文原有的具体词组",prompt:"这张图的独立取景与内容",nodeId:"同页流程图的对应节点ID"}]。每张图独立出图。双图、三图各提交两个、三个对象，禁止拼贴、多格和在场景图里画流程框、箭头或文字。有关联的图共享空间、材质、光色与版式主题，彼此无关的画面各自描述，防止串题。图注放在对应图的下方，保留与正文相同的 textAnchor；若与流程图同页，nodeId 必填，流程节点或图注须含该词组。没有流程图时省略 nodeId。原件图也可以填写 textAnchor 和 nodeId。拟议场景以构想或方案表述。正文段落、要点、图注和图像均作为独立矩形块，用共同的网格、对齐边和间距。省略页码和页脚。
 ${job.payload.allowAssumptions?`用户明确授权为 ${blockId} 生成情景假设。仅本节可用清楚的、内部一致的演算假设填补缺数据，不把假设值写成实测、审批或已证实情况。该节将由平台统一标记为情景假设，请返回完整节正文和可呈现的脚本，假设值不使用伪造的证据编号。对应缺项与假设口径保留在内部备注。其他设计、结构、安全与内容规则照常。`:''}
 ${job.payload.generatePresentation?`本轮一次提交完整图文汇报设计。为每页同时决定对外措辞、图标、图像及信息排列。需要简短语义图标时，presentation.icon 可选 site、people、activity、route、chart、calendar 或 check。原件图使用 figure.materialId，概念或场景插画使用 illustrations。若已用 web_fetch 实际读取可信发布机构的图文页，并确认该页确有适合该主题的原图，可指定 figure: {source:"web",publicationUrl:实际成功读取的HTTPS页面最终URL,evidenceExcerpt:图附近8至480字的原文摘录,caption:简短图名}。只提供发布页及实际读取的摘录，媒体字节由平台获取。图片来源和检索说明保留在内部。版式、图标和媒体采用同一套视觉主题。`:''}
@@ -479,6 +545,7 @@ export function renderWorkflowArtifact(doc,format){
  const allReviewed=doc.blocks.length>0&&doc.blocks.every(sectionReviewed)
  const approved=!!doc.approval?.draftId&&doc.approval.draftId===doc.id
  const status=approved?'已确认阶段稿':allReviewed?'已审阅阶段稿':'阶段初稿 · 待审阅'
+ const scopeNote=researchScopeNote(workflowResearchScope(doc.research))
  const chapterList=reportHierarchy(doc)
  const notes=chapter=>unique(chapter.sections.flatMap(({block})=>[...block.internalNotes,...block.limitations]))
  const citations=indexes=>indexes?.length?`依据：${indexes.map(n=>`[${n+1}]`).join('、')}`:''
@@ -500,7 +567,7 @@ export function renderWorkflowArtifact(doc,format){
    })
    return block.sectionText?[plain(block.sectionText),citations(block.sectionEvidenceIndexes),'**文字脚本**',...pages]:pages
   }
-  return [`# ${plain(doc.projectName)} · 阶段初稿 V${doc.version}`,`${status}｜章节流程 V${doc.outlineVersion}｜${doc.createdAt}`,
+  return [`# ${plain(doc.projectName)} · 阶段初稿 V${doc.version}`,`${status}｜章节流程 V${doc.outlineVersion}｜${doc.createdAt}`,...(scopeNote?[plain(scopeNote)]:[]),
    ...chapterList.flatMap(chapter=>[`## ${label(chapter.number,plain(chapter.title))}`,...chapter.sections.flatMap(section=>[
     `### ${plain(sectionLabel(section))}`,sectionStatus(section.block),...blockContent(section),
    ])]),
@@ -525,5 +592,5 @@ export function renderWorkflowArtifact(doc,format){
  const main=chapterList.map(chapter=>`<article><h2>${escape(label(chapter.number,chapter.title))}</h2>${chapter.sections.map(section=>`<section><h3>${escape(sectionLabel(section))}</h3><small>${sectionStatus(section.block)}</small>${blockContent(section)}</section>`).join('')}</article>`).join('')
  const internal=`<aside class="internal-notes"><h2>内部备注</h2><p>本稿为资料梳理阶段成果。审阅针对本稿内容，不表示缺失资料已补齐或专业结论已获批准。</p><h3>通用资料限制</h3><ul>${doc.limitations.map(s=>`<li>${escape(s)}</li>`).join('')}</ul>${chapterList.map(c=>`<h3>${escape(c.title)}</h3><ul>${notes(c).map(s=>`<li>${escape(s)}</li>`).join('')}</ul>`).join('')}</aside>`
  const sources=`<h2>资料来源</h2><ol>${doc.evidence.map(e=>`<li><b>${escape(e.filename)}</b> · ${escape(e.locator||'登记信息')}${paragraphs(e.summary)}${['official_policy','official_public'].includes(e.kind)?`<p><a href="${escape(e.url)}">官方原文</a></p>`:''}${e.quote?`<blockquote>${escape(e.quote)}</blockquote>`:''}</li>`).join('')}</ol>`
- return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(doc.projectName)} · 阶段初稿 V${doc.version}</title><style>body{font-family:system-ui,"Microsoft YaHei",sans-serif;margin:40px auto;max-width:960px;padding:0 24px;line-height:1.8;color:#26344a}h1{font-size:28px}h2{border-bottom:1px solid #cbd5e1;padding-top:24px}h3{font-size:18px}p{overflow-wrap:anywhere}small,.meta{color:#64748b}aside{border-left:3px solid #a1b4d6;background:#f4f7fb;padding:12px 18px;margin:18px 0}li{margin:6px 0}section{break-inside:avoid-page}@media print{body{margin:0;max-width:none}h2{break-after:avoid}aside{background:none}.internal-notes{break-before:page}}</style></head><body><h1>${escape(doc.projectName)} · 阶段初稿 V${doc.version}</h1><p class="meta">${escape(status)} · 章节流程 V${doc.outlineVersion} · ${escape(doc.createdAt)}</p><main>${main}</main>${internal}${sources}</body></html>`
+ return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(doc.projectName)} · 阶段初稿 V${doc.version}</title><style>body{font-family:system-ui,"Microsoft YaHei",sans-serif;margin:40px auto;max-width:960px;padding:0 24px;line-height:1.8;color:#26344a}h1{font-size:28px}h2{border-bottom:1px solid #cbd5e1;padding-top:24px}h3{font-size:18px}p{overflow-wrap:anywhere}small,.meta{color:#64748b}aside{border-left:3px solid #a1b4d6;background:#f4f7fb;padding:12px 18px;margin:18px 0}li{margin:6px 0}section{break-inside:avoid-page}@media print{body{margin:0;max-width:none}h2{break-after:avoid}aside{background:none}.internal-notes{break-before:page}}</style></head><body><h1>${escape(doc.projectName)} · 阶段初稿 V${doc.version}</h1><p class="meta">${escape(status)} · 章节流程 V${doc.outlineVersion} · ${escape(doc.createdAt)}</p>${scopeNote?`<p class="research-scope">${escape(scopeNote)}</p>`:''}<main>${main}</main>${internal}${sources}</body></html>`
 }
