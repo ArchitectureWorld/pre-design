@@ -21,7 +21,7 @@ const writing=()=>({reportTitle:'沿河公共服务方向',editorial:{subtitle:'
  {id:deferredId,publication:'notes-only',items:[],internalNotes:['本节暂缓，具体缺口由平台保留。']},
 ]})
 
-const photoFact='场地北侧入口衔接既有街道。'
+const photoFact='场地北侧入口衔接既有街道。现有管理范围为 1071364.64 m²。该管理范围不得作为本次项目红线或可建设用地。'
 function photoWriting(){
  const writingBase=writing(),block=writingBase.blocks[0]
  block.sectionText='北侧入口与现有街道直接相接，体现到达关系。';block.sectionEvidenceIndexes=[0]
@@ -340,6 +340,53 @@ test('partial editorial lead mirror requires the exact prior failed recovery and
  const replay=await post('source-only-stage-editorial-recovery',{...receipts,priorStageStructureRecoveryJobId})
  assert.equal(replay.statusCode,409,replay.body)
 })
+
+test('native copy-only editing rejects a changed nonnumeric planning qualification',{
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const {packageDigest}=await import('../src/layout-library/contract.mjs')
+ const f=await fixture(t,{asAdmin:true,withPhoto:true}),base={baseRevision:0,outlineVersion:1}
+ const post=(suffix,body)=>f.request('POST',f.base+'/workflow/'+suffix,{...base,...(suffix==='source-only-preview'?{outlineVersion:undefined}:{}),requestId:randomUUID(),...body})
+ const readDossier=async()=>(await f.request('GET',f.base+'/dossier')).json()
+ const before=await readDossier()
+ const dossier=await f.request('POST',f.base+'/dossier/sync',{requestId:randomUUID(),baseRevision:0,expectedDossierRevision:0,inputHash:before.inputHash})
+ assert.equal(dossier.statusCode,200,dossier.body);await f.app.waitForJobs()
+ const indexed=await readDossier();assert.equal(indexed.revision,1,JSON.stringify(indexed.jobs))
+ const report=await post('source-inventory-parallel-research',{})
+ assert.equal(report.statusCode,200,report.body);await f.app.waitForJobs()
+ const approvedSourceJobId=report.json().id
+ const persisted=(await f.db.query("SELECT payload FROM jobs WHERE id=$1",[approvedSourceJobId])).rows[0]?.payload
+ assert.equal(persisted.researchPlan.parallelEvidence.version,'source-inventory-v1')
+ const start=await post('source-only-draft',{approvedSourceJobId,allowStageDraft:true})
+ assert.equal(start.statusCode,200,start.body);await f.app.waitForJobs()
+ const prior=(await f.state()).workflow.current;assert.equal(prior.research.completion,'partial')
+ const writeJob=(await f.state()).jobs.find(j=>j.id===start.json().id)
+ assert.equal(writeJob.result?.originalPhotoMatch?.status,'paired');assert.equal(writeJob.result.originalPhotoMatch.visionCalled,true)
+ const p=await post('source-only-preview',{draftId:prior.id})
+ assert.equal(p.statusCode,200,p.body)
+ const old=(await f.state()).workflow.visuals.current
+ const oldPage=old.pages[0],oldItem=prior.blocks[0].items.find(item=>item.id===oldPage.itemId)
+ const updated=prior,after=old
+ const safeItem=updated.blocks[0].items[0]
+ const wrong=safeItem.paragraphs.map(v=>v.replace('不得作为本次项目红线或可建设用地','即为本次项目红线和可建设用地'))
+ assert.notDeepEqual(wrong,safeItem.paragraphs)
+ f.setWriting(()=>({blocks:[{id:approvedId,items:[{...safeItem,paragraphs:wrong}],internalNotes:[]}]}))
+ const harm=await post('draft',{baseDraftId:updated.id,blockId:approvedId,itemId:safeItem.id,text:'仅改措辞，不改证据和范围。',copyOnlyRevision:true})
+ assert.equal(harm.statusCode,200,harm.body);await f.app.waitForJobs()
+ const now=await f.state(),result=now.jobs.find(j=>j.id===harm.json().id)
+ const savedHarm=now.workflow.current.id!==updated.id
+ let publishedHarm=false
+ if(savedHarm){
+  const preview=await post('source-only-preview',{draftId:now.workflow.current.id,copyRefresh:{
+   sourceVisualId:after.id,pageId:after.pages[0].id,bindingRevision:after.layoutBindingRevision,expectedItemDigest:packageDigest(after.pages[0].item),
+  }})
+  const final=await f.state()
+  publishedHarm=preview.statusCode===200&&final.workflow.visuals.current?.pages[0]?.item?.paragraphs?.join('').includes('即为本次项目红线和可建设用地')
+ }
+ console.log(JSON.stringify({fixtureOnly:true,status:result.status,error:result.error,savedHarm,publishedHarm}))
+ assert.equal(savedHarm,false,'non-numeric authority flip must not be saved')
+})
+
 
 test('the native partial-report copy edit can refresh its exact review preview and keeps scope and pins',{
  skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,

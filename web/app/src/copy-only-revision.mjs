@@ -9,7 +9,7 @@ export function preservesCopyOnlyPage(previous,updated,blockId,itemId){
  if(delta.internalNotes?.some(n=>!(before.internalNotes??[]).includes(n)))return false
  const target=before.items?.find(i=>i.id===itemId),next=delta.items?.[0]
  if(!target||delta.items?.length!==1||next?.id!==itemId)return false
- return same(immutable(target),immutable(next))&&preservesCopyOnlyQuantities(target,next)
+ return same(immutable(target),immutable(next))&&preservesCopyOnlyQuantities(target,next)&&preservesCopyOnlyQualifications(target,next)
 }
 
 // A copy edit must preserve the association of number, unit, subject, time and
@@ -42,4 +42,27 @@ const sortedClaims=value=>value.flatMap(claims).sort()
 export function preservesCopyOnlyQuantities(before,after){
  return same(sortedClaims([before.title]),sortedClaims([after.title]))&&
   same(sortedClaims([...(before.paragraphs??[]),...(before.points??[])]),sortedClaims([...(after.paragraphs??[]),...(after.points??[])]))
+}
+
+// Binding and uncertainty statements carry meaning on their own, even without
+// a quantity or a changed citation. A copy-only action has no mandate to
+// reinterpret such text. Substantive revisions should use the review path.
+const qualification=/(?:不得|禁止|不允许|不能|不宜|严禁|须经|批准|批复|许可|准入|已获|获准|免于|无需|符合|合规|合法|不符|具备.{0,6}条件|不具备|可建设|可开发|权属|红线|用地边界|适用|仅限|仅供|待核|待验证|待确认|未核实|尚未|未经|不能据此|以此为准|证据不足|不代表|不作为|尚无|并非|不属于|假设|以.{1,30}为前提)|\b(?:must\s+not|may\s+not|prohibited|approved?|permitted?|complies|ineligible|verify|unverified|not\s+verified|subject\s+to|legally|ownership|redline|authori[sz]\w*|not\s+establish\w*)\b/iu
+const qualifierText=value=>format(value).replace(/[。！？!?；;]$/u,'').trim()
+function qualifiedBlocks(items){
+ const blocks=items.map(qualifierText)
+ const selected=new Set()
+ for(const [i,text] of blocks.entries()){
+  if(!qualification.test(text))continue
+  selected.add(i)
+  // A short qualification can describe the preceding statement rather than
+  // naming its subject. Retain that association across a paragraph break.
+  if(i>0&&/^(?:(?:此|该|本|上述|前述|以上|其|据此|因此|但)|(?:不得|不可|不能|不应)|(?:this|that|these|those|however)\b)/iu.test(text))selected.add(i-1)
+ }
+ return blocks.filter((_,i)=>selected.has(i))
+}
+export function preservesCopyOnlyQualifications(before,after){
+ return same(qualifiedBlocks([before.title??'']),qualifiedBlocks([after.title??'']))&&
+  same(qualifiedBlocks(before.paragraphs??[]),qualifiedBlocks(after.paragraphs??[]))&&
+  same(qualifiedBlocks(before.points??[]),qualifiedBlocks(after.points??[]))
 }

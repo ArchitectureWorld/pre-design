@@ -5,7 +5,7 @@ import {deriveStrictCopyPreview as derive,rebindStrictCopyPages as rebind,preser
 const uuid=i=>'00000000-0000-4000-8000-'+String(i).padStart(12,'0')
 const scope='f'.repeat(64),p=uuid(1),old=uuid(2),next=uuid(3),root=uuid(4),writer=uuid(5),baseWriter=uuid(6),visual=uuid(7)
 const oldItem={id:'b-item-1',title:'Before',paragraphs:['Before'],points:['Confirmed'],table:{columns:['A','B'],rows:[['5','Unknown']]},presentation:{layout:'table'},evidenceIndexes:[0]}
-const newItem={...oldItem,title:'After',paragraphs:['Not established']}
+const newItem={...oldItem,title:'After',paragraphs:['Updated wording']}
 const row={projectId:p,jobKind:'workflow',jobStatus:'completed'}
 const basic={formatVersion:2,outlineVersion:3,inputHash:scope,evidence:[{type:'original'}]}
 const prior={...row,id:old,version:2,jobId:baseWriter,document:{...basic,id:old,version:2,jobId:baseWriter,sourceOnlyResearchJobId:root,research:{jobId:root,reviewStatus:'approved',findings:[{f:'F'}]},blocks:[{id:'b',items:[oldItem]},{id:'c',items:[]} ]}}
@@ -29,6 +29,7 @@ for(const [name,change] of [
  ['different source project',s=>s.research.projectId=uuid(9)],
  ['wrong frozen job',s=>s.frozen.taskInstructionSourceId='job:'+uuid(9)],
  ['external research',s=>s.research.payload.publicResearch=true],
+ ['new assertion of approval',s=>s.current.document.blocks[0].items[0].paragraphs=['Planning permission is approved.']],
  ['changed evidence',s=>s.current.document.evidence.push({new:'value'})],
  ['one altered table cell',s=>s.current.document.blocks[0].items[0].table.rows[0][0]=0],
  ['one unrelated block',s=>s.current.document.blocks[1].title='Changed'],

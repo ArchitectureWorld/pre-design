@@ -1,3 +1,9 @@
+## 2026-12-07: Preserve qualifications during copy-only revisions
+
+Copy-only editing now guards standalone approval, uncertainty, rights and scope statements as well as numbers. The protected text and any nearby referenced predicate must remain consistent; actual changes about authority or evidence use the reviewed revision path. This is a conservative guard for recognized statements, not a general test of semantic equivalence.
+
+A disposable native save/preview regression verified that the earlier baseline could render an inverted qualification. After the fix the incorrect text does not save or render; a normal title edit still refreshes the partial preview. Combined local suite: 108 passed, no skips. The fix was deployed to the 4320 trial without modifying historical previews. This source change does not assert completion of the production-project deliverable, and contains no project artifacts.
+
 ## 2026-12-07: Outcome trial branch, cold-start research and report integrity
 
 This checkpoint belongs to the existing outcome-report trial branch; it does not merge into main. The normal research path is unchanged. An explicit pilot allows registered, unchanged direct-source inventory sections to start without unrelated review dependencies. Quantitative, legal, implementation and comparative work still needs the required reviewed upstream results.

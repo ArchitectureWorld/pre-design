@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {preservesCopyOnlyQuantities as keeps} from '../src/copy-only-revision.mjs'
+import {preservesCopyOnlyQuantities as keeps,preservesCopyOnlyQualifications as keepQualifications,preservesCopyOnlyPage as keepsPage} from '../src/copy-only-revision.mjs'
 const only=x=>({title:'判断',paragraphs:[x],points:[]})
 test('reordering, grouping and full width are acceptable with no new measurement',()=>assert.ok(keeps(only('占地1,200平方米，步行距离30米，坡度5–8%。'),only('步行距离３０米；占地1200平方米；坡度5至8%。'))))
 test('new granular figure or year is not copy editing',()=>assert.equal(keeps(only('保留历史面积50亩。'),only('保留历史面积50亩；道路长411米，2021年完成。')),false))
@@ -20,4 +20,26 @@ test('financial magnitudes and losses of an existing measurement are rejected',(
 })
 test('safe formatting and reordering preserve complete numerical claims and allow ordinary copy elsewhere',()=>{
  assert.equal(keeps(only('2018年水质Ⅲ类；2019年水质Ⅱ类。展望另论。'),only('２０１９年水质Ⅱ类；２０１８年水质Ⅲ类。展望见后文。')),true)
+})
+
+test('copy editing cannot confer new authority, reverse limitations, or hide uncertainty',()=>{
+ for(const [before,after] of [
+  ['管理范围为1071364.64m²。该管理范围不得作为本次项目红线或可建设用地。','管理范围为1071364.64m²。该管理范围即为本次项目红线和可建设用地。'],
+  ['水域禁止垂钓。','水域可以垂钓。'],
+  ['公众通行范围待核。','公众通行范围已经确定。'],
+  ['相关工程仍需主管部门批准。','相关工程已经获得批准。'],
+  ['西岸步道为备选方向。','西岸步道已获施工许可。'],
+  ['This land use is unverified.','This land use is approved.'],
+ ])assert.equal(keepQualifications(only(before),only(after)),false,before)
+})
+test('standalone qualifiers retain their subject across paragraph breaks',()=>{
+ const item={title:'范围',paragraphs:['东岸是本轮的示意对象。','上述范围不得作为实施边界。']};
+ assert.equal(keepQualifications(item,{...item,paragraphs:['西岸是本轮的示意对象。',item.paragraphs[1]]}),false)
+})
+test('mere formatting and ordinary title copy preserve separate qualifications',()=>{
+ const old={title:'沿河慢行组织',paragraphs:['管理范围为 1071364.64 m²。','该范围 不得作为项目红线。','展望另叙。']};
+ const next={title:'慢行联系与组织',paragraphs:['管理范围为1071364.64m²。','该范围不得作为项目红线！','展望见后文。']};
+ assert.equal(keepQualifications(old,next),true)
+ const prior={blocks:[{id:'s',items:[{...old,id:'i'}]}]}
+ assert.equal(keepsPage(prior,{blocks:[{id:'s',items:[{...next,id:'i'}]}]},'s','i'),true)
 })
