@@ -74,7 +74,7 @@ import {makeCopyPlan,applyCopyPlan} from './source-only-copy.mjs'
 import {scopedEditorialPlan,applyScopedEditorial} from './source-only-editorial.mjs'
 import {planSourceOnlyMediaCheck} from './source-only-media-preflight.mjs'
 import {createWorkflowVisualMedia} from './workflow-visual-media.mjs'
-import {stoppedReviewSource} from './section-recovery-source.mjs'
+import {stoppedReviewSource,deadlineReviewSource} from './section-recovery-source.mjs'
 import {readFrozenReviewFrame,proveFrozenReviewArchive} from './frozen-checkpoint-review.mjs'
 import {workflowStructureReceipt,workflowFingerprint,workflowTargets} from './workflow-contract.mjs'
 import {verifyAnnotationTarget} from './annotation-target.mjs'
@@ -1504,7 +1504,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               !!body.policyResearch||(body.publicEvidence??[]).length))
             throw fail(409,'续跑仅可使用已冻结的项目原件。')
           if(body.retryScopeFormatTask&&body.generatePresentation!==true)throw fail(409,'范围复核补审只能承接同一图文流程。')
-          const abortedReview=body.retryAbortedReviewAttempt?await stoppedReviewSource(db,p.id,body.recoverSectionRunJobId,body.retryAbortedReviewAttempt):null
+          const readStoppedReview=body.deadlineReviewRetry===true?deadlineReviewSource:stoppedReviewSource
+          const abortedReview=body.retryAbortedReviewAttempt?await readStoppedReview(db,p.id,body.recoverSectionRunJobId,body.retryAbortedReviewAttempt):null
           if(body.retryAbortedReviewAttempt&&(!abortedReview||body.acknowledgePriorUsageUncertain!==true||
              abortedReview.policySnapshot?.revision!==(await platform.getPolicy()).revision))
             throw fail(409,'原审核未明确中止、候选或模型策略已变更，或尚未确认前次用量未知。')
@@ -1557,7 +1558,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           body.sectionRecovery={...(scopeFormat?{scopeFormatRetry:{...scopeFormat.binding,authorizedBy:req.user.id}}:{}),...(source.archiveIdentityReplay?{archiveIdentityReplay:{...source.archiveIdentityReplay,authorizedBy:req.user.id}}:{}),...(source.binding?{outputLimitReview:{...source.binding,authorizedBy:req.user.id}}:{}),...(source.publicEvidenceRetry?{publicEvidenceRetry:{...source.publicEvidenceRetry,authorizedBy:req.user.id}}:{}),...(source.restoredIndependentReview?{restoredIndependentReview:{...source.restoredIndependentReview,authorizedBy:req.user.id}}:{}),...(source.savedTechnicalReview?{savedTechnicalReview:{...source.savedTechnicalReview,authorizedBy:req.user.id}}:{}),...(source.archivedResearchEnvelope?{archivedResearchEnvelope:{...source.archivedResearchEnvelope,authorizedBy:req.user.id}}:{}),...(source.technicalReviewRetry?{technicalReviewRetry:{...source.technicalReviewRetry,authorizedBy:req.user.id}}:{}),...(source.archivedReviewEnvelope?{archivedReviewEnvelope:{...source.archivedReviewEnvelope,authorizedBy:req.user.id}}:{}),...(source.reportArchiveJobId?{reportArchiveJobId:source.reportArchiveJobId,reportEditingSources:source.reportEditingSources}:{}),...(newReview?{newReview}:{}),...(body.sectionConfirmation?{confirmedTask:body.sectionConfirmation.taskId,confirmedBy:req.user.id,previousScopes:prior.scopedResearch??null}:{}),...(source.scopedAnswer?{scopedAnswer:source.scopedAnswer}:{}),...(body.resumeStoppedAttempt?{stopped:{...await workers.stoppedSectionProof(p,body.resumeStoppedAttempt),taskId:source.taskId,authorizedBy:req.user.id}}:{}),...(body.recheckScope?{recheckTask:body.recheckScope.taskId,previousScopes:prior.scopedResearch??null}:{}),jobId:source.id,contractHash:prior.sectionContractHash,...(body.authorizeReviewRevision?
             {authorizedReviewRevision:{...source.authorizedReviewRevision,authorizedBy:req.user.id}}:{})}
           if(abortedReview){
-            body.sectionRecovery.stoppedReview={...abortedReviewProof,candidateId:abortedReview.candidateId,reviewCount:abortedReview.reviewCount,authorizedBy:req.user.id}
+            body.sectionRecovery.stoppedReview={...abortedReviewProof,candidateId:abortedReview.candidateId,reviewCount:abortedReview.reviewCount,authorizedBy:req.user.id,...(body.deadlineReviewRetry===true?{mode:'deadline-once'}:{})}
             sourcePolicy=abortedReview.policySnapshot
           }
           sectionSourceRevision=Number(source.revision)
@@ -1833,6 +1834,12 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     const body=base.extend({outlineVersion:z.number().int().positive(),recoverSectionRunJobId:idSchema,
       retryAbortedReviewAttempt:idSchema,acknowledgePriorUsageUncertain:z.literal(true)}).strict().parse(req.body)
     return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionResearchOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
+  })
+  app.post('/api/projects/:id/workflow/review-after-deadline',req=>{
+    requireAdmin(req)
+    const body=base.extend({outlineVersion:z.number().int().positive(),recoverSectionRunJobId:idSchema,
+      retryAbortedReviewAttempt:idSchema,acknowledgePriorUsageUncertain:z.literal(true)}).strict().parse(req.body)
+    return enqueue(req,'workflow',{...body,deadlineReviewRetry:true,projectSourceOnly:true,sectionResearchOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/site-design',req=>enqueue(req,'workflow',
     base.extend({baseDraftId:idSchema,outlineVersion:z.number().int().positive(),sitePoints:siteDesignPoints,reuseSiteScript:z.literal(true).optional(),resumeSiteJobId:idSchema.optional()}).parse(req.body)))

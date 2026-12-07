@@ -1,3 +1,7 @@
+## 2026-12-07: First-review deadline receipts can qualify for a single explicit retry
+
+A separate administrator-only recovery endpoint recognizes a first deadline-aborted independent review, not an adverse decision or repeated timeout. It binds the same project, policy, candidate and signed archive with no verdict, requires explicit acknowledgement that earlier billing may be unknown, and keeps all unrelated checkpoint states unchanged. The old cancellation path is unchanged. A real read-only source qualified; unrelated attempts and projects did not. Copy and admission fixtures passed with no real calls. Deployment itself never launches a retry.
+
 ## 2026-12-07: Index bounded large project-original photos for source-only figures
 
 The binary upload path now verifies supported original rasters up to 32 MiB through the ordinary full decode, single-frame, dimension and 40-million-pixel limits. Larger validations are serialized and bounded; overload returns a retryable error rather than silently misclassifying an eligible image. Existing records and source hashes are unchanged. Real source preflight decoded a 21,053,110-byte JPEG and made it figure-eligible without changing the file; this is not geo-registration, factual image interpretation, or approval to add a figure to a released deck.

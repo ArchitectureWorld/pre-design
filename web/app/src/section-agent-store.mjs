@@ -22,7 +22,7 @@ import {scopeRecheckSource,scopedAnswerSource,reconciledScopeFinding} from './se
 import {readFrozenReviewFrame} from './frozen-checkpoint-review.mjs'
 import {sectionCheckpointStatesSql,listSectionAncestorRecoveries,listSectionRecoveryTargets,maxSectionRoleAttempts} from './section-research-lineage.mjs'
 import {listFinalGroundingArchives,matchesGroundingArchiveProof,groundingRoleLimit,unusedGroundingPairs} from './section-final-grounding-source.mjs'
-import {authorizedSectionReviewRevisionSource,authorizedReviewReplaySources,unstartedReviewRevisions,stoppedResearchSource,stoppedReviewSource,incompleteReviewSource} from './section-recovery-source.mjs'
+import {authorizedSectionReviewRevisionSource,authorizedReviewReplaySources,unstartedReviewRevisions,stoppedResearchSource,stoppedReviewSource,deadlineReviewSource,incompleteReviewSource} from './section-recovery-source.mjs'
 import { randomUUID } from 'node:crypto'
 import {agentHasCapacity,countProjectAgents,lockProjectAgents,projectAgentSlotSchema} from './project-agent-capacity.mjs'
 import {agentActivitySchema,assignAgentInstance,finishAgentActivity,updateAgentStage} from './agent-activity.mjs'
@@ -959,10 +959,13 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
         }
         const stoppedReview=parent.payload?.sectionRecovery?.stoppedReview
         if(stoppedReview){
-          const frozen=await stoppedReviewSource(c,projectId,resumeFromJobId,parent.payload.retryAbortedReviewAttempt)
+          const deadline=parent.payload.deadlineReviewRetry===true
+          const readStoppedReview=deadline?deadlineReviewSource:stoppedReviewSource
+          const frozen=await readStoppedReview(c,projectId,resumeFromJobId,parent.payload.retryAbortedReviewAttempt)
           if(!frozen||parent.payload.acknowledgePriorUsageUncertain!==true||stoppedReview.projectId!==projectId||
             stoppedReview.attemptId!==frozen.attemptId||stoppedReview.taskId!==frozen.taskId||stoppedReview.candidateId!==frozen.candidateId||
-            stoppedReview.candidateHash!==frozen.candidateHash||stoppedReview.reviewCount!==MAX_ROLE_ATTEMPTS-1||
+            stoppedReview.candidateHash!==frozen.candidateHash||stoppedReview.reviewCount!==frozen.reviewCount||
+            (deadline?stoppedReview.mode!=='deadline-once'||stoppedReview.reviewCount!==1:stoppedReview.mode!==undefined||stoppedReview.reviewCount!==MAX_ROLE_ATTEMPTS-1)||
             stoppedReview.outcome!=='aborted_without_verdict'||stoppedReview.accounting!=='uncertain'||!validGroundingHash(stoppedReview.archiveHash)||
             !validGroundingHash(stoppedReview.promptHash)||!stoppedReview.authorizedBy)
               throw error('RESUME_MISMATCH','已中止审核的原候选、最后机会或回执已改变。')
