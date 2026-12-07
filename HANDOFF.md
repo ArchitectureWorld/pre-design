@@ -1,3 +1,10 @@
+## 2026-12-07 单页项目原图复核
+
+- 将已审页面的原图复核与整稿写作解耦。先核对当前项目、资料、审核卡、草稿、预览、版式和图片原始摘要，再用现有 DSH 视觉角色执行。仅管理员可发起；同一输入最多调用一次，超时或不明确时不会自动重复。
+- 复核通过并形成服务端回执后，沿用原生预览事务和浏览器校验，仅允许目标页改图及排版。正文、证据、编号、非目标页保持原样；验证未通过则保留原预览。旧式未应用原生版式的整套预览不迁移以免改变其它页面。
+- 合并当前服务中已有的原图匹配提示词约束。隔离 PostgreSQL、正常接口和 Chromium 共 25 项通过；图像语义依旧要在实际项目验证，纯测试不计入实案。新独立复核入口尚未部署到 4320。
+- 部署前确认项目及服务没有运行任务，保留当前代码、已保存预览和数据库；部署后复核服务健康、检查既有项目结果不变，再在配置的 DSH 设备上试验一次。不得把演示图或识别成功标志当作已进入交付件。
+
 ## 2026-12-07: Verified project photo in a default layout
 
 If a single verified project raster resolves after a page was first compiled using the default legacy image-left slot, use its real dimensions to choose the existing proportion-aware scene layout. Do not change manually selected layouts, unverifiable images, source metadata, captions, text, data tables or the approval scope. Real browser fit and source checks remain mandatory.

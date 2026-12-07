@@ -25,6 +25,15 @@ test('one relevant verified project image lands on the exact reviewed page witho
  assert.equal(matched.receipt.sourceHash,sha256)
  assert.equal(plan.raw.blocks[0].items[0].figure,undefined)
 })
+test('photo matching prompt specifies the same literal visual anchor accepted by validation',()=>{
+ const {plan}=fixture()
+ const prompt=originalPhotoMatchPrompt(plan)
+ assert.match(prompt,/3–24/)
+ assert.match(prompt,/不含空格/)
+ assert.match(prompt,/observed.*逐字.*anchor/)
+ assert.match(prompt,/整句/)
+})
+
 test('reject no match, wrong asset, stale page, made-up anchor and unsupported source claims',()=>{
  const {plan,answer}=fixture()
  assert.equal(applyOriginalPhotoMatch(plan,'{"outcome":"not-relevant"}'),null)

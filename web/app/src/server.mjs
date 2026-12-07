@@ -23,6 +23,10 @@ import {proveRequestedArchivedResearch} from './explicit-research-recovery-sourc
 import {readAgentActivity,recoverAgentActivity} from './agent-activity.mjs'
 import {readSiteDesign,siteDesignPoints} from './workflow-site-design.mjs'
 import {observeSitePlan,projectPhotoVisionInput} from './workflow-site-reference.mjs'
+import {applyPhotoOnlyPreview} from './source-only-photo-preview-proof.mjs'
+import {SOURCE_PHOTO_JOB,resolveSourcePhotoReview,runSourcePhotoReview} from './source-only-photo-preview-job.mjs'
+import {sourcePhotoPinnedInputs} from './source-only-photo-preview-inputs.mjs'
+import {PHOTO_REVIEW_RECEIPTS_DDL,sourcePhotoReceiptStore} from './source-only-photo-preview-receipts.mjs'
 import {prepareOriginalPhotoMatch,originalPhotoMatchPrompt,applyOriginalPhotoMatch} from './source-only-photo-match.mjs'
 import {fitOriginalPhotoCandidate} from './workflow-visual-store.mjs'
 import {caseFigureOptions} from './layout-library/presentation-image-sources.mjs'
@@ -227,6 +231,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   await db.query("UPDATE jobs SET progress=$1 WHERE status='interrupted' AND progress IS NULL",[taskProgress('interrupted')])
   const platform = await createPlatformStore(db, users)
   const outlines = await createOutlineStore(db,{checkPublishedInstructions:true})
+  await db.query(PHOTO_REVIEW_RECEIPTS_DDL)
+  const sourcePhotoReceipts=sourcePhotoReceiptStore(db)
   const layoutLibrary=await createLayoutLibrary(db)
   const layoutUploads=await createReferenceUploads(db,{root:join(root,'.layout-references')})
   const getDispatchLimits = async connection => (await platform.getPolicy(connection,true)).limits
@@ -564,6 +570,9 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       return {projectId:p.id,outline,draft}
     },
   })
+  const photoInputs=(p,c=db)=>target=>sourcePhotoPinnedInputs({
+    p,db,workflows,layoutLibrary,dossierStore:dossierIntegration.store,
+  })(target,c)
   async function reviewedDraftRow(projectId,id) {
     return id?(await query(
       'SELECT d.id,d.version,d.project_id AS "projectId",d.job_id AS "jobId",d.document,j.kind AS "jobKind",j.status AS "jobStatus",j.payload,j.result FROM workflow_drafts d JOIN jobs j ON j.project_id=d.project_id AND j.id=d.job_id WHERE d.id=$1 AND d.project_id=$2',
@@ -710,6 +719,32 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       try {
         controller.signal.throwIfAborted()
         activity.report({stage:'preparing'})
+        if(job.kind===SOURCE_PHOTO_JOB){
+          revision(p,job.payload.baseRevision)
+          await event(p.id,{type:'task-running',id:job.id})
+          activity.report({stage:'checking_presentation'})
+          const result=await runSourcePhotoReview({...job,status:'running',projectId:p.id,requestId:job.request_id,
+            policySnapshot:job.policy_snapshot},{
+            readPinnedInputs:photoInputs(p),...sourcePhotoReceipts,
+            readVerifiedImage:async(_target,asset,signal)=>{
+              signal?.throwIfAborted()
+              const [file]=await query('SELECT * FROM materials WHERE project_id=$1 AND id=$2',[p.id,asset.id])
+              if(!file||Number(file.bytes)!==asset.bytes||file.image?.width!==asset.width||file.image?.height!==asset.height)return null
+              return projectPhotoVisionInput(p,file,{id:asset.id,sha256:asset.sha256,filename:'已核验项目图像'})
+            },
+            runVision:input=>withAgent('layout',()=>workers.runLayoutReference({...input,
+              signal:AbortSignal.any([controller.signal,AbortSignal.timeout(120000)])})),
+            signal:controller.signal,
+          })
+          await activity.close()
+          const [finished]=await query(`UPDATE jobs SET status=CASE WHEN status='cancelling' THEN 'cancelled' ELSE 'completed' END,
+            result=CASE WHEN status='running' THEN $2::jsonb END,finished_at=now(),
+            progress=CASE WHEN status='running' THEN $3::jsonb ELSE $4::jsonb END
+            WHERE id=$1 AND status IN ('running','cancelling') RETURNING status`,
+            [job.id,{scopeHash:result.scopeHash,photoStatus:result.status,modelCalls:result.modelCalls},taskProgress('completed'),taskProgress('cancelled')])
+          if(finished)await event(p.id,{type:'task-'+finished.status,id:job.id}).catch(()=>{})
+          return
+        }
         if(job.kind==='workflow'&&job.payload.archivedCarry){
           const selector=job.payload.archivedCarry,old=await carriedArchiveSource(p,selector)
           const copy=selector.mode==='copy-only-envelope'
@@ -1700,7 +1735,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         sourcePolicy=source.policy_snapshot
       }
       const paid = kind !== 'confirm' && !body.restoreEditorialMediaJobId && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
-      const required = kind==='workflow'&&body.sectionAgents ? (body.sectionResearchOnly?['text','vision']:['parent','text','vision']) : kind === 'page-image-design'||kind==='workflow'&&body.sitePlan?.some(point=>point.references?.length&&!point.observation) ? ['parent','vision'] : kind === 'research' ? ['parent', 'text', 'web'] : kind === 'report' ? reportModelRoles(reportSelection) : ['parent']
+      const required = kind===SOURCE_PHOTO_JOB ? ['vision'] : kind==='workflow'&&body.sectionAgents ? (body.sectionResearchOnly?['text','vision']:['parent','text','vision']) : kind === 'page-image-design'||kind==='workflow'&&body.sitePlan?.some(point=>point.references?.length&&!point.observation) ? ['parent','vision'] : kind === 'research' ? ['parent', 'text', 'web'] : kind === 'report' ? reportModelRoles(reportSelection) : ['parent']
       const policy = paid ? await platform.snapshotPolicy(required) : sourcePolicy??null
       if((sourceOnlyGapRepair||body.sectionRecovery?.scopeFormatRetry||body.sectionRecovery?.archiveIdentityReplay||body.sectionRecovery?.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION||body.sectionRecovery?.frozenReview||body.sectionRecovery?.stoppedReview||body.sectionRecovery?.outputLimitReview||body.sectionRecovery?.technicalReviewRetry||body.continueUntouchedDependencies||body.sectionRecovery?.publicEvidenceRetry)&&!isDeepStrictEqual(policy,sourcePolicy))
         throw Object.assign(fail(409,'模型策略快照已变化，不可执行原候选的技术补审。'),{code:'SECTION_RECOVERY_POLICY'})
@@ -1743,7 +1778,16 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const notes = (await conn.query("SELECT * FROM annotations WHERE project_id=$1 AND id=ANY($2::uuid[]) AND status IN ('pending','failed','interrupted') ORDER BY id FOR UPDATE", [p.id, body.annotationIds])).rows
           if(hash(notes)!==hash(submittedNotes))throw fail(409,'批注已变化，请刷新后重新提交。')
         }
-        if(['chat','outline','workflow'].includes(kind))await dossierIntegration.store.lock(conn,p.id)
+        if(['chat','outline','workflow',SOURCE_PHOTO_JOB].includes(kind))await dossierIntegration.store.lock(conn,p.id)
+        if(kind===SOURCE_PHOTO_JOB){
+          requireAdmin(req)
+          if(typeof workers.runLayoutReference!=='function')throw fail(503,'原图复核服务暂不可用。')
+          if((await query("SELECT 1 FROM jobs WHERE project_id=$1 AND status IN ('queued','running','cancelling') LIMIT 1",[current.id],conn)).length)
+            throw fail(409,'当前项目还有任务执行中。')
+          const resolved=await resolveSourcePhotoReview({...body.selector,projectId:current.id},photoInputs(current,conn))
+          if(!resolved||resolved.requestId!==body.requestId)throw fail(409,'原图或预览已变化；原预览保留。')
+          body={...body,target:resolved.target,scopeHash:resolved.scopeHash,contractVersion:resolved.contractVersion}
+        }
         if(body.approvedSourceJobId){
           const [r]=await query(`SELECT j.payload,r.policy_revision,r.outline_version,r.status AS run_status,j.status AS job_status FROM pd_section_agent_runs r
             JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id WHERE r.job_id=$1 AND r.project_id=$2 AND r.owner_id=$3
@@ -2005,12 +2049,23 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       })
     })
   })
+  const originalPhotoSelector=z.object({draftId:idSchema,visualId:idSchema,pageId:z.string().min(1).max(150),materialId:idSchema}).strict()
+  app.post('/api/projects/:id/workflow/source-photo-preflight',async req=>{
+    requireAdmin(req)
+    const selector=originalPhotoSelector.parse(req.body),p=await project(req)
+    const result=await resolveSourcePhotoReview({...selector,projectId:p.id},photoInputs(p))
+    if(!result)throw fail(409,'没有与当前已审预览匹配的项目图像。')
+    return {requestId:result.requestId,scopeHash:result.scopeHash}
+  })
+  app.post('/api/projects/:id/workflow/source-photo-review',req=>
+    enqueue(req,SOURCE_PHOTO_JOB,base.extend({selector:originalPhotoSelector}).strict().parse(req.body)))
   app.post('/api/projects/:id/workflow/source-only-preview',async req=>{
     const pairMedia=z.object({sourceVisualId:idSchema,pageId:z.string().min(1).max(150),bindingRevision:z.number().int().nonnegative()}).strict()
     const compareCharts=z.object({sourceVisualId:idSchema,display:z.literal('range').optional(),unitAssumed:z.literal(true).optional(),pageIds:z.array(z.string().min(1).max(150)).min(1).max(8).refine(ids=>new Set(ids).size===ids.length),bindingRevision:z.number().int().nonnegative()}).strict().refine(opts=>!opts.unitAssumed||opts.display==='range','仅区间图可声明原表单位待核。')
     const focusFigures=z.object({sourceVisualId:idSchema,pageIds:z.array(z.string().min(1).max(150)).min(1).max(4).refine(ids=>new Set(ids).size===ids.length),bindingRevision:z.number().int().nonnegative()}).strict()
     const formalPair=z.object({sourceVisualId:idSchema,pageId:z.string().min(1).max(150),bindingRevision:z.number().int().nonnegative(),expectedItemDigest:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
-    const body=base.extend({draftId:idSchema,pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional(),copyRefresh:formalPair.extend({fitMeasuredClaim:z.literal(true).optional()}).optional()}).strict().refine(value=>[value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair,value.copyRefresh].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
+    const photoReview=z.object({sourceVisualId:idSchema,reviewJobId:idSchema,scopeHash:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
+    const body=base.extend({draftId:idSchema,photoReview:photoReview.optional(),pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional(),copyRefresh:formalPair.extend({fitMeasuredClaim:z.literal(true).optional()}).optional()}).strict().refine(value=>[value.photoReview,value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair,value.copyRefresh].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
     return serial(`enqueue:${p.id}`,async()=>{
       if((await query("SELECT id FROM jobs WHERE project_id=$1 AND status IN ('queued','running','cancelling') LIMIT 1",[p.id])).length)
         throw Object.assign(fail(409,'项目任务正在执行，请结束后预览。'),{code:'WORKFLOW_BUSY'})
@@ -2019,7 +2074,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         const getReviewedDraft=id=>reviewedDraftRow(p.id,id)
         const draft=await getReviewedDraft(body.draftId)
         if(!draft)throw fail(404,'找不到此项目的初稿。')
-        const revisionSource=body.pairMedia??body.compareCharts??body.focusFigures??body.formalPair
+        const revisionSource=body.photoReview??body.pairMedia??body.compareCharts??body.focusFigures??body.formalPair
+        if(body.photoReview)requireAdmin(req)
         let derivedSource
         if(body.copyRefresh){
           const prior=await getReviewedDraft(draft.document.sourceDraftId)
@@ -2042,7 +2098,18 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const {sourceJobId,draftId}=derivedSource.copyEnvelopeProof
           await dossierIntegration.store.assertLayoutSourceCurrent(fresh,sourceJobId,db,{copyEnvelope:true,copyEnvelopeHeadId:draftId})
         }else await dossierIntegration.store.assertLayoutSourceCurrent(fresh,derivedSource?.archiveJobId??draft.jobId)
-        const result=await workflows.generateProjectSourcePreview(fresh,{...body,...(revisionSource?{baseVisualId:revisionSource.sourceVisualId}:{})},derivedSource)
+        const providePhoto=body.photoReview?async conn=>{
+          const {reviewJobId,scopeHash}=body.photoReview
+          const [job]=await query(`SELECT payload FROM jobs WHERE id=$1 AND project_id=$2 AND kind=$3 AND status='completed'`,[reviewJobId,p.id,SOURCE_PHOTO_JOB],conn)
+          const target=job?.payload.target
+          if(!target||target.draftId!==body.draftId||target.visualId!==body.photoReview.sourceVisualId)return null
+          const prepared=await resolveSourcePhotoReview(target,photoInputs(fresh,conn))
+          if(!prepared||prepared.scopeHash!==scopeHash)return null
+          const receipt=await sourcePhotoReceipts.readCompleted({id:reviewJobId,projectId:fresh.id,scopeHash},conn)
+          const change=applyPhotoOnlyPreview(prepared.plan,receipt)
+          return change?{change,bindingProof:prepared.plan.bindingProof}:null
+        }:undefined
+        const result=await workflows.generateProjectSourcePreview(fresh,{...body,...(revisionSource?{baseVisualId:revisionSource.sourceVisualId}:{})},derivedSource,providePhoto)
         await event(p.id,{type:'workflow-visuals',draftId:body.draftId})
         return result
       })

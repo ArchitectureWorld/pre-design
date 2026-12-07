@@ -68,11 +68,12 @@ async function fixture(t,{withPhoto=false,asAdmin=false,withSecondPage=false}={}
    assert.equal(withPhoto,true)
    const {images,prompt,modelRole}=options
    trace.photoCalls=(trace.photoCalls??0)+1
+   if(trace.photoAbstain)return {response:'{"outcome":"not-relevant"}'}
    assert.equal(modelRole,'vision');assert.equal(images.length,1)
    assert.equal(images[0].mimeType,'image/jpeg')
    assert.equal((await sharp(Buffer.from(images[0].data,'base64')).metadata()).width,120)
    const input=JSON.parse(prompt.split('\n').at(-1))
-   assert.equal(input.pages.length,withSecondPage?2:1);assert.equal(input.photos.length,1)
+   assert.equal(input.pages.length,withSecondPage&&!trace.singlePhotoReview?2:1);assert.equal(input.photos.length,1)
    assert.equal(images[0].fileId,input.photos[0].materialId)
    return {response:JSON.stringify({outcome:'depicts-page-object',materialId:images[0].fileId,assetHash:images[0].sha256,
     pageKey:input.pages[0].pageKey,anchor:'北侧入口',observed:'识别出北侧入口与街道路面。'})}
@@ -82,7 +83,13 @@ async function fixture(t,{withPhoto=false,asAdmin=false,withSecondPage=false}={}
  t.after(async()=>{try{await app?.close()}finally{await env.close();await rm(root,{recursive:true,force:true})}})
  app=await createApp({db,workers,projectsRoot:root,users:[admin,owner],verifyLayoutPages:async(pages,options)=>{
   // Real renderer is used. Browser geometry is covered separately by the Chromium suite.
-  trace.qa.push({pages,options});return {testOnly:true}
+  trace.qa.push({pages,options})
+  if(trace.chromiumPhotoPreview){
+   const {verifyPages}=await import('../src/layout-library/validation.mjs')
+   trace.realBrowserQa=await verifyPages(pages,options)
+   return trace.realBrowserQa
+  }
+  return {testOnly:true}
  }})
  const request=(method,url,payload,user=asAdmin?admin:owner)=>app.inject({method,url,headers:{authorization:'Bearer '+user.token},...(payload?{payload}:{})})
  const policy=(await request('GET','/api/admin/models',null,admin)).json()
@@ -484,4 +491,71 @@ test('successive native partial-report edits across two pages preserve previews 
  const retained=await f.state()
  assert.equal(retained.workflow.current.id,draft.id)
  assert.equal(retained.workflow.visuals.current.id,preview.id)
+})
+
+test('PostgreSQL selected original-photo review is idempotent, preserves vetted copy and publishes using only durable receipt',{
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t,{asAdmin:true,withPhoto:true,withSecondPage:true})
+ const route=f.base+'/workflow/',frame={baseRevision:0,outlineVersion:1},post=(where,data,user)=>f.request('POST',route+where,data,user)
+ const start=await post('section-research',{...frame,requestId:randomUUID(),projectSourceOnly:true})
+ assert.equal(start.statusCode,200,start.body);await f.app.waitForJobs()
+ f.trace.photoAbstain=true
+ f.setWriting(()=>{
+  const staged=photoWriting(true),item=staged.blocks[0].items[1]
+  item.table={columns:['条件','现状'],rows:[['北侧入口','衔接既有街道。']]}
+  return staged
+ })
+ const write=await post('source-only-draft',{...frame,requestId:randomUUID(),approvedSourceJobId:start.json().id,allowStageDraft:true})
+ assert.equal(write.statusCode,200,write.body);await f.app.waitForJobs()
+ const draft=(await f.state()).workflow.current
+ assert.equal(draft.research.reviewStatus,'approved')
+ const v=await post('source-only-preview',{requestId:randomUUID(),baseRevision:0,draftId:draft.id})
+ assert.equal(v.statusCode,200,v.body)
+ const before=(await f.state()).workflow.visuals.current
+ assert.equal(before.pages.length,2)
+ assert.equal(before.pages[0].item.figure,undefined)
+ const selector={draftId:draft.id,visualId:before.id,pageId:before.pages[0].id,materialId:f.photoId}
+ const forbidden=await post('source-photo-preflight',selector,f.owner)
+ assert.equal(forbidden.statusCode,403)
+ const foreign=await post('source-photo-preflight',{...selector,materialId:randomUUID()})
+ assert.equal(foreign.statusCode,409)
+ const preflight=await post('source-photo-preflight',selector)
+ assert.equal(preflight.statusCode,200,preflight.body)
+ const {requestId,scopeHash}=preflight.json(),reviewBody={requestId,baseRevision:0,selector}
+ f.trace.photoAbstain=false
+ f.trace.singlePhotoReview=true
+ const calls=f.trace.photoCalls??0,writes=f.trace.writing.length
+ const refused=await post('source-photo-review',{...reviewBody,requestId:randomUUID()})
+ assert.equal(refused.statusCode,409)
+ assert.equal(f.trace.photoCalls,calls)
+ const [first,repeat]=await Promise.all([post('source-photo-review',reviewBody),post('source-photo-review',reviewBody)])
+ assert.equal(first.statusCode,200,first.body);assert.equal(repeat.statusCode,200,repeat.body)
+ assert.equal(repeat.json().id,first.json().id)
+ await f.app.waitForJobs()
+ const review=(await f.state()).jobs.find(job=>job.id===first.json().id)
+ assert.equal(review.status,'completed',JSON.stringify(review))
+ assert.equal(review.result.photoStatus,'matched')
+ assert.equal(review.result.response,undefined)
+ assert.equal(f.trace.photoCalls,calls+1)
+ const photoReview={sourceVisualId:before.id,reviewJobId:review.id,scopeHash}
+ const payload={requestId:randomUUID(),baseRevision:0,draftId:draft.id,photoReview}
+ const bad=await post('source-only-preview',{...payload,photoReview:{...photoReview,reviewJobId:randomUUID()}})
+ assert.equal(bad.statusCode,409);assert.equal((await f.state()).workflow.visuals.current.id,before.id)
+ f.trace.chromiumPhotoPreview=true
+ const revised=await post('source-only-preview',payload)
+ assert.equal(revised.statusCode,200,revised.body)
+ assert.ok(f.trace.realBrowserQa)
+ assert.deepEqual(f.trace.qa.at(-1).options.requiredVisualPageIds,[selector.pageId])
+ const after=(await f.state()).workflow.visuals.current
+ assert.notEqual(after.id,before.id);assert.equal(after.pages.length,2)
+ assert.deepEqual(after.pages[1],before.pages[1])
+ assert.deepEqual(after.pages[0].item.paragraphs,before.pages[0].item.paragraphs)
+ assert.deepEqual(after.pages[0].item.evidenceIndexes,before.pages[0].item.evidenceIndexes)
+ assert.equal(after.pages[0].item.figure.materialId,f.photoId)
+ assert.equal(after.pages[0].nativeAssets.images[0].provenance.materialId,f.photoId)
+ assert.equal(f.trace.writing.length,writes)
+ const same=await post('source-only-preview',payload)
+ assert.equal(same.statusCode,200,same.body)
+ assert.equal((await f.state()).workflow.visuals.current.id,after.id)
 })

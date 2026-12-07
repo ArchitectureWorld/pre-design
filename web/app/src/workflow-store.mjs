@@ -526,5 +526,5 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
    job,draft,previous,signal,report,beforeSave,assertCurrent,jobResult,reuseMediaOnly,resumePendingVisualMedia,
   })
  }
- return {current,layoutCheckpoint,prepare,prepareNoteBatch,prompt,checkWriting,assertCopyRoundtrip,save,review,approve,publishPresentation,generateVisuals:visuals.generate,generateProjectSourcePreview:(p,body,derivedSource)=>visuals.generate(p,body,{projectSourcePreview:true,derivedSource}),listArtifacts,readArtifact}
+ return {current,layoutCheckpoint,prepare,prepareNoteBatch,prompt,checkWriting,assertCopyRoundtrip,save,review,approve,publishPresentation,generateVisuals:visuals.generate,generateProjectSourcePreview:(p,body,derivedSource,providePhoto)=>visuals.generate(p,body,{projectSourcePreview:true,derivedSource,providePhoto}),listArtifacts,readArtifact}
 }

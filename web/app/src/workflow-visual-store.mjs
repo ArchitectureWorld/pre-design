@@ -1,3 +1,4 @@
+import {photoOnlyRenderPreservesContent} from './source-only-photo-preview-proof.mjs'
 import {rebindStrictCopyPages,preservesStrictCopyPreview,fitStrictCopyClaim} from './strict-copy-preview.mjs'
 import {pairedEvidenceLayout} from './paired-evidence-preview.mjs'
 import {reflowFormalDecision,isFormalDecisionLayoutOnly} from './formal-decision-preview.mjs'
@@ -77,7 +78,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
   return generatePages(p,body,options)
  }
 
- async function generatePages(p,body,{job,draft:pendingDraft,previous:sourceDraft,signal,report,beforeSave,assertCurrent,jobResult,reuseMediaOnly=false,resumePendingVisualMedia=false,projectSourcePreview=false,derivedSource}={}){
+ async function generatePages(p,body,{job,draft:pendingDraft,previous:sourceDraft,signal,report,beforeSave,assertCurrent,jobResult,reuseMediaOnly=false,resumePendingVisualMedia=false,projectSourcePreview=false,derivedSource,providePhoto}={}){
   const selected=job?.payload.imageEdits
   const pageId=selected?.length===1?'visual-page-'+selected[0].itemId:null
   const layoutTarget=pageId?{kind:'page',id:pageId,pageId,version:job.payload.sourceVisualId,title:selected[0].title}:undefined
@@ -116,7 +117,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    signal?.throwIfAborted()
    const previous=(await conn.query('SELECT * FROM workflow_visuals WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id])).rows[0]
    const source=hydrate(previous),isRevision=!!body.baseVisualId
-   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures&&!body.formalPair)throw workflowError('此稿已有排版，未创建重复预览。')
+   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures&&!body.formalPair&&!body.photoReview)throw workflowError('此稿已有排版，未创建重复预览。')
    if(job?.payload.sourceVisualId&&source?.id!==job.payload.sourceVisualId)throw workflowError('批注对应的汇报版本已更新，请重新定位。')
    const noteTargets=new Map(job?.payload.noteTargets?.map(target=>[target.blockId,target]))
    const untouched=new Map(),edited=new Map(),changedMasters=new Set(),oldDays=new Map()
@@ -134,7 +135,26 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(isRevision&&(!source||source.id!==body.baseVisualId||source.draftId!==draft.id))throw workflowError('成果或脚本版本已更新，请打开当前成果再修改。')
    if(!isRevision&&(body.pageIds||body.layout))throw workflowError('首次生成须使用整份脚本与统一版式。',400)
    let pages, bindingRevision=null,qa=null,observedBindingRevision,carry,keepExistingMedia=false,requiredVisualPageIds
-   if(body.copyRefresh){
+   let photoProof
+   if(body.photoReview){
+    if(!eligiblePreview||!isRevision||!layoutLibrary||!projectPhotos||!providePhoto)
+     throw workflowError('只可对当前已审项目预览补配项目原图。')
+    photoProof=await providePhoto(conn)
+    if(!photoProof)throw workflowError('没有与当前原图和页面版次一致的已审结果，原预览保留。')
+    const {change,bindingProof}=photoProof
+    const cfg=await layoutLibrary.bindings(p,conn)
+    if(cfg.revision!==bindingProof.expectedBindingRevision||source.layoutBindingRevision!==cfg.revision)
+     throw workflowError('排版配置已变动，原预览保留。')
+    const prior=source.pages.find(page=>page.id===change.targetPageId)
+    const [compiled]=await layoutLibrary.compilePages([{...prior,item:change.item}],cfg)
+    assertProjectSourceMedia([compiled],projectPhotos)
+    const [resolved]=await resolveLayoutAssets([compiled],p,conn,{signal})
+    const fitted=await fitOriginalPhotoCandidate(resolved)
+    pages=source.pages.map(page=>page.id===change.targetPageId?fitted:page)
+    bindingRevision=cfg.revision
+    requiredVisualPageIds=[change.targetPageId]
+    keepExistingMedia=true
+   }else if(body.copyRefresh){
     if(!eligiblePreview||isRevision||!layoutLibrary||!projectPhotos||!derivedSource?.copyOnlyProof||
        body.formalPair||body.focusFigures||body.compareCharts||body.pairMedia)
      throw workflowError('仅可对照原项目资料复核单页正文。')
@@ -369,6 +389,8 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(body.applyHierarchyNumbering&&numberedPages.every((page,i)=>page.hierarchyNumber===pages[i].hierarchyNumber&&page.hierarchyChapterNumber===pages[i].hierarchyChapterNumber))
     throw workflowError('当前成果已经采用统一编号。')
    pages=numberedPages
+   if(photoProof&&!photoOnlyRenderPreservesContent({previousPages:source.pages,nextPages:pages,...photoProof}))
+    throw workflowError('单页试排改变了受保护内容，原预览保留。')
    if(body.copyRefresh&&!preservesStrictCopyPreview(source,pages,derivedSource.copyOnlyProof,body.copyRefresh))
     throw workflowError('试排改变了原结构或非目标页，原预览保留。')
    if(body.formalPair&&!isFormalDecisionLayoutOnly(source.pages,pages,body.formalPair.pageId,packageDigest))
@@ -386,6 +408,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(bindingRevision!==null){
     await layout(async()=>{
      const qaOptions={signal,requiredVisualPageIds:requiredVisualPageIds?.filter(id=>{
+      if(body.photoReview)return true
       const item=pages.find(page=>page.id===id)?.item
       return !isTextLedPresentationPage(item)&&!isQualitativePresentationTable(item)
      })}
@@ -400,7 +423,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
        pages=fixed
        return
       }
-      if(body.formalPair)throw error
+      if(body.formalPair||body.photoReview)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
        const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions),splitMeasuredPreviewTables)
