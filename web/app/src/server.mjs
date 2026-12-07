@@ -1,3 +1,4 @@
+import {inheritedDeadlineReviewSource} from './inherited-deadline-review-source.mjs'
 import {proveGapReferentRecovery} from './gap-referent-recovery-source.mjs'
 import {frozenGapProjection,gapProjectionMode} from './gap-projection-source.mjs'
 import {carryPinnedSourcePhoto,quarantineNonDecisionArea} from './source-only-archive-publication.mjs'
@@ -1768,7 +1769,9 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             throw fail(409,'续跑仅可使用已冻结的项目原件。')
           if(body.retryScopeFormatTask&&body.generatePresentation!==true)throw fail(409,'范围复核补审只能承接同一图文流程。')
           const readStoppedReview=body.deadlineReviewRetry===true?deadlineReviewSource:stoppedReviewSource
-          const abortedReview=body.retryAbortedReviewAttempt?await readStoppedReview(db,p.id,body.recoverSectionRunJobId,body.retryAbortedReviewAttempt):null
+          const abortedReview=body.retryAbortedReviewAttempt?(
+            await readStoppedReview(db,p.id,body.recoverSectionRunJobId,body.retryAbortedReviewAttempt) ??
+            (body.deadlineReviewRetry===true?await inheritedDeadlineReviewSource(db,p.id,body.recoverSectionRunJobId,body.retryAbortedReviewAttempt):null)):null
           if(body.retryAbortedReviewAttempt&&(!abortedReview||body.acknowledgePriorUsageUncertain!==true||
              abortedReview.policySnapshot?.revision!==(await platform.getPolicy()).revision))
             throw fail(409,'原审核未明确中止、候选或模型策略已变更，或尚未确认前次用量未知。')
@@ -1844,7 +1847,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           body.sectionRecovery={...(scopeFormat?{scopeFormatRetry:{...scopeFormat.binding,authorizedBy:req.user.id}}:{}),...(source.archiveIdentityReplay?{archiveIdentityReplay:{...source.archiveIdentityReplay,authorizedBy:req.user.id}}:{}),...(source.binding?{outputLimitReview:{...source.binding,authorizedBy:req.user.id}}:{}),...(source.publicEvidenceRetry?{publicEvidenceRetry:{...source.publicEvidenceRetry,authorizedBy:req.user.id}}:{}),...(source.restoredIndependentReview?{restoredIndependentReview:{...source.restoredIndependentReview,authorizedBy:req.user.id}}:{}),...(source.savedTechnicalReview?{savedTechnicalReview:{...source.savedTechnicalReview,authorizedBy:req.user.id}}:{}),...(source.archivedResearchEnvelope?{archivedResearchEnvelope:{...source.archivedResearchEnvelope,authorizedBy:req.user.id}}:{}),...(source.technicalReviewRetry?{technicalReviewRetry:{...source.technicalReviewRetry,authorizedBy:req.user.id}}:{}),...(source.archivedReviewEnvelope?{archivedReviewEnvelope:{...source.archivedReviewEnvelope,authorizedBy:req.user.id}}:{}),...(source.reportArchiveJobId?{reportArchiveJobId:source.reportArchiveJobId,reportEditingSources:source.reportEditingSources}:{}),...(newReview?{newReview}:{}),...(source.closureFrontier?{closureFrontier:{...source.closureFrontier,authorizedBy:req.user.id}}:{}),...(body.sectionConfirmation?{confirmedTask:body.sectionConfirmation.taskId,confirmedBy:req.user.id,previousScopes:prior.scopedResearch??null}:{}),...(source.scopedAnswer?{scopedAnswer:source.scopedAnswer}:{}),...(body.resumeStoppedAttempt?{stopped:{...await workers.stoppedSectionProof(p,body.resumeStoppedAttempt),taskId:source.taskId,authorizedBy:req.user.id}}:{}),...(body.recheckScope?{recheckTask:body.recheckScope.taskId,previousScopes:prior.scopedResearch??null}:{}),jobId:source.id,contractHash:prior.sectionContractHash,...(body.authorizeReviewRevision?
             {authorizedReviewRevision:{...source.authorizedReviewRevision,authorizedBy:req.user.id}}:{})}
           if(abortedReview){
-            body.sectionRecovery.stoppedReview={...abortedReviewProof,candidateId:abortedReview.candidateId,reviewCount:abortedReview.reviewCount,authorizedBy:req.user.id,...(body.deadlineReviewRetry===true?{mode:'deadline-once'}:{})}
+            body.sectionRecovery.stoppedReview={...abortedReviewProof,candidateId:abortedReview.candidateId,reviewCount:abortedReview.reviewCount,authorizedBy:req.user.id,...(body.deadlineReviewRetry===true?{mode:'deadline-once'}:{}),...(abortedReview.inheritanceHash?{inheritanceHash:abortedReview.inheritanceHash,originId:abortedReview.originId}:{})}
             sourcePolicy=abortedReview.policySnapshot
           }
           sectionSourceRevision=Number(source.revision)

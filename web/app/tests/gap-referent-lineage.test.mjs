@@ -24,3 +24,13 @@ test('rejects cycles, silent paid edits, changed counts and wrong direction',()=
   const a=fixture();a[index][key]=v;assert.equal(bindGapReferentLineage(a,options),null,key)
  }
 })
+
+test('deadline inheritance accepts only one frozen timeout and untouched first candidate',()=>{
+ const opts={...options,deadline:true},a=fixture().map((x,i)=>({...x,reviewCount:1,researchCount:1,revision:0,reviewId:null,feedback:[],
+  blockReason:'uncertain',localTaskAttemptCount:i===0?0:2}))
+ assert.equal(bindGapReferentLineage(a,opts)?.ancestorId,'root')
+ for(const [i,key,v] of [[0,'reviewId','verdict'],[1,'localTaskAttemptCount',3],[0,'localTaskAttemptCount',1],[0,'feedback',['change']],[0,'reviewCount',2]]){
+  const mutated=structuredClone(a);mutated[i][key]=v
+  assert.equal(bindGapReferentLineage(mutated,opts),null,key)
+ }
+})

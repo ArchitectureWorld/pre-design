@@ -3,7 +3,7 @@ import {bindGapReferentLineage} from './gap-referent-lineage.mjs'
 // Read only project-scoped metadata and the selected card and review. No
 // network/model call; the dispatcher must separately prove both raw receipts
 // and the current dossier/revision at admission and transaction time.
-export async function readGapReferentLineage(db,{projectId,headId,taskId,successorId=null}){
+export async function readGapReferentLineage(db,{projectId,headId,taskId,successorId=null,deadline=false}){
  const {rows}=await db.query(`
  WITH RECURSIVE chain AS (
    SELECT r.*,ARRAY[r.job_id] visited,0 depth
@@ -45,5 +45,5 @@ export async function readGapReferentLineage(db,{projectId,headId,taskId,success
  JOIN pd_dossier_tasks d ON d.job_id=r.job_id AND d.project_id=r.project_id
  ORDER BY r.depth`,[projectId,headId,taskId,successorId])
  const coerced=rows.map(r=>({...r,sequence:BigInt(r.sequence)}))
- return bindGapReferentLineage(coerced,{projectId,headId,taskId,successorId})
+ return bindGapReferentLineage(coerced,{projectId,headId,taskId,successorId,deadline})
 }

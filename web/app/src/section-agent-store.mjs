@@ -1,3 +1,4 @@
+import {inheritedDeadlineReviewSource} from './inherited-deadline-review-source.mjs'
 import {gapReferentKind,lockedGapReferentRecovery} from './gap-referent-recovery-source.mjs'
 import {frozenGapProjection,gapProjectionMode} from './gap-projection-source.mjs'
 import {isScopedConflict,readScopedConflictCheckpoint} from './scoped-conflict-retry-source.mjs'
@@ -1042,8 +1043,11 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
         if(stoppedReview){
           const deadline=parent.payload.deadlineReviewRetry===true
           const readStoppedReview=deadline?deadlineReviewSource:stoppedReviewSource
-          const frozen=await readStoppedReview(c,projectId,resumeFromJobId,parent.payload.retryAbortedReviewAttempt)
+          const inherited=deadline&&!!stoppedReview.inheritanceHash
+          const frozen=inherited?await inheritedDeadlineReviewSource(c,projectId,resumeFromJobId,parent.payload.retryAbortedReviewAttempt,jobId):
+            await readStoppedReview(c,projectId,resumeFromJobId,parent.payload.retryAbortedReviewAttempt)
           if(!frozen||parent.payload.acknowledgePriorUsageUncertain!==true||stoppedReview.projectId!==projectId||
+            (inherited&&(stoppedReview.inheritanceHash!==frozen.inheritanceHash||stoppedReview.originId!==frozen.originId))||
             stoppedReview.attemptId!==frozen.attemptId||stoppedReview.taskId!==frozen.taskId||stoppedReview.candidateId!==frozen.candidateId||
             stoppedReview.candidateHash!==frozen.candidateHash||stoppedReview.reviewCount!==frozen.reviewCount||
             (deadline?stoppedReview.mode!=='deadline-once'||stoppedReview.reviewCount!==1:stoppedReview.mode!==undefined||stoppedReview.reviewCount!==MAX_ROLE_ATTEMPTS-1)||
@@ -1241,6 +1245,13 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
          AND paid_revision.task_id=t.task_id AND paid_revision.revision=t.revision AND paid_revision.role='research' AND paid_revision.state='failed'
         WHERE t.job_id=$1 AND t.task_id=$2`, [jobId,next.task_id])
       const role = roles[task.state], attemptId = randomUUID()
+      const inherited=run.continuation_payload?.sectionRecovery?.stoppedReview
+      if(inherited?.inheritanceHash){
+        const pinned=await inheritedDeadlineReviewSource(c,run.project_id,run.resume_from,inherited.attemptId,jobId)
+        if(!pinned||pinned.inheritanceHash!==inherited.inheritanceHash||role!=='review'||task.task_id!==pinned.taskId||
+           task.candidate_id!==pinned.candidateId||task.candidate?.candidateHash!==pinned.candidateHash||task.review_count!==1||task.research_count!==1)
+          throw error('RESUME_MISMATCH','原审核超时接续只能复审同一候选一次。')
+      }
       const fixedGap=run.continuation_payload?.sectionRecovery?.authorizedReviewRevision
       if(fixedGap?.projectionKind===gapReferentKind){
         const proof=await lockedGapReferentRecovery(c,run.project_id,run.resume_from,fixedGap.taskId,jobId,fixedGap)
@@ -1629,7 +1640,7 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
         if(receipt?.scope==='archived-research-envelope-replay')await c.query("UPDATE pd_section_agent_runs SET status='partial' WHERE job_id=$1 AND status='running'",[jobId])
         return
       } else {
-        const next = (run.archived_review||run.technical_review||run.saved_technical_review||run.output_limit_review||receipt?.archiveNormalization||[citationRepairMode,ARCHIVED_IDENTITY_REVISION].includes(task.authorized_review_revision?.mode))&&value.decision==='revise'?{state:'blocked',reason:'review'}:reviewerOutcome(value, task)
+        const next = (run.archived_review||run.technical_review||run.saved_technical_review||run.output_limit_review||receipt?.archiveNormalization||run.continuation_payload?.sectionRecovery?.stoppedReview?.inheritanceHash||[citationRepairMode,ARCHIVED_IDENTITY_REVISION].includes(task.authorized_review_revision?.mode))&&value.decision==='revise'?{state:'blocked',reason:'review'}:reviewerOutcome(value, task)
         const askScopeReview=!run.archived_review&&!run.technical_review&&!run.saved_technical_review&&!run.output_limit_review&&canReplayReview&&!task.authorized_review_revision&&next.reason==='scope_conflict'&&value.modelDecision==='pass'&&value.modelIssues?.length===0&&
           !task.scope_review_attempt_id&&task.review_count<MAX_ROLE_ATTEMPTS&&execution?.scope==='section-agent'&&
           execution.attemptId===attemptId&&execution.outcome==='completed'&&execution.sessionId&&

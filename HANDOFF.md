@@ -447,3 +447,7 @@ New native renders use a versioned cover rule that removes only narrowly recogni
 ### R33 one-shot independent review of an unbound gap reference
 
 A source-only 3/3 rejected section with exactly one independently signed, unsupported gap referent can project a candidate without new research. Verify the whole selected-task inheritance chain, exact source evidence and model policy, both canonical native archives, ordered declared fallback evidence, and the normalized independent opinion. The store rechecks unchanged evidence and never grants approval from the edit. Only the selected section may receive one actual new review. Mutated claims, receipts, extra scope, new unknowns and stale or reused jobs fail closed. The two existing previews remain immutable; deployment and native verdict are separate. Isolated PostgreSQL and focused regression tests: 52 passed.
+
+### R33 single first-timeout review through inherited checkpoints
+
+A timed-out first review may resume from the latest linked original-material checkpoint, only when the selected candidate and attempt counters were never touched by the intervening jobs, the confirmed inputs and policy are unchanged, and the DSH native archive has no answer. Recheck the entire lineage at admission and claim. Only one independent reviewer may see the unchanged candidate; revise/blocked is terminal for this operation. Prior usage stays unknown. Preserve other tasks and previous visualizations. 60 independent release regressions passed; the live review verdict is not a deployment claim.
