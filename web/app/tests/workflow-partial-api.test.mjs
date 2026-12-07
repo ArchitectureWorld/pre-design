@@ -860,3 +860,49 @@ test('a verified original-photo companion after a split table preserves every ar
  assert.equal(f.trace.qa.at(-1).options.requiredVisualPageIds[0],photo.id)
  assert.ok(f.trace.realBrowserQa)
 })
+
+test('retained chronology replays a single native copy repair with zero model calls or second request',{
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t,{asAdmin:true,withPhoto:true}),frame={baseRevision:0,outlineVersion:1}
+ const post=(step,body,user)=>f.request('POST',f.base+'/workflow/'+step,{...frame,...body},user)
+ const research=await post('section-research',{requestId:randomUUID(),projectSourceOnly:true})
+ assert.equal(research.statusCode,200,research.body); await f.app.waitForJobs()
+ const approvedSourceJobId=research.json().id,broken=photoWriting()
+ broken.editorial.subtitle='原件中的慢行联系与服务组织'
+ const item=broken.blocks[0].items[0]
+ item.timeline={events:[{label:'入口',description:'场地北侧入口衔接既有街道。'},{label:'边界',description:'现有管理范围不得作为本次项目红线。'}]}
+ item.presentation={layout:'composition',note:'按阅读顺序呈现入口与边界。'}
+ f.setWriting(()=>broken)
+ const initial=await post('source-only-draft',{requestId:randomUUID(),approvedSourceJobId,allowStageDraft:true})
+ assert.equal(initial.statusCode,200,initial.body);await f.app.waitForJobs()
+ const repairSourceDraftJobId=initial.json().id
+ assert.match((await f.state()).jobs.find(j=>j.id===repairSourceDraftJobId).error,/^图文交付检查退回 1 处。/u)
+ const patch={blocks:[],subtitle:'慢行联系与服务组织'}
+ f.trace.archiveById={[repairSourceDraftJobId]:broken}
+ f.setWriting(()=>patch)
+ const repair=await post('source-only-draft',{requestId:randomUUID(),approvedSourceJobId,repairSourceDraftJobId,allowStageDraft:true})
+ assert.equal(repair.statusCode,200,repair.body);await f.app.waitForJobs()
+ const retainedChronologyRepairJobId=repair.json().id
+ assert.equal((await f.state()).jobs.find(j=>j.id===retainedChronologyRepairJobId).error,
+  '此版只使用同一项目已核验图片与原生数据图，不执行外部取图或生图。')
+ f.trace.archiveById[retainedChronologyRepairJobId]=patch
+ const params={requestId:randomUUID(),approvedSourceJobId,repairSourceDraftJobId,retainedChronologyRepairJobId}
+ const before=f.trace.writing.length
+ assert.equal((await post('source-only-retained-chronology',params,f.owner)).statusCode,403)
+ assert.equal((await post('source-only-retained-chronology',{...params,retainedChronologyRepairJobId:randomUUID()})).statusCode,409)
+ const run=await post('source-only-retained-chronology',params)
+ assert.equal(run.statusCode,200,run.body);await f.app.waitForJobs()
+ const s=await f.state(),j=s.jobs.find(j=>j.id===run.json().id)
+ assert.equal(j.status,'partial',JSON.stringify(j))
+ assert.equal(j.result.modelCalls,0)
+ assert.equal(j.result.replayedFromJobId,retainedChronologyRepairJobId)
+ assert.equal(f.trace.writing.length,before)
+ assert.deepEqual(s.workflow.current.blocks[0].items[0].table.rows,item.timeline.events.map(({label,description})=>[label,description]))
+ assert.equal(s.workflow.current.blocks[0].items[0].timeline,undefined)
+ assert.equal(s.workflow.visuals.current,null)
+ assert.equal((await f.db.query('SELECT 1 FROM job_reservations WHERE job_id=$1',[j.id])).rowCount,0)
+ const same=await post('source-only-retained-chronology',params)
+ assert.equal(same.statusCode,200,same.body);assert.equal(same.json().id,j.id)
+ assert.equal((await post('source-only-retained-chronology',{...params,requestId:randomUUID()})).statusCode,409)
+})

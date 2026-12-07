@@ -1,0 +1,7 @@
+# Unpublished stage draft: bounded recovery of retained chronology tables
+
+The admin-only source-only retained chronology route can recover one previously rejected stage writer plus its single archived normal scoped copy repair. It binds project owner, source review, original writer, repair lineage, outline, unchanged dossier inputs, current and archived model policies, and the existing draft/revision. Archived source responses must not include web reads. No model invocation or reservation is allowed. Return the same receipt for the same request, never execute a second request against the same writer and repair.
+
+Convert only one to four rejected untouched composition-label-only timeline pages, using the existing native table representation without changing order, labels, event descriptions, or citations. The repair cannot target those retained blocks. Explicit composition, external media, missing citations, changed blocks or remaining violations reject. The normal full writer/media validators still apply; recovery saves at most an unpublished stage draft. Preview/publication is a separate operation. No client datasets, archives, or credentials are included here.
+
+Evidence: pure transformation checks and a disposable PostgreSQL HTTP fixture (including authorization, bad archive ID, exact table rows, zero reserved credits, duplicate request and attempted second run). This does not itself establish succeeded live recovery or render.
