@@ -275,7 +275,10 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
     ...block,items:block.items.map(bindExistingVisualAnchors),
    }))}
   }
-  const normalized=parseWorkflowResult(response,outline,blockId,{requireStructured:true,itemId,sectionPages,sourceOnlyEditorial:!!job.payload.approvedSourceJobId,requirePageVisuals:!!job.payload.generatePresentation,requireDeckVisualCoverage:!!job.payload.generatePresentation&&!blockId&&!itemId&&!noteTargets&&!sitePlan,requireReport:!!job.payload.reportSkillHash,allowAssumptions:!!job.payload.allowAssumptions,existingSectionText:previous?.blocks.find(b=>b.id===blockId)?.sectionText,noteTargets,previousBlocks:previous?.blocks,
+  const declaredStage=job.payload.publishPinned?.stagePreview===true&&job.payload.projectSourceOnly===true&&job.payload.allowStageDraft===true&&
+   !!job.payload.stageConditionGrant&&job.sectionHandoff?.completion==='partial'
+  const enforceVisualCoverage=!!job.payload.generatePresentation&&!declaredStage
+  const normalized=parseWorkflowResult(response,outline,blockId,{requireStructured:true,itemId,sectionPages,sourceOnlyEditorial:!!job.payload.approvedSourceJobId,requirePageVisuals:enforceVisualCoverage,requireDeckVisualCoverage:enforceVisualCoverage&&!blockId&&!itemId&&!noteTargets&&!sitePlan,requireReport:!!job.payload.reportSkillHash,allowAssumptions:!!job.payload.allowAssumptions,existingSectionText:previous?.blocks.find(b=>b.id===blockId)?.sectionText,noteTargets,previousBlocks:previous?.blocks,
    researchPlan:job.payload.researchPlan??job.payload.inheritedResearch?.plan,sectionHandoff:job.sectionHandoff,requireSectionHandoff:job.payload.sectionAgents,
    researchContinuationVersion:job.payload.researchContinuationVersion,existingResearchContinuation:job.payload.inheritedResearch,
    existingResearchFindings:job.payload.inheritedResearch?.findings,existingResearchReviewed:job.payload.inheritedResearch?.reviewStatus==='approved',
@@ -404,7 +407,11 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
    const report=isRevision?previous.document.clientReport:job.payload.reportSkillHash?{title:reportTitle,skillHash:job.payload.reportSkillHash,skills:job.payload.skillIds??reportSkills,...(editorial?{editorial}:{}),sectionPages:!!job.payload.sectionPages,...(policyResearch?{policyResearch}:{})}:undefined
    const [sequence]=await query('SELECT COALESCE(MAX(version),0)+1 AS version FROM workflow_drafts WHERE project_id=$1',[p.id],conn)
    const id=randomUUID(),version=sequence.version,createdAt=new Date().toISOString(),byId=new Map(files.map(f=>[f.id,f]))
-   const generation=job.payload.generatePresentation?{generationMode:'one-pass',visualPolicy:'linked-visual-per-page-v2',presentationBlocked:!blocks.some(b=>workflowBlockItems(b).length)}:{}
+   const atomicStage=job.payload.publishPinned?.stagePreview===true&&job.payload.projectSourceOnly===true&&job.payload.allowStageDraft===true&&
+    !!job.payload.stageConditionGrant&&job.sectionHandoff?.completion==='partial'
+   const generation=job.payload.generatePresentation?{generationMode:'one-pass',
+    ...(atomicStage?{stageReviewPreview:true}:{visualPolicy:'linked-visual-per-page-v2'}),
+    presentationBlocked:!blocks.some(b=>workflowBlockItems(b).length)}:{}
    let research
    if(researchFindings){
     const approved=job.sectionHandoff

@@ -595,7 +595,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     const [proof]=await query(`SELECT payload,result FROM jobs WHERE project_id=$1 AND id=$2 AND kind='workflow' AND status='completed'`,[p.id,pin.verifyJobId],conn)
     if(proof?.payload.verifyOnly!==true||proof.payload.replayConditionArchiveJobId!==body.replayConditionArchiveJobId||
        proof.payload.approvedSourceJobId!==body.approvedSourceJobId||proof.payload.baseDraftId!==draft.id||
-       proof.payload.inputFingerprint!==body.inputFingerprint||proof.result?.verifiedOnly!==true||proof.result?.modelCalls!==0)return null
+       proof.payload.inputFingerprint!==body.inputFingerprint||proof.result?.verifiedOnly!==true||proof.result?.modelCalls!==0||
+       pin.stagePreview===true&&(!Number.isInteger(proof.result.deferredTaskCount)||proof.result.deferredTaskCount<1))return null
     const [writer]=await query(`SELECT result FROM jobs WHERE project_id=$1 AND id=$2 AND kind='workflow' AND status IN ('completed','partial')`,[p.id,draft.jobId],conn)
     const match=writer?.result?.originalPhotoMatch,blockId=match?.blockId
     if(!blockId||!match.materialId)return null
@@ -1041,6 +1042,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               return
             }
             if(job.payload.publishPinned){
+              if(job.payload.publishPinned.stagePreview===true&&job.sectionHandoff.completion!=='partial')
+                throw fail(409,'只有审阅中的部分研究可以生成阶段预览；正式出图规则不变。')
               const eligible=await archivePublicationState(p,job.payload)
               const qtd=quarantineNonDecisionArea(decodeStructuredStage(response))
               if(!eligible||!qtd)throw fail(409,'未核定的公开数值或历史成果已变动；原预览保留。')
@@ -1897,7 +1900,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             if(!grant)throw fail(409,'该归档不是同资料、原模型配置下的单一实施前提误退。')
             if(body.publishPinned&&!await archivePublicationState(current,body,conn))
               throw fail(409,'只可从当前已带原图并已完成归档核验的预览发布。')
-            if((await query(`SELECT 1 FROM jobs WHERE project_id=$1 AND kind='workflow' AND payload->>'replayConditionArchiveJobId'=$2 AND COALESCE(payload->>'verifyOnly','false')=$3 LIMIT 1`,[current.id,grant.archiveJobId,String(body.verifyOnly===true)],conn)).length)
+            if((await query(`SELECT 1 FROM jobs WHERE project_id=$1 AND kind='workflow' AND payload->>'replayConditionArchiveJobId'=$2 AND COALESCE(payload->>'verifyOnly','false')=$3 AND COALESCE(payload#>>'{publishPinned,stagePreview}','false')=$4 LIMIT 1`,
+              [current.id,grant.archiveJobId,String(body.verifyOnly===true),String(body.publishPinned?.stagePreview===true)],conn)).length)
               throw fail(409,'同一个归档只能在现行守卫下回放一次。')
             body={...body,stageConditionGrant:grant}
           }
@@ -2101,7 +2105,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     requireAdmin(req)
     const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,
       replayConditionArchiveJobId:idSchema,verifyOnly:z.literal(true).optional(),
-      publishPinned:z.object({priorVisualId:idSchema,verifyJobId:idSchema}).strict().optional()})
+      publishPinned:z.object({priorVisualId:idSchema,verifyJobId:idSchema,stagePreview:z.literal(true).optional()}).strict().optional()})
       .strict().refine(b=>!b.verifyOnly||!b.publishPinned,'归档核验与保留原图发布必须分开。').parse(req.body)
     if(body.approvedSourceJobId===body.replayConditionArchiveJobId)throw fail(409,'研究和写稿必须分别绑定回执。')
     return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true,allowStageDraft:true,...(body.publishPinned?{generatePresentation:true}:{})})

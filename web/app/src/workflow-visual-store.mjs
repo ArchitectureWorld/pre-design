@@ -104,7 +104,8 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    const reuseStoredWebAssets=reuseMediaOnly||resumePendingVisualMedia
    if(reuseStoredWebAssets&&!layoutLibrary)throw workflowError('未能读取当前项目的版式配置，已停止排版。')
    const writingJobId=sourceJobId??job?.id
-   const eligiblePreview=projectSourcePreview&&sourceOnlyPreviewOk(draft,body.draftId)&&!job
+   const atomicStage=job?.payload.publishPinned?.stagePreview===true&&draft?.stageReviewPreview===true&&draft?.research?.completion==='partial'
+   const eligiblePreview=(projectSourcePreview&&!job||atomicStage)&&sourceOnlyPreviewOk(draft,body.draftId)
    if(projectSourcePreview&&!eligiblePreview)throw workflowError('预览须对应当前仅用本项目资料、已完成研究审核的初稿。')
    if(!draft||draft.id!==body.draftId||draft.stale||draft.formatVersion!==2||!(eligiblePreview||(job?draft.generationMode==='one-pass'&&draft.jobId===writingJobId:draft.approval||draft.generationMode==='one-pass')))throw workflowError('需要当前版本的汇报内容，请重新生成图文成果。')
    let projectPhotos
@@ -434,7 +435,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
        pages=fixed
        return
       }
-      if(body.formalPair||body.photoReview||job?.payload.publishPinned)throw error
+      if(body.formalPair||body.photoReview||job?.payload.publishPinned&&!atomicStage)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
        const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions),splitMeasuredPreviewTables)
@@ -449,6 +450,15 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
       qa=await verifyLayoutPages(pages,qaOptions)
      }
     })
+   }
+   if(atomicStage){
+    const required=job.pinnedArchivePhoto
+    const [page,...duplicates]=pages.filter(page=>page.blockId===required?.blockId&&nativeFigures(page.item).some(f=>f.materialId===required.materialId&&f.textAnchor===required.anchor))
+    if(!page||duplicates.length)throw workflowError('阶段预览排版后无法核实原图。')
+    const figures=nativeFigures(page.item),index=figures.findIndex(f=>f.materialId===required.materialId)
+    const asset=resolvePageFigureAsset(page,figures[index],index)
+    if(asset?.source!=='project'||asset.sourceHash!==required.sourceHash||asset.provenance?.sourceHash!==required.sourceHash)
+     throw workflowError('阶段预览排版改变了原图。')
    }
    signal?.throwIfAborted()
    if(job){

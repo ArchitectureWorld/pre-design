@@ -610,10 +610,11 @@ test('condition archive verify-only uses 4320 workflow guards and no model, and 
  assert.equal(duplicate.statusCode,200);assert.equal(duplicate.json().id,returned.json().id)
 })
 
+
 test('archive promotion quarantines unverified numeric wording and carries the already verified original through Chromium',{
  skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
 },async t=>{
- const f=await fixture(t,{asAdmin:true,withPhoto:true})
+ const f=await fixture(t,{asAdmin:true,withPhoto:true,withSecondPage:true})
  const frame={baseRevision:0,outlineVersion:1}
  const post=(url,body)=>f.request('POST',f.base+'/workflow/'+url,body)
  const research=await post('section-research',{...frame,requestId:randomUUID(),projectSourceOnly:true})
@@ -634,7 +635,9 @@ test('archive promotion quarantines unverified numeric wording and carries the a
  await f.db.query(`INSERT INTO pd_dossier_tasks(id,project_id,request_id,fingerprint,job_id,query,payload)
    SELECT $1,project_id,$2,fingerprint,$3,query,payload FROM pd_dossier_tasks WHERE project_id=$4 AND job_id=$5`,
    [randomUUID(),randomUUID(),archiveId,f.p.id,prompt.json().id])
- const archive=photoWriting()
+ const archive=photoWriting(true)
+ archive.blocks[0].items[1].title='街道到达关系'
+ archive.blocks[0].items[1].paragraphs=['既有街道承担到达联系。']
  archive.blocks[0].sectionText+='后续利用方向应以水质维持和污染截流为前提。'
  archive.blocks[0].items[0].paragraphs.push('北侧地块「可开发面积200亩」仅为文档说法，不构成用地与权属依据。')
  f.trace.archiveById={[archiveId]:archive}
@@ -646,11 +649,20 @@ test('archive promotion quarantines unverified numeric wording and carries the a
  assert.equal((await f.state()).workflow.visuals.current.id,prior.id)
  const priorCalls=f.trace.photoCalls,writes=f.trace.writing.length
  f.trace.chromiumPhotoPreview=true
- const release=await post('source-only-condition-replay',{...options,requestId:randomUUID(),publishPinned:{priorVisualId:prior.id,verifyJobId:checkedJob.id}})
+ const pin={priorVisualId:prior.id,verifyJobId:checkedJob.id}
+ const full=await post('source-only-condition-replay',{...options,requestId:randomUUID(),publishPinned:pin})
+ assert.equal(full.statusCode,200,full.body);await f.app.waitForJobs()
+ const still=await f.state(), rejection=still.jobs.find(j=>j.id===full.json().id)
+ assert.equal(rejection.status,'failed',JSON.stringify(rejection))
+ assert.match(rejection.error,/缺配图|图文覆盖不足/u)
+ assert.equal(still.workflow.visuals.current.id,prior.id)
+ const release=await post('source-only-condition-replay',{...options,requestId:randomUUID(),publishPinned:{...pin,stagePreview:true}})
  assert.equal(release.statusCode,200,release.body);await f.app.waitForJobs()
  const s=await f.state(),j=s.jobs.find(row=>row.id===release.json().id),deck=s.workflow.visuals.current
  assert.notEqual(deck.id,prior.id,JSON.stringify(j));assert.equal(j.status,'partial',JSON.stringify(j))
  assert.equal(j.result.modelCalls,0)
+ assert.equal(deck.reviewPreview,true)
+ assert.equal(deck.pages[1].item.figure,undefined)
  assert.equal(j.result.publicationCopyReceipt.areaClausesQuarantined,1)
  assert.equal(deck.pages[0].item.figure.materialId,f.photoId)
  assert.equal(deck.pages[0].item.figure.caption,'北侧入口')
