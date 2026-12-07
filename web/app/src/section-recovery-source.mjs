@@ -4,6 +4,7 @@ import {readInheritedNativeRevise} from './inherited-native-revise.mjs'
 import {readOutputReviewAmendment,bindOutputReviewAmendment,readOutputReviewConsistency} from './section-output-limit-retry.mjs'
 import {maxSectionRoleAttempts} from './section-research-lineage.mjs'
 import {readyUntouchedDependencies} from './section-dependency-continuation.mjs'
+import {readPristineClosurePlan} from './closure-frontier-source.mjs'
 import {isDeepStrictEqual} from 'node:util'
 import {scopedAnswerSource} from './section-scope-recheck.mjs'
 import {unusedGroundingPairs} from './section-final-grounding-source.mjs'
@@ -138,9 +139,13 @@ export async function sectionRecoverySource(db,projectId,jobId,{untouchedOnly=fa
    WHERE j.project_id=$1 AND j.id=$2 AND j.kind='workflow' AND j.status IN ('failed','partial')
      AND r.status IN ('partial','blocked') AND r.continuation_id IS NULL`,[projectId,jobId])
  if(untouchedOnly){
-  if(rows.length!==1||!(await readyUntouchedDependencies(db,projectId,jobId)).length)return null
+  if(rows.length!==1)return null
+  const isClosure=rows[0].payload?.sectionRecovery?.authorizedReviewRevision?.projectionKind==='deferred-aside'
+  const closureFrontier=isClosure?await readPristineClosurePlan(db,projectId,jobId):null
+  if(isClosure?!closureFrontier:!(await readyUntouchedDependencies(db,projectId,jobId)).length)return null
   const {rows:[frozen]}=await db.query('SELECT policy_snapshot FROM jobs WHERE project_id=$1 AND id=$2',[projectId,jobId])
-  return frozen?.policy_snapshot?.revision===Number(rows[0].revision)?{...rows[0],policySnapshot:frozen.policy_snapshot}:null
+  return frozen?.policy_snapshot?.revision===Number(rows[0].revision)?
+    {...rows[0],policySnapshot:frozen.policy_snapshot,...(closureFrontier?{closureFrontier}:{})}:null
  }
  if(!rows.length){
   const {rows:[report]}=await db.query(`SELECT j.id,j.payload,j.policy_snapshot->>'revision' AS revision

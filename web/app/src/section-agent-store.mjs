@@ -1,6 +1,7 @@
 import {frozenGapProjection,gapProjectionMode} from './gap-projection-source.mjs'
 import {isScopedConflict,readScopedConflictCheckpoint} from './scoped-conflict-retry-source.mjs'
 import {readyUntouchedDependencies} from './section-dependency-continuation.mjs'
+import {readPristineClosurePlan} from './closure-frontier-source.mjs'
 import {frozenCitationAmendment} from './inline-citation-source.mjs'
 import {citationRepairMode,isOriginalMaterialsLane} from './inline-citation-authority.mjs'
 import {readOutputLimitedReview} from './section-output-limit-retry.mjs'
@@ -956,6 +957,12 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       const archivedReview=parent.payload?.sectionRecovery?.archivedReviewEnvelope
       const outputLimit=parent.payload?.sectionRecovery?.outputLimitReview
       const archiveIdentityReplay=parent.payload?.sectionRecovery?.archiveIdentityReplay
+      const closureFrontier=parent.payload?.sectionRecovery?.closureFrontier
+      if(closureFrontier&&(!params.sourceInputHash||!resumeFromJobId||parent.payload.sectionRecovery.jobId!==resumeFromJobId||
+        parent.payload.recoverSectionRunJobId!==resumeFromJobId||parent.payload.continueUntouchedDependencies!==true||
+        !isOriginalMaterialsLane(parent.payload)||!closureFrontier.authorizedBy||
+        Object.keys(parent.payload.sectionRecovery).some(k=>!['closureFrontier','jobId','contractHash'].includes(k))))
+        throw error('RESUME_MISMATCH','已复审章节的接续仅允许同一项目、原件与冻结范围。')
       const scopeFormat=parent.payload?.sectionRecovery?.scopeFormatRetry
       if(scopeFormat&&(!params.sourceInputHash||!resumeFromJobId||parent.payload.sectionRecovery.jobId!==resumeFromJobId||
         parent.payload.retryScopeFormatTask!==scopeFormat.taskId||parent.payload.generatePresentation!==true||parent.payload.sectionResearchOnly||
@@ -1092,7 +1099,12 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
         if(archivedReview&&!await exactReviewCheckpoint(c,projectId,resumeFromJobId,archivedReview))
           throw error('RESUME_MISMATCH','原签名审核或两代零调用回放已变化。')
         if(envelope&&!(await archiveResearchSource(c,projectId,resumeFromJobId,envelope)))throw error('RESUME_MISMATCH','完整研究原档或失败状态已变化。')
-        if(parent.payload?.continueUntouchedDependencies===true&&!(await readyUntouchedDependencies(c,projectId,resumeFromJobId,jobId)).length)
+        if(closureFrontier){
+          const {authorizedBy,...expected}=closureFrontier
+          const actual=await readPristineClosurePlan(c,projectId,resumeFromJobId,jobId)
+          if(!isDeepStrictEqual(actual,expected))
+            throw error('RESUME_MISMATCH','复审收执或可执行章节已改变，未接续任何任务。')
+        }else if(parent.payload?.continueUntouchedDependencies===true&&!(await readyUntouchedDependencies(c,projectId,resumeFromJobId,jobId)).length)
           throw error('RESUME_MISMATCH','仅能承接同一证据链中已解锁、尚未执行的章节。')
         if (source.status === 'running') {
           if (parentAlive(source.parent_status)) throw error('RESUME_ACTIVE', '原逐节任务仍在执行。')
@@ -1105,7 +1117,24 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       }
       await c.query(`INSERT INTO pd_section_agent_runs(job_id,project_id,owner_id,outline_version,input_hash,policy_revision,plan_hash,resume_from)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [jobId, projectId, ownerId, outlineVersion, inputHash, policyRevision, planHash, resumeFromJobId])
-      if(archiveIdentityReplay){
+      if(closureFrontier){
+        await copyRestoredReviewCheckpoint(c,resumeFromJobId,jobId)
+        const ids=closureFrontier.taskIds
+        const {rows:opened}=await c.query(`UPDATE pd_section_agent_tasks SET state='pending',block_reason=NULL
+          WHERE job_id=$1 AND task_id=ANY($2::text[]) AND state='blocked' AND block_reason='dependency' AND revision=0
+            AND research_count=0 AND review_count=0 AND candidate_id IS NULL AND review_id IS NULL RETURNING task_id`,[jobId,ids])
+        if(!isDeepStrictEqual(opened.map(x=>x.task_id).sort(),[...ids].sort()))
+          throw error('RESUME_MISMATCH','接续数量不符，未领取任何章节。')
+        const {rows:drift}=await c.query(`WITH before AS (SELECT * FROM pd_section_agent_tasks WHERE job_id=$1),
+         after AS (SELECT * FROM pd_section_agent_tasks WHERE job_id=$2)
+         SELECT coalesce(a.task_id,b.task_id) FROM before a FULL JOIN after b USING(task_id)
+         WHERE a.task_id IS NULL OR b.task_id IS NULL OR
+         (to_jsonb(b)-'job_id'-'created_at'-'updated_at') IS DISTINCT FROM
+         ((to_jsonb(a)-'job_id'-'created_at'-'updated_at') ||
+          CASE WHEN a.task_id=ANY($3::text[]) THEN '{"state":"pending","block_reason":null}'::jsonb ELSE '{}'::jsonb END)
+         LIMIT 1`,[resumeFromJobId,jobId,ids])
+        if(drift.length)throw error('RESUME_MISMATCH','历史章节出现非预期变化，未接续任何任务。')
+      }else if(archiveIdentityReplay){
         await copyRestoredReviewCheckpoint(c,resumeFromJobId,jobId)
         const {rowCount}=await c.query("UPDATE pd_section_agent_tasks SET state='pending',block_reason=NULL,authorized_revision_replay_attempt_id=$3 WHERE job_id=$1 AND task_id=$2 AND state='blocked' AND block_reason='research_failed' AND authorized_review_revision=$4::jsonb AND authorized_revision_replay_attempt_id IS NULL",[jobId,archiveIdentityReplay.taskId,archiveIdentityReplay.attemptId,JSON.stringify(archiveIdentityReplay.grant)])
         if(rowCount!==1)throw error('RESUME_MISMATCH','不能恢复唯一已付研究。')
