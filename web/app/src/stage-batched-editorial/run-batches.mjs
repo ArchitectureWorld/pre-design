@@ -21,7 +21,7 @@ export async function runEditorialBatches({original,makePlan,check,revise,signal
   const {selected,deferred}=nextEditorialBatch(makePlan(response,issues))
   const plan=makeCopySlots(response,selected)
   if(plan.slots.length>16)throw fail()
-  const output=await revise(plan.slots.map(({id,value,field,mirror})=>({id,text:value,field,chapterLead:!!mirror})),{signal})
+  const output=await revise(plan.slots.map(({id,value,field,mirror})=>({id,text:value,field,chapterLead:!!mirror})),{signal,copyPlan:plan})
   if(output?.webReads?.length)throw fail()
   const updated=applyCopySlots(plan,output?.response)
   const remaining=await check(updated)

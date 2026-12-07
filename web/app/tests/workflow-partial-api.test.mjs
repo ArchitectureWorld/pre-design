@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {randomUUID} from 'node:crypto'
+import {randomUUID,createHash} from 'node:crypto'
 import sharp from 'sharp'
 import {mkdtemp,rm,readFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
@@ -63,6 +63,7 @@ async function fixture(t,{withPhoto=false,asAdmin=false,withSecondPage=false}={}
    }
    trace.writing.push(prompt);return {response:JSON.stringify(nextWriting()),eventCount:1,webReads:[]}
   },
+  async replayWorkflowRepairs(_project,id){return trace.receiptsById?.[id]??[]},
   async replayWorkflow(_project,id){const archive=trace.archiveById?.[id]??trace.archived;assert.ok(archive,'synthetic archive must be installed explicitly');return {response:JSON.stringify(archive),webReads:[],modelCalls:0}},
   async runLayoutReference(options){
    assert.equal(withPhoto,true)
@@ -718,4 +719,63 @@ test('batched source-only repair binds one cap-failed receipt and fully rechecks
  assert.equal(s.workflow.current.sourceOnlyResearchJobId,approvedSourceJobId)
  assert.equal(s.workflow.current.approval,null);assert.equal(s.workflow.visuals.current,null)
  assert.equal((await f.request('POST',target,{...params,requestId:randomUUID()},f.admin)).statusCode,409)
+})
+
+test('residual recovery reuses only the archived valid slot and rechecks further edits',{
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t,{asAdmin:true}),base={baseRevision:0,outlineVersion:1}
+ const sent=await f.request('POST',f.base+'/workflow/section-research',{...base,requestId:randomUUID(),projectSourceOnly:true})
+ assert.equal(sent.statusCode,200,sent.body);await f.app.waitForJobs()
+ const approvedSourceJobId=sent.json().id,broken=writing()
+ broken.reportTitle='沿河原件服务方向';broken.editorial.subtitle='原件慢行联系与服务组织'
+ const lines='甲乙丙丁戊己庚辛壬癸子丑寅卯辰'.split('')
+ for(const k of lines)broken.blocks[0].items[0].paragraphs.push('原件中的'+k+'段仅在岸线开放时用于步行联系。')
+ f.setWriting(()=>broken)
+ const route=f.base+'/workflow/source-only-draft'
+ const initial=await f.request('POST',route,{...base,requestId:randomUUID(),approvedSourceJobId,allowStageDraft:true})
+ assert.equal(initial.statusCode,200,initial.body);await f.app.waitForJobs()
+ const repairSourceDraftJobId=initial.json().id,original=(await f.state()).jobs.find(j=>j.id===repairSourceDraftJobId)
+ assert.match(original.error,/图文交付检查退回 17 处。/u)
+ f.trace.archiveById={[repairSourceDraftJobId]:broken}
+ const source={...base,approvedSourceJobId,repairSourceDraftJobId}
+ const cap=await f.request('POST',route,{...source,allowStageDraft:true,requestId:randomUUID()})
+ assert.equal(cap.statusCode,200,cap.body);await f.app.waitForJobs()
+ const stageBatchAfterJobId=cap.json().id
+ assert.equal((await f.state()).jobs.find(j=>j.id===stageBatchAfterJobId).error,'剩余问题超出一次局部收尾的范围。')
+ assert.equal((await f.state()).workflow.current,null)
+ const target=f.base+'/workflow/source-only-batched-editorial', params={...source,stageBatchAfterJobId}
+ let oldResponse
+ f.setWriting(()=>{
+  const text=f.trace.writing.at(-1),slots=JSON.parse(text.split('目标：').at(-1))
+  assert.equal(slots.length,2)
+  oldResponse={edits:slots.map(({id,text,field})=>({id,text:field==='报告标题'?text.replace('原件',''):text}))}
+  return oldResponse
+ })
+ const failed=await f.request('POST',target,{...params,requestId:randomUUID()},f.admin)
+ assert.equal(failed.statusCode,200,failed.body);await f.app.waitForJobs()
+ const stageBatchResidualAfterJobId=failed.json().id
+ assert.equal((await f.state()).jobs.find(j=>j.id===stageBatchResidualAfterJobId).error,'分批改稿超出定点文字范围，原稿未变。')
+ assert.equal((await f.state()).workflow.current,null)
+ const hash=createHash('sha256').update(f.trace.writing.at(-1)).digest('hex')
+ f.trace.receiptsById={[stageBatchResidualAfterJobId]:[{promptHash:hash,response:JSON.stringify(oldResponse),webReads:[]}]}
+ const b4=f.trace.writing.length,sizes=[]
+ f.setWriting(()=>{
+  const slots=JSON.parse(f.trace.writing.at(-1).split('待修位置：').at(-1))
+  sizes.push(slots.length)
+  return {edits:slots.map(({id,original})=>({id,text:original.replace('原件中的','').replace('原件','')}))}
+ })
+ const residual={...params,stageBatchResidualAfterJobId}
+ assert.equal((await f.request('POST',target,{...residual,requestId:randomUUID()},f.owner)).statusCode,403)
+ assert.equal((await f.request('POST',target,{...residual,stageBatchResidualAfterJobId:randomUUID(),requestId:randomUUID()},f.admin)).statusCode,409)
+ const run=await f.request('POST',target,{...residual,requestId:randomUUID()},f.admin)
+ assert.equal(run.statusCode,200,run.body);await f.app.waitForJobs()
+ const s=await f.state(),result=s.jobs.find(j=>j.id===run.json().id)
+ assert.equal(result.status,'partial',JSON.stringify(result))
+ assert.equal(f.trace.writing.length,b4+2);assert.deepEqual(sizes,[1,15])
+ assert.equal(s.workflow.current.clientReport.title,'沿河服务方向')
+ assert.deepEqual(s.workflow.current.blocks[0].items[0].paragraphs.slice(2),lines.map(k=>k+'段仅在岸线开放时用于步行联系。'))
+ assert.equal(s.workflow.current.sourceOnlyResearchJobId,approvedSourceJobId)
+ assert.equal(s.workflow.current.approval,null);assert.equal(s.workflow.visuals.current,null)
+ assert.equal((await f.request('POST',target,{...residual,requestId:randomUUID()},f.admin)).statusCode,409)
 })

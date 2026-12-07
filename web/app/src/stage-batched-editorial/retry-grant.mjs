@@ -14,3 +14,12 @@ export const grantsBatchedStage=(body,policy,original,priorRepairs)=>{
   isDeepStrictEqual(retry.policy_snapshot,policy)&&['approvedSourceJobId','inputFingerprint','outlineVersion','baseDraftId','baseRevision']
   .every(key=>r[key]===body[key]&&original.payload[key]===body[key])&&r.repairSourceDraftJobId===body.repairSourceDraftJobId
 }
+export function grantsResidualStage(body,policy,original,retries){
+ if(retries.length!==2)return false
+ const cap=retries.find(x=>x.id===body.stageBatchAfterJobId),r=retries.find(x=>x.id===body.stageBatchResidualAfterJobId)
+ if(!cap||!r||cap===r||!grantsBatchedStage(body,policy,original,[cap]))return false
+ const {stageBatchAfterJobId,...rehydrated}=r.payload??{}
+ return stageBatchAfterJobId===cap.id&&safeLane(rehydrated)&&!rehydrated.stageBatchResidualAfterJobId&&
+  isDeepStrictEqual(r.policy_snapshot,policy)&&r.status==='failed'&&r.error==='分批改稿超出定点文字范围，原稿未变。'&&
+  ['approvedSourceJobId','repairSourceDraftJobId','inputFingerprint','outlineVersion','baseDraftId','baseRevision'].every(key=>r.payload[key]===body[key])
+}
