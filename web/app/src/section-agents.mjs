@@ -1,3 +1,4 @@
+import {conditionalOptionsCardIsScoped,conditionalOptionsInstruction} from './conditional-option-frontier.mjs'
 import {directoryFollowupKind} from './directory-gap-followup-proof.mjs'
 import {clarifyDirectoryGap,literalWhitespaceReviewConflict} from './section-review-literal-check.mjs'
 import {omitUnsupportedDeferredExample} from './scope-aside.mjs'
@@ -2013,10 +2014,23 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
       }
       prompt=compactOutputLimitedReview(prompt)
     }
-    result=await invoke(prompt,answerReview?false:allowWebRead,role==='research'?calculationContext(claim.spec,materials,context.baseEvidence):null,!claim.outputLimitReview&&!answerReview)
+    const conditional=job.payload.sectionRecovery?.conditionalOptions
+    if(conditional){
+      if(conditional.taskId!==claim.taskId||!isOriginalMaterialsLane(job.payload))
+        throw failure('条件设想仅可执行已绑定的一节。','SECTION_REVIEW_REVISION_SOURCE')
+      prompt=conditionalOptionsInstruction+'\n'+prompt
+    }
+    const scopedPaths=conditional&&role==='research'?materials.filter(file=>conditional.materialIds.includes(file.sourceId)).map(file=>file.path):undefined
+    if(scopedPaths&&scopedPaths.length!==conditional.materialIds.length)
+      throw failure('条件设想所用的原件范围发生变化。','SECTION_BASE_CHANGED')
+    result=await invoke(prompt,answerReview||conditional?false:allowWebRead,role==='research'&&!conditional?calculationContext(claim.spec,materials,context.baseEvidence):null,
+      conditional?role==='research':!claim.outputLimitReview&&!answerReview,scopedPaths)
      if(claim.gapContinuation)execution={...execution,gapContinuation:claim.gapContinuation}
     accepted=role==='review'?sectionReview(result.response,claim.spec,claim.candidate,sectionReviewEvidence(claim.candidate,claim.dependencies),sectionReviewEcho(claim.candidate,claim.dependencies,claim.feedback,job.payload.researchContinuationVersion)):candidate(scoped?JSON.stringify(checkedScopeFinding(decodeSectionResearchResponse(result.response),scoped)):result.response,result,execution.calculations)
    }
+   const optionContract=job.payload.sectionRecovery?.conditionalOptions
+   if(optionContract&&role==='research'&&!conditionalOptionsCardIsScoped(accepted,claim.taskId,optionContract.materialIds))
+    throw failure('候选须为有前提、可追溯的定性方案，不得写成已选定或已具备实施条件。','SECTION_CONDITIONAL_OPTIONS_INVALID')
    if(scoped&&role==='research'){
     if(accepted.finding.conclusions.length!==scoped.claims.length)throw failure('逐项核对数量与用户确认的原判断不同。')
     if(!scoped.groundingEvidence&&accepted.finding.conclusions.some(c=>c.kind==='fact')&&!accepted.evidence.some(e=>['official_public','official_policy'].includes(e.kind)))throw failure('本节比较缺少可回查的公开原文。')
@@ -2035,7 +2049,7 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
    // Missing transport confirmation may represent an already billed call. Store it before any explicit continuation.
    const uncertain=called&&(!receipt||receipt.outcome==='uncertain'||error.code==='SECTION_RECEIPT_MISSING')
    const safe=/^(?:SECTION_|DOSSIER_|WORKFLOW_)/.test(error.code??'')?error.message:'平台模型执行未完成，请查看运行记录。'
-   const repairable=!claim.repairSource&&role==='research'&&receipt?.outcome==='completed'&&typeof workers.replaySectionAttempt==='function'&&result&&
+   const repairable=!job.payload.sectionRecovery?.conditionalOptions&&!claim.repairSource&&role==='research'&&receipt?.outcome==='completed'&&typeof workers.replaySectionAttempt==='function'&&result&&
     (sectionFieldRepair(result.response,{preserveAll:true})||
       error.code==='SECTION_INVALID'&&sectionSyntaxRetryAllowed(result.response)||
       /^(?:SECTION_INVALID|WORKFLOW_RESEARCH_INVALID|DOSSIER_)/u.test(error.code??'')&&groundingBasis(result.response,claim.taskId))

@@ -1,3 +1,5 @@
+import {lockedConditionalOptions} from './conditional-options-source.mjs'
+import {conditionalOptionsCardIsScoped} from './conditional-option-frontier.mjs'
 import {directoryFollowupKind,lockedDirectoryGapFollowup} from './directory-gap-followup-proof.mjs'
 import {inheritedDeadlineReviewSource} from './inherited-deadline-review-source.mjs'
 import {gapReferentKind,lockedGapReferentRecovery} from './gap-referent-recovery-source.mjs'
@@ -981,6 +983,13 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       const outputLimit=parent.payload?.sectionRecovery?.outputLimitReview
       const archiveIdentityReplay=parent.payload?.sectionRecovery?.archiveIdentityReplay
       const closureFrontier=parent.payload?.sectionRecovery?.closureFrontier
+      const conditional=parent.payload?.sectionRecovery?.conditionalOptions
+      if(conditional&&(!params.sourceInputHash||!resumeFromJobId||parent.payload.sectionRecovery.jobId!==resumeFromJobId||
+        parent.payload.recoverSectionRunJobId!==resumeFromJobId||parent.payload.conditionalOptionsTask!==conditional.taskId||
+        !isOriginalMaterialsLane(parent.payload)||!conditional.authorizedBy||
+        Object.keys(parent.payload.sectionRecovery).some(k=>!['conditionalOptions','jobId','contractHash'].includes(k))))
+        throw error('RESUME_MISMATCH','条件设想只能承接同一项目的唯一原节。')
+
       if(closureFrontier&&(!params.sourceInputHash||!resumeFromJobId||parent.payload.sectionRecovery.jobId!==resumeFromJobId||
         parent.payload.recoverSectionRunJobId!==resumeFromJobId||parent.payload.continueUntouchedDependencies!==true||
         !isOriginalMaterialsLane(parent.payload)||!closureFrontier.authorizedBy||
@@ -1130,6 +1139,8 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
         if(archivedReview&&!await exactReviewCheckpoint(c,projectId,resumeFromJobId,archivedReview))
           throw error('RESUME_MISMATCH','原签名审核或两代零调用回放已变化。')
         if(envelope&&!(await archiveResearchSource(c,projectId,resumeFromJobId,envelope)))throw error('RESUME_MISMATCH','完整研究原档或失败状态已变化。')
+        if(conditional&&!await lockedConditionalOptions(c,projectId,resumeFromJobId,jobId,conditional))
+          throw error('RESUME_MISMATCH','条件设想的资料、选节或已审依据已经变化。')
         if(closureFrontier){
           const {authorizedBy,...expected}=closureFrontier
           const actual=await readPristineClosurePlan(c,projectId,resumeFromJobId,jobId)
@@ -1148,7 +1159,22 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       }
       await c.query(`INSERT INTO pd_section_agent_runs(job_id,project_id,owner_id,outline_version,input_hash,policy_revision,plan_hash,resume_from)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [jobId, projectId, ownerId, outlineVersion, inputHash, policyRevision, planHash, resumeFromJobId])
-      if(closureFrontier){
+      if(conditional){
+        await copyRestoredReviewCheckpoint(c,resumeFromJobId,jobId)
+        const changed=await c.query(`UPDATE pd_section_agent_tasks SET state='pending',block_reason=NULL,dependencies=$3::text[]
+          WHERE job_id=$1 AND task_id=$2 AND state='blocked' AND block_reason='dependency' AND revision=0
+          AND research_count=0 AND review_count=0 AND candidate_id IS NULL AND review_id IS NULL`,[jobId,conditional.taskId,conditional.openEdges])
+        if(changed.rowCount!==1)throw error('RESUME_MISMATCH','条件设想只可承接同一个未执行节。')
+        const {rows:drift}=await c.query(`WITH before AS (SELECT * FROM pd_section_agent_tasks WHERE job_id=$1),
+         after AS (SELECT * FROM pd_section_agent_tasks WHERE job_id=$2)
+         SELECT coalesce(a.task_id,b.task_id) FROM before a FULL JOIN after b USING(task_id)
+         WHERE a.task_id IS NULL OR b.task_id IS NULL OR
+         (to_jsonb(b)-'job_id'-'created_at'-'updated_at') IS DISTINCT FROM
+         ((to_jsonb(a)-'job_id'-'created_at'-'updated_at') ||
+          CASE WHEN a.task_id=$3 THEN jsonb_build_object('state','pending','block_reason',NULL,'dependencies',to_jsonb($4::text[])) ELSE '{}'::jsonb END)
+         LIMIT 1`,[resumeFromJobId,jobId,conditional.taskId,conditional.openEdges])
+        if(drift.length)throw error('RESUME_MISMATCH','条件设想改变了非目标章节，未领取任何任务。')
+      }else if(closureFrontier){
         await copyRestoredReviewCheckpoint(c,resumeFromJobId,jobId)
         const ids=closureFrontier.taskIds
         const {rows:opened}=await c.query(`UPDATE pd_section_agent_tasks SET state='pending',block_reason=NULL
@@ -1262,6 +1288,16 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
          AND paid_revision.task_id=t.task_id AND paid_revision.revision=t.revision AND paid_revision.role='research' AND paid_revision.state='failed'
         WHERE t.job_id=$1 AND t.task_id=$2`, [jobId,next.task_id])
       const role = roles[task.state], attemptId = randomUUID()
+      const conditional=run.continuation_payload?.sectionRecovery?.conditionalOptions
+      if(conditional){
+        const proof=await lockedConditionalOptions(c,run.project_id,run.resume_from,jobId,conditional)
+        if(!proof||task.task_id!==conditional.taskId||task.revision!==0||task.review_count!==0||
+           !isDeepStrictEqual(task.dependencies,conditional.openEdges)||digest(task.spec)!==conditional.originalSpecHash||
+           (role==='research'?task.research_count!==0||task.candidate_id!==null:
+            task.research_count!==1||!conditionalOptionsCardIsScoped(task.candidate,task.task_id,conditional.materialIds)))
+          throw error('RESUME_MISMATCH','条件设想只能研究和独立审查各一次，原条件不得扩张。')
+      }
+
       const inherited=run.continuation_payload?.sectionRecovery?.stoppedReview
       if(inherited?.inheritanceHash){
         const pinned=await inheritedDeadlineReviewSource(c,run.project_id,run.resume_from,inherited.attemptId,jobId)
@@ -1406,6 +1442,14 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       }
       if (run.status !== 'running' || run.parent_status !== 'running' || !['researching','reviewing'].includes(task.state)) throw stale()
       const failed = operation === 'failure'
+      const conditional=run.continuation_payload?.sectionRecovery?.conditionalOptions
+      if(conditional&&(!await lockedConditionalOptions(c,run.project_id,run.resume_from,jobId,conditional)||
+        task.task_id!==conditional.taskId||task.revision!==0||task.research_count!==1||
+        task.review_count!==(task.role==='review'?1:0)||!isDeepStrictEqual(task.dependencies,conditional.openEdges)||
+        digest(task.spec)!==conditional.originalSpecHash||
+        operation==='research'&&!conditionalOptionsCardIsScoped(value,task.task_id,conditional.materialIds)))
+        throw error('RESULT_INVALID','条件设想仅限原件、真实前提及两条不同备选，不得写成选定方案。')
+
       if (operation === 'research' && value.finding?.taskId != null && value.finding.taskId !== task.task_id) {
         throw error('RESULT_INVALID', '研究候选与领取的逐节任务不匹配。', 400)
       }
@@ -1620,7 +1664,7 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       if (failed) {
         // One known-empty first review may use the next ordinary slot without changing its saved candidate.
         const retryProof={run,task,value,receipt,attemptId,maxAttempts:MAX_ROLE_ATTEMPTS}
-        if(canRetryFirstEmptyIndependentReview(retryProof)||canRetryFinalSlotReviewIdentityFormat(retryProof)){
+        if(!conditional&&(canRetryFirstEmptyIndependentReview(retryProof)||canRetryFinalSlotReviewIdentityFormat(retryProof))){
           await c.query("UPDATE pd_section_agent_tasks SET state='awaiting_review',block_reason=NULL WHERE job_id=$1 AND task_id=$2",[jobId,task.task_id])
           return
         }
@@ -1647,7 +1691,7 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
           await refresh(c,jobId)
           return
         }
-        if(value.repairable&&!value.uncertain&&execution?.outcome==='completed'&&task.role==='research'&&!task.repair_attempt_id&&task.research_count<MAX_ROLE_ATTEMPTS&&task.review_count<MAX_ROLE_ATTEMPTS){
+        if(!conditional&&value.repairable&&!value.uncertain&&execution?.outcome==='completed'&&task.role==='research'&&!task.repair_attempt_id&&task.research_count<MAX_ROLE_ATTEMPTS&&task.review_count<MAX_ROLE_ATTEMPTS){
           await c.query("UPDATE pd_section_agent_tasks SET state='pending',repair_attempt_id=$3 WHERE job_id=$1 AND task_id=$2",[jobId,task.task_id,attemptId])
         }else await c.query("UPDATE pd_section_agent_tasks SET state='blocked',block_reason=$3,research_count=research_count-CASE WHEN $4 THEN 1 ELSE 0 END,review_count=review_count-CASE WHEN $5 THEN 1 ELSE 0 END WHERE job_id=$1 AND task_id=$2",
           [jobId, task.task_id, value.uncertain ? 'uncertain' : value.code==='SECTION_REVIEW_REVISION_NO_CHANGE'&&task.role==='research'&&run.focused_amendment_task===task.task_id?'revision_no_change':task.final_grounding_replay_attempt_id?'grounding_replay_failed':task.review_replay_attempt_id?'review_replay_failed':task.scope_review_attempt_id?'scope_review_failed':task.repair_attempt_id?'field_repair_failed':task.role + '_failed',
@@ -1663,8 +1707,8 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
         if(receipt?.scope==='archived-research-envelope-replay')await c.query("UPDATE pd_section_agent_runs SET status='partial' WHERE job_id=$1 AND status='running'",[jobId])
         return
       } else {
-        const next = (run.archived_review||run.technical_review||run.saved_technical_review||run.output_limit_review||receipt?.archiveNormalization||run.continuation_payload?.sectionRecovery?.stoppedReview?.inheritanceHash||[citationRepairMode,ARCHIVED_IDENTITY_REVISION].includes(task.authorized_review_revision?.mode))&&value.decision==='revise'?{state:'blocked',reason:'review'}:reviewerOutcome(value, task)
-        const askScopeReview=!run.archived_review&&!run.technical_review&&!run.saved_technical_review&&!run.output_limit_review&&canReplayReview&&!task.authorized_review_revision&&next.reason==='scope_conflict'&&value.modelDecision==='pass'&&value.modelIssues?.length===0&&
+        const next = (conditional||run.archived_review||run.technical_review||run.saved_technical_review||run.output_limit_review||receipt?.archiveNormalization||run.continuation_payload?.sectionRecovery?.stoppedReview?.inheritanceHash||[citationRepairMode,ARCHIVED_IDENTITY_REVISION].includes(task.authorized_review_revision?.mode))&&value.decision==='revise'?{state:'blocked',reason:'review'}:reviewerOutcome(value, task)
+        const askScopeReview=!conditional&&!run.archived_review&&!run.technical_review&&!run.saved_technical_review&&!run.output_limit_review&&canReplayReview&&!task.authorized_review_revision&&next.reason==='scope_conflict'&&value.modelDecision==='pass'&&value.modelIssues?.length===0&&
           !task.scope_review_attempt_id&&task.review_count<MAX_ROLE_ATTEMPTS&&execution?.scope==='section-agent'&&
           execution.attemptId===attemptId&&execution.outcome==='completed'&&execution.sessionId&&
           execution.actualRoute?.provider&&execution.actualRoute?.model&&execution.parent?.requests?.length>0
