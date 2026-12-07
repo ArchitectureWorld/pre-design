@@ -1,3 +1,4 @@
+import {gapReferentKind,lockedGapReferentRecovery} from './gap-referent-recovery-source.mjs'
 import {frozenGapProjection,gapProjectionMode} from './gap-projection-source.mjs'
 import {isScopedConflict,readScopedConflictCheckpoint} from './scoped-conflict-retry-source.mjs'
 import {readyUntouchedDependencies} from './section-dependency-continuation.mjs'
@@ -92,7 +93,12 @@ const runSchema = z.object({
     z.object({mode:z.literal(gapProjectionMode),taskId:nonempty,reviewAttemptId:z.uuid(),sourceCandidateId:z.uuid(),
       sourceCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),sourceRevision:z.number().int().nonnegative(),
       sourceResearchCount:z.literal(4),sourceReviewCount:z.union([z.literal(4),z.literal(5)]),projectionKind:z.literal('deferred-aside').optional(),normalizedReviewHash:z.string().regex(/^[a-f0-9]{64}$/),
-      correctedCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),authorizedBy:nonempty}).strict()]).optional(),
+      correctedCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),authorizedBy:nonempty}).strict(),
+    z.object({mode:z.literal(gapProjectionMode),projectionKind:z.literal(gapReferentKind),taskId:nonempty,reviewAttemptId:z.uuid(),sourceCandidateId:z.uuid(),
+      sourceCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),sourceRevision:z.literal(2),sourceResearchCount:z.literal(3),sourceReviewCount:z.literal(3),
+      normalizedReviewHash:z.string().regex(/^[a-f0-9]{64}$/),correctedCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),
+      lineageHash:z.string().regex(/^[a-f0-9]{64}$/),evidenceReceiptHash:z.string().regex(/^[a-f0-9]{64}$/),
+      researchArchiveHash:z.string().regex(/^[a-f0-9]{64}$/),reviewArchiveHash:z.string().regex(/^[a-f0-9]{64}$/),authorizedBy:nonempty}).strict()]).optional(),
 })
 const reviewSchema = z.object({
   decision: z.enum(['pass', 'revise', 'blocked']), issues: z.array(nonempty),issueDetails:z.array(reviewIssue).optional(),reviewDetails:reviewDetailsSchema.optional(),...reviewEchoFields,
@@ -742,11 +748,13 @@ async function verifyAuthorizedRevision(c,run,task,attemptId,value,receipt,faile
    if(!authorizedBy||receipt?.scope!=='gap-projection-editorial'||receipt.role!=='research'||
       receipt.attemptId||receipt.calls||receipt.parent||receipt.actualRoute||
       task.task_id!==grant.taskId||task.candidate_id!==grant.sourceCandidateId||task.review_id!==grant.reviewAttemptId||
-      task.revision!==grant.sourceRevision+1||task.research_count!==5||task.review_count!==grant.sourceReviewCount||
+      task.revision!==grant.sourceRevision+1||task.research_count!==grant.sourceResearchCount+1||task.review_count!==grant.sourceReviewCount||
       (grant.sourceReviewCount===5)!==(grant.projectionKind==='deferred-aside')||
       receipt.reviewAttemptId!==grant.reviewAttemptId||receipt.sourceCandidateHash!==grant.sourceCandidateHash||
       receipt.correctedCandidateHash!==grant.correctedCandidateHash||receipt.normalizedReviewHash!==grant.normalizedReviewHash)throw mismatch()
-   const frozen=await frozenGapProjection(c,run.project_id,run.resume_from,task.task_id,run.job_id)
+   const frozen=grant.projectionKind===gapReferentKind?
+    await lockedGapReferentRecovery(c,run.project_id,run.resume_from,task.task_id,run.job_id,grant):
+    await frozenGapProjection(c,run.project_id,run.resume_from,task.task_id,run.job_id)
    if(!frozen||!isDeepStrictEqual(binding,frozen.binding)||!failed&&!isDeepStrictEqual(value,frozen.value))throw mismatch()
    return
   }
@@ -1077,7 +1085,9 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
           const gap=grant.mode===gapProjectionMode
           if(gap&&(parent.payload.repairGapConsistency!==true||!isOriginalMaterialsLane(parent.payload)))
             throw error('REVIEW_REVISION_SOURCE','待核清单修正只能使用本项目原件。')
-          const verified=gap?(await frozenGapProjection(c,projectId,resumeFromJobId,grant.taskId,jobId))?.binding:inline?(await frozenCitationAmendment(c,projectId,resumeFromJobId,grant.taskId))?.binding:
+          const verified=gap?(grant.projectionKind===gapReferentKind?
+            (await lockedGapReferentRecovery(c,projectId,resumeFromJobId,grant.taskId,jobId,grant))?.binding:
+            (await frozenGapProjection(c,projectId,resumeFromJobId,grant.taskId,jobId))?.binding):inline?(await frozenCitationAmendment(c,projectId,resumeFromJobId,grant.taskId))?.binding:
             (await authorizedSectionReviewRevisionSource(c,projectId,resumeFromJobId,grant.taskId,!!grant.consistency))?.authorizedReviewRevision
           if(!verified||!isDeepStrictEqual(binding,verified))throw error('REVIEW_REVISION_SOURCE','限定返修对应的原研究、审核或剩余次数已变化。')
         }
@@ -1231,6 +1241,14 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
          AND paid_revision.task_id=t.task_id AND paid_revision.revision=t.revision AND paid_revision.role='research' AND paid_revision.state='failed'
         WHERE t.job_id=$1 AND t.task_id=$2`, [jobId,next.task_id])
       const role = roles[task.state], attemptId = randomUUID()
+      const fixedGap=run.continuation_payload?.sectionRecovery?.authorizedReviewRevision
+      if(fixedGap?.projectionKind===gapReferentKind){
+        const proof=await lockedGapReferentRecovery(c,run.project_id,run.resume_from,fixedGap.taskId,jobId,fixedGap)
+        const prior=role==='research'
+        if(!proof||task.task_id!==fixedGap.taskId||task.revision!==3||task.research_count!==3||task.review_count!==3||
+           task.candidate?.candidateHash!==(prior?fixedGap.sourceCandidateHash:fixedGap.correctedCandidateHash))
+          throw error('RESUME_MISMATCH','补审只能使用同一候选及原待核说明，只允许一次。')
+      }
       const scopeFormat=run.scope_format_retry
       if(scopeFormat&&(role!=='review'||!sameScopeFormatTask(task,scopeFormat)||task.candidate?.candidateHash!==scopeFormat.candidateHash||
          !sameScopeFormatGrant(scopeFormat,await readScopeFormatRetry(c,run.project_id,run.resume_from,scopeFormat.taskId,MAX_ROLE_ATTEMPTS,jobId))))

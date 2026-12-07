@@ -1,3 +1,4 @@
+import {proveGapReferentRecovery} from './gap-referent-recovery-source.mjs'
 import {frozenGapProjection,gapProjectionMode} from './gap-projection-source.mjs'
 import {carryPinnedSourcePhoto,quarantineNonDecisionArea} from './source-only-archive-publication.mjs'
 import {authorizeStageConditionReplay,preservedStageConditionResponse} from './archived-stage-condition-replay.mjs'
@@ -74,7 +75,7 @@ import {readScopeFormatRetry,sameScopeFormatInput} from './section-scope-format-
 import {prepareScopeRecheck,scopeRecheckSource} from './section-scope-recheck.mjs'
 import {ARCHIVED_IDENTITY_REVISION} from './archived-revise-positions.mjs'
 import {authorizedSectionReviewRevisionSource,matchingSectionInstructionRetry,sectionRecoverySource,stoppedResearchSource,verifiedIncompleteReview} from './section-recovery-source.mjs'
-import {sectionContractHash,previousGapOnlyReviewContractHash,buildSectionTasks,sectionInputHash,sectionHandoff} from './section-agents.mjs'
+import {sectionContractHash,previousGapOnlyReviewContractHash,buildSectionTasks,sectionInputHash,sectionHandoff,sectionReview,sectionReviewEvidence,sectionReviewEcho} from './section-agents.mjs'
 import {workflowDeliveryResult} from './workflow-research-delivery.mjs'
 import {allowsFrozenSourceAnswerAmendment,allowsMixedFrozenSectionAmendment} from './section-source-amendment.mjs'
 import {runSectionAgents} from './agent-activity-sections.mjs'
@@ -1776,7 +1777,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const scopeFormat=body.retryScopeFormatTask?await readScopeFormatRetry(db,p.id,body.recoverSectionRunJobId,body.retryScopeFormatTask,maxSectionRoleAttempts):null
           if(body.retryScopeFormatTask&&!scopeFormat)throw Object.assign(fail(409,'原范围复核格式错误、证据或剩余审核次数已变化。'),{code:'SECTION_RECOVERY_MISMATCH'})
           if(scopeFormat)scopeFormatOriginal=scopeFormat.payload
-          const gapProjected=body.repairGapConsistency?await frozenGapProjection(db,p.id,body.recoverSectionRunJobId,body.authorizeReviewRevision):null
+          const gapProjected=body.repairGapConsistency?(
+            await frozenGapProjection(db,p.id,body.recoverSectionRunJobId,body.authorizeReviewRevision) ??
+            await proveGapReferentRecovery({db,workers,project:p,headId:body.recoverSectionRunJobId,taskId:body.authorizeReviewRevision,mode:gapProjectionMode,
+              normalizeReview:(raw,input,row)=>sectionReview(raw,row.spec,row.candidate,sectionReviewEvidence(row.candidate,[]),
+                sectionReviewEcho(row.candidate,[],input.feedback??[],row.originalPayload.researchContinuationVersion))})):null
           if(body.repairGapConsistency&&!gapProjected)throw Object.assign(fail(409,'单节待核清单修正须有同一原生独立审核和唯一原候选。'),{code:'SECTION_RECOVERY_MISMATCH'})
           const source=gapProjected?{...gapProjected,binding:undefined,authorizedReviewRevision:gapProjected.binding}:scopeFormat?{...scopeFormat,binding:undefined}:body.retryOutputLimitedReviewTask?
             await readOutputLimitedReview(db,p.id,body.recoverSectionRunJobId,body.retryOutputLimitedReviewTask,maxSectionRoleAttempts):body.retryPublicEvidenceTask?

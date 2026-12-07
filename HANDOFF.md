@@ -443,3 +443,7 @@ The admin-only batched archive path obtains the same current policy snapshot as 
 ### R33 public-facing cover copy
 
 New native renders use a versioned cover rule that removes only narrowly recognized standalone or parenthetical source-preparation labels from the subtitle. It never rewrites the stored draft, conditions, body, or stage disclosure. Layout revisions inherit the opening policy, and both existing Shaotan previews still render byte-identically. Against the exact approved stage document, a read-only render equivalence check proved all 38 body pages and the contents are unchanged and the updated cover retains the 13/11 stage scope. Isolated PostgreSQL/API and focused opening tests: 43 passed. The existing PDF is historical, not regenerated in place.
+
+### R33 one-shot independent review of an unbound gap reference
+
+A source-only 3/3 rejected section with exactly one independently signed, unsupported gap referent can project a candidate without new research. Verify the whole selected-task inheritance chain, exact source evidence and model policy, both canonical native archives, ordered declared fallback evidence, and the normalized independent opinion. The store rechecks unchanged evidence and never grants approval from the edit. Only the selected section may receive one actual new review. Mutated claims, receipts, extra scope, new unknowns and stale or reused jobs fail closed. The two existing previews remain immutable; deployment and native verdict are separate. Isolated PostgreSQL and focused regression tests: 52 passed.

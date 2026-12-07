@@ -1,4 +1,6 @@
 import {omitUnsupportedDeferredExample} from './scope-aside.mjs'
+import {gapEvidenceLabels,gapReferentKind} from './gap-referent-recovery-source.mjs'
+import {omitUnboundGapReferent} from './gap-referent-projection.mjs'
 import {gapProjectionMode} from './gap-projection-source.mjs'
 import {projectReviewedGap} from './gap-projection.mjs'
 import {bindReviewedAnswerSentences,decodeBoundAnswerPatch} from './answer-spans.mjs'
@@ -1613,7 +1615,7 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
        !isOriginalMaterialsLane(job.payload)||grant.sourceCandidateHash!==claim.candidate?.candidateHash||
        digest(grant.review)!==grant.normalizedReviewHash)
       throw failure('待核清单修正须绑定同一候选和原独立审核。','SECTION_REVIEW_REVISION_SOURCE')
-    const next=grant.projectionKind==='deferred-aside'?omitUnsupportedDeferredExample(claim.candidate,grant.review,claim.spec):projectReviewedGap(claim.candidate,grant.review)
+    const next=grant.projectionKind==='deferred-aside'?omitUnsupportedDeferredExample(claim.candidate,grant.review,claim.spec):grant.projectionKind===gapReferentKind?omitUnboundGapReferent(claim.candidate,grant.review,gapEvidenceLabels(claim.candidate)):projectReviewedGap(claim.candidate,grant.review)
     if(!next)throw failure('未找到原审核唯一允许的待核事项。','SECTION_REVIEW_REVISION_SOURCE')
     const {candidateHash:_,...previous}=claim.candidate
     const body={...previous,finding:next.finding},candidateHash=jsonHash(body)
