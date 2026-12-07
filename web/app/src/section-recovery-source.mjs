@@ -1,4 +1,5 @@
 import {allowsMixedFrozenSectionAmendment} from './section-source-amendment.mjs'
+import {bindReviewedAnswerSentences} from './answer-spans.mjs'
 import {readInheritedNativeRevise} from './inherited-native-revise.mjs'
 import {readOutputReviewAmendment,bindOutputReviewAmendment,readOutputReviewConsistency} from './section-output-limit-retry.mjs'
 import {maxSectionRoleAttempts} from './section-research-lineage.mjs'
@@ -438,7 +439,7 @@ export async function authorizedSectionReviewRevisionSource(db,projectId,jobId,t
    UNION SELECT r.job_id,r.resume_from,r.owner_id,r.outline_version,r.policy_revision,r.plan_hash FROM pd_section_agent_runs r JOIN lineage n
     ON r.job_id=n.resume_from WHERE r.project_id=$1 AND r.owner_id=n.owner_id AND r.outline_version=n.outline_version AND r.policy_revision=n.policy_revision AND r.plan_hash=n.plan_hash
   ) SELECT j.id,j.payload,j.policy_snapshot->>'revision' AS revision,t.task_id AS "taskId",t.revision AS "sourceRevision",t.candidate_id AS "sourceCandidateId",
-   t.review_id AS "reviewAttemptId",a.result AS candidate,v.result AS review,t.research_count AS "sourceResearchCount",cap.eligible AS "citationAmendment",cap.followup AS "boundMixedFollowup"
+   t.review_id AS "reviewAttemptId",a.result AS candidate,v.result AS review,t.research_count AS "sourceResearchCount",t.review_count AS "nativeReviewCount",cap.eligible AS "citationAmendment",cap.followup AS "boundMixedFollowup"
   FROM jobs j JOIN pd_section_agent_runs r ON r.job_id=j.id AND r.project_id=j.project_id JOIN pd_section_agent_tasks t ON t.job_id=r.job_id
   JOIN pd_section_agent_attempts a ON a.id=t.candidate_id AND a.job_id IN (SELECT job_id FROM lineage) AND a.task_id=t.task_id AND a.revision=t.revision AND a.role='research' AND a.state='saved'
   JOIN pd_section_agent_attempts v ON v.id=t.review_id AND v.job_id IN (SELECT job_id FROM lineage)
@@ -527,9 +528,13 @@ export async function authorizedSectionReviewRevisionSource(db,projectId,jobId,t
   return {id:row.id,payload:row.payload,revision:row.revision,authorizedReviewRevision:binding}
  }
  if(!consistency&&row.sourceResearchCount===4&&!scope.sourceMaterialIds?.length)return null
+ const answerSentences=consistency&&row.payload?.projectSourceOnly===true&&row.payload.sectionResearchOnly===true&&
+   row.sourceResearchCount===3&&row.nativeReviewCount===3&&!card.calculations?.length&&scope.allowAnswer&&scope.targets.length===0&&
+   !scope.gapTargets&&!scope.answerLines&&scope.answerLine===undefined&&scope.sourceMaterialIds?.length===1&&
+   !!bindReviewedAnswerSentences(row.candidate,row.review)
  return {id:row.id,payload:row.payload,revision:row.revision,authorizedReviewRevision:{taskId:row.taskId,reviewAttemptId:row.reviewAttemptId,
   sourceCandidateId:row.sourceCandidateId,sourceCandidateHash:candidateHash,sourceRevision:row.sourceRevision,...scope,
-  ...(consistency?{consistency:true,sourceResearchCount:row.sourceResearchCount}:row.citationAmendment||row.sourceResearchCount>=4?{sourceResearchCount:row.sourceResearchCount,...(row.sourceResearchCount===4?{allowOriginalRead:true}:{})}:{})}}
+  ...(consistency?{consistency:true,sourceResearchCount:row.sourceResearchCount,...(answerSentences?{answerSentences:true}:{})}:row.citationAmendment||row.sourceResearchCount>=4?{sourceResearchCount:row.sourceResearchCount,...(row.sourceResearchCount===4?{allowOriginalRead:true}:{})}:{})}}
 }
 
 // A plain resubmission carrying a new request ID may only claim the latest workflow's

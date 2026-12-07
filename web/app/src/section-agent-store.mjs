@@ -18,6 +18,7 @@ import {extractArchivedResearchCard} from './archived-research-envelope.mjs'
 import {sameSectionArchive} from './section-agents.mjs'
 import {decodeLayoutResponse} from './layout-library/response.mjs'
 import {readScopeFormatRetry,sameScopeFormatInput,sameScopeFormatTask,sameScopeFormatGrant} from './section-scope-format-retry.mjs'
+import {bindReviewedAnswerSentences,decodeBoundAnswerPatch} from './answer-spans.mjs'
 import {scopeRecheckSource,scopedAnswerSource,reconciledScopeFinding} from './section-scope-recheck.mjs'
 import {readFrozenReviewFrame} from './frozen-checkpoint-review.mjs'
 import {sectionCheckpointStatesSql,listSectionAncestorRecoveries,listSectionRecoveryTargets,maxSectionRoleAttempts} from './section-research-lineage.mjs'
@@ -76,7 +77,7 @@ const runSchema = z.object({
   projectId: z.uuid(), jobId: z.uuid(), ownerId: nonempty, outlineVersion: z.number().int().nonnegative(),
   policyRevision: z.number().int().nonnegative(), inputHash: nonempty, resumeFromJobId: z.uuid().nullish(),sourceInputHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   authorizedReviewRevision:z.union([z.object({mode:z.literal(ARCHIVED_IDENTITY_REVISION).optional(),taskId:nonempty,reviewAttemptId:z.uuid(),sourceCandidateId:z.uuid(),sourceCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),
-    sourceRevision:z.number().int().nonnegative(),sourceResearchCount:z.number().int().min(1).optional(),sourceReviewCount:z.literal(2).optional(),consistency:z.literal(true).optional(),allowOriginalRead:z.literal(true).optional(),
+    sourceRevision:z.number().int().nonnegative(),sourceResearchCount:z.number().int().min(1).optional(),sourceReviewCount:z.literal(2).optional(),consistency:z.literal(true).optional(),answerSentences:z.literal(true).optional(),allowOriginalRead:z.literal(true).optional(),
     targets:z.array(z.number().int().nonnegative()),allowAnswer:z.boolean(),answerLine:z.number().int().nonnegative().optional(),
     answerLines:z.array(z.number().int().nonnegative()).optional(),gapTargets:z.array(z.number().int().nonnegative()).optional(),
     sourceMaterialIds:z.array(nonempty).optional(),allowAppendGaps:z.literal(true).optional(),priorFailure:z.object({attemptId:z.uuid(),reason:nonempty}).strict().optional(),authorizedBy:nonempty}).strict(),
@@ -209,7 +210,7 @@ async function transaction(db, operation) {
 // Only state transitions hold this brief lock. Workers run after their dispatch reservation commits.
 // The shared parent-job lock serializes its cancellation with accepting a result.
 async function lockRun(c, jobId) {
-  const [run] = await rows(c, `SELECT r.*,CASE WHEN j.payload->'researchContinuationVersion'='1'::jsonb THEN j.payload END AS continuation_payload,j.payload#>'{sectionRecovery,scopedAnswer}' AS scoped_answer,j.payload#>'{sectionRecovery,archivedReviewEnvelope}' AS archived_review,j.payload#>'{sectionRecovery,technicalReviewRetry}' AS technical_review,j.payload#>'{sectionRecovery,archivedResearchEnvelope}' AS archived_research_envelope,j.payload#>'{sectionRecovery,savedTechnicalReview}' AS saved_technical_review,j.payload#>'{sectionRecovery,restoredIndependentReview}' AS restored_independent_review,j.payload#>'{sectionRecovery,publicEvidenceRetry}' AS public_evidence_retry,j.payload#>'{sectionRecovery,scopeFormatRetry}' AS scope_format_retry,j.payload#>'{sectionRecovery,outputLimitReview}' AS output_limit_review,CASE WHEN j.payload#>>'{sectionRecovery,authorizedReviewRevision,sourceReviewCount}'='2' AND j.payload#>>'{sectionRecovery,authorizedReviewRevision,mode}'='archived-identity-revision-v1' THEN j.payload#>>'{sectionRecovery,authorizedReviewRevision,taskId}' END AS focused_amendment_task,j.status AS parent_status
+  const [run] = await rows(c, `SELECT r.*,CASE WHEN j.payload->'researchContinuationVersion'='1'::jsonb THEN j.payload END AS continuation_payload,j.payload#>'{sectionRecovery,scopedAnswer}' AS scoped_answer,j.payload#>'{sectionRecovery,archivedReviewEnvelope}' AS archived_review,j.payload#>'{sectionRecovery,technicalReviewRetry}' AS technical_review,j.payload#>'{sectionRecovery,archivedResearchEnvelope}' AS archived_research_envelope,j.payload#>'{sectionRecovery,savedTechnicalReview}' AS saved_technical_review,j.payload#>'{sectionRecovery,restoredIndependentReview}' AS restored_independent_review,j.payload#>'{sectionRecovery,publicEvidenceRetry}' AS public_evidence_retry,j.payload#>'{sectionRecovery,scopeFormatRetry}' AS scope_format_retry,j.payload#>'{sectionRecovery,outputLimitReview}' AS output_limit_review,CASE WHEN (j.payload#>>'{sectionRecovery,authorizedReviewRevision,sourceReviewCount}'='2' AND j.payload#>>'{sectionRecovery,authorizedReviewRevision,mode}'='archived-identity-revision-v1') OR j.payload#>>'{sectionRecovery,authorizedReviewRevision,answerSentences}'='true' THEN j.payload#>>'{sectionRecovery,authorizedReviewRevision,taskId}' END AS focused_amendment_task,j.status AS parent_status
     FROM pd_section_agent_runs r JOIN jobs j ON j.id=r.job_id
     WHERE r.job_id=$1 FOR SHARE OF j FOR UPDATE OF r`, [jobId])
   return run
@@ -362,7 +363,7 @@ async function copyAuthorizedReviewCheckpoint(c,from,to,grant){
       revision+CASE WHEN task_id=$3 THEN 1 ELSE 0 END,candidate_id,review_id,feedback,feedback_hashes,
       CASE WHEN task_id=$3 OR (NOT $5::boolean AND block_reason='dependency') THEN NULL ELSE block_reason END,
       CASE WHEN task_id=$3 THEN $4::jsonb ELSE authorized_review_revision END
-    FROM pd_section_agent_tasks WHERE job_id=$1`,[from,to,grant.taskId,JSON.stringify(grant),grant.mode===ARCHIVED_IDENTITY_REVISION])
+    FROM pd_section_agent_tasks WHERE job_id=$1`,[from,to,grant.taskId,JSON.stringify(grant),(grant.mode===ARCHIVED_IDENTITY_REVISION||grant.answerSentences===true)])
   await refresh(c,to)
 }
 
@@ -777,7 +778,13 @@ async function verifyAuthorizedRevision(c,run,task,attemptId,value,receipt,faile
   const scopeKeys=['targets','allowAnswer','answerLine','answerLines','gapTargets','sourceMaterialIds','allowAppendGaps']
   if(scopeKeys.some(key=>!isDeepStrictEqual(scope[key],grant[key])||!isDeepStrictEqual(scope[key],trace[key]))||
      !!trace.allowOriginalRead!==!!grant.allowOriginalRead)throw mismatch()
+  if(grant.answerSentences!==true&&trace.answerPatch!==undefined)throw mismatch()
   if(failed)return
+  if(grant.answerSentences===true){
+    const bound=bindReviewedAnswerSentences(prior.candidate,prior.review)
+    const answer=decodeBoundAnswerPatch(trace.answerPatch,grant.taskId,grant.sourceCandidateHash,prior.candidate.finding.answer,bound)
+    if(answer===null||!isDeepStrictEqual({...prior.candidate.finding,answer},value?.finding))throw mismatch()
+  }
   if(grant.mode===ARCHIVED_IDENTITY_REVISION&&grant.sourceReviewCount===2&&
      unchangedArchivedReviewPositions(prior.candidate,value,prior.review)?.length!==0)throw mismatch()
   const before=prior.candidate.finding,after=value.finding

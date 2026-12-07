@@ -1,3 +1,4 @@
+import {bindReviewedAnswerSentences,decodeBoundAnswerPatch} from './answer-spans.mjs'
 import {ARCHIVED_IDENTITY_REVISION,bindArchivedReviewIssues,unchangedArchivedReviewPositions} from './archived-revise-positions.mjs'
 import {citationRepairMode,isOriginalMaterialsLane} from './inline-citation-authority.mjs'
 import {prepareInlineCitationEditorial} from './inline-citation-editorial.mjs'
@@ -1630,6 +1631,10 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
     const sources=scope.allowOriginalRead?materials.filter(file=>scope.sourceMaterialIds?.includes(file.sourceId)):[]
     if(scope.allowOriginalRead&&(!sources.length||sources.length!==scope.sourceMaterialIds.length))
      throw failure('审核指向的原件须在本轮冻结资料中。','SECTION_REVIEW_REVISION_SOURCE')
+    const answerSentences=claim.authorizedReviewRevision.answerSentences===true
+    const answerBound=answerSentences?bindReviewedAnswerSentences(claim.candidate,review):null
+    if(answerSentences&&(!answerBound||scope.allowOriginalRead||scope.targets.length||scope.gapTargets?.length||
+      !job.payload.projectSourceOnly||!job.payload.sectionResearchOnly))throw failure('限定句子返修的原审核锚点已变化。','SECTION_REVIEW_REVISION_SOURCE')
     const originals=sources.map(file=>({materialId:file.sourceId,path:file.path,name:file.name,
      coveredPages:[...new Set(evidence.filter(row=>row.materialId===file.sourceId).flatMap(row=>row.pages??[]))]}))
     const authoredScope=claim.authorizedReviewRevisionReplay&&recovery?.confirmedTask===claim.taskId?recovery.previousScopes?.[claim.taskId]:scoped
@@ -1646,6 +1651,12 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
      const marker='\n任务数据：', i=limitedPrompt.lastIndexOf(marker)
      if(i<0)throw failure('返修提示缺少冻结数据。')
      limitedPrompt=limitedPrompt.slice(0,i)+'\n只修改审核指出的两条判断和汇总中的相应短语。对跨页论断，不得沿用同一页摘要中的内容，先限于批准原件逐页读取审核点名的物理页，按页提交独立逐字引文，保留实际页码；引用只能支撑其本身。若无直接证据，缩窄表述。逐项区分历史事实、仍待核的前提和未采用的可疑值，不能写成一律未采用。保留其他已核结果和结论性质。'+limitedPrompt.slice(i)
+    }
+    if(answerBound){
+     limitedPrompt='仅修改原独立审核点名的句子，不改变其他文字、结论、备注或证据。不联网、不增材料、不做计算。若原件所载是历史基准或观察值，不当作今天的事实或已确认管理要求；区分记录值、目标、待核事项。输出唯一紧凑 JSON，形如 {"taskId":"原任务","candidateHash":"原哈希","edits":[{"index":0,"text":"完整替换句体，不含句号或换行"}]}。每个索引必须有且仅有一个实际修改，无其他字段。\n任务数据：'+
+      JSON.stringify({taskId:claim.taskId,candidateHash:claim.candidate.candidateHash,answer:claim.candidate.finding.answer,
+       review:review.issueDetails,spans:answerBound.spans.map(({original,anchor},index)=>({index,original,anchor})),
+       evidence:answerBound.evidenceIndexes.map(index=>({index,...claim.candidate.evidence[index]}))})
     }
     const source=claim.authorizedReviewRevisionReplay
     let response
@@ -1669,7 +1680,15 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
     }
     const patchInput=source&&claim.authorizedReviewRevision.sourceResearchCount===2&&scope.allowOriginalRead?
       normalizeEchoedOriginalMetadata(response.response,sources,decodeLayoutResponse):response.response
-    const patched=applySectionReviewRevision(patchInput,claim.candidate,{...scope,archiveUnnumberedAnswer:archiveRevision,allowInternalNotes:!!scoped,evidenceCount:evidence.length})
+    let patched
+    if(answerBound){
+     let answerPatch
+     try{answerPatch=JSON.parse(patchInput)}catch{throw failure('限定句子返修未返回完整 JSON。','SECTION_REVIEW_REVISION_SOURCE')}
+     const answer=decodeBoundAnswerPatch(answerPatch,claim.taskId,claim.candidate.candidateHash,claim.candidate.finding.answer,answerBound)
+     if(answer===null)throw failure('限定句子返修超出原审核的精确字段。','SECTION_REVIEW_REVISION_SOURCE')
+     execution={...execution,authorizedReviewRevision:{...execution.authorizedReviewRevision,answerPatch}}
+     patched={finding:{...claim.candidate.finding,answer}}
+    }else patched=applySectionReviewRevision(patchInput,claim.candidate,{...scope,archiveUnnumberedAnswer:archiveRevision,allowInternalNotes:!!scoped,evidenceCount:evidence.length})
     if(archiveRevision&&claim.authorizedReviewRevision.sourceReviewCount===2){
      const unchanged=unchangedArchivedReviewPositions(claim.candidate,{finding:patched.finding},review)
      if(!unchanged||unchanged.length)throw failure('限定返修未实际修改审核指明的字段：'+(unchanged?.join('、')??'位置未核定')+'。未发起下一次独立审核。','SECTION_REVIEW_REVISION_NO_CHANGE')
@@ -1954,7 +1973,9 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
        throw failure('补审的输出限额回执未绑定原候选。','SECTION_REVIEW_REPLAY_SOURCE')
      prompt=compactOutputLimitedReview(prompt,claim.outputLimitReview.variant)
     }
-    result=await invoke(prompt,allowWebRead,role==='research'?calculationContext(claim.spec,materials,context.baseEvidence):null,!claim.outputLimitReview)
+    const answerReview=role==='review'&&amended?.answerSentences===true&&amended.taskId===claim.spec.id
+    if(answerReview)prompt=compactOutputLimitedReview(prompt)
+    result=await invoke(prompt,answerReview?false:allowWebRead,role==='research'?calculationContext(claim.spec,materials,context.baseEvidence):null,!claim.outputLimitReview&&!answerReview)
      if(claim.gapContinuation)execution={...execution,gapContinuation:claim.gapContinuation}
     accepted=role==='review'?sectionReview(result.response,claim.spec,claim.candidate,sectionReviewEvidence(claim.candidate,claim.dependencies),sectionReviewEcho(claim.candidate,claim.dependencies,claim.feedback,job.payload.researchContinuationVersion)):candidate(scoped?JSON.stringify(checkedScopeFinding(decodeSectionResearchResponse(result.response),scoped)):result.response,result,execution.calculations)
    }
