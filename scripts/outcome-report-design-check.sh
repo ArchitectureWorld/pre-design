@@ -110,6 +110,7 @@ run_suite outcome-contracts \
   web/app/tests/workflow-outcome-writing.test.mjs \
   web/app/tests/referenced-proposal-inheritance.test.mjs \
   web/app/tests/workflow-qualitative-visuals.test.mjs \
+  web/app/tests/presentation-deck-visual-coverage.test.mjs \
   web/app/tests/workflow-research-continuation.test.mjs \
   web/app/tests/workflow-partial-delivery.test.mjs \
   web/app/tests/native-handoff-continuation.test.mjs \

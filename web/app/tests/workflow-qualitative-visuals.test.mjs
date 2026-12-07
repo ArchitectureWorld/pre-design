@@ -44,6 +44,13 @@ function fixture(kind='comparison'){
  return {outline,plan,findings,handoff,response,first,options,parse}
 }
 
+test('deck-level visual coverage is opt-in for full-deck generation and does not affect page-only contracts',()=>{
+ const {parse}=fixture()
+ assert.doesNotThrow(()=>parse(),'existing page-level validation remains valid for section output')
+ assert.throws(()=>parse(undefined,{requireDeckVisualCoverage:true}),error=>
+  error.editorialFeedback?.some(issue=>issue.field==='图文覆盖'&&issue.category==='page-visual'))
+})
+
 function rendered(item,role){
  const pkg=compositionPackage(),page={id:item.id,number:1,chapterTitle:'服务组织',sectionTitle:'入口服务组织',item}
  pkg.layouts[0].slots=[
