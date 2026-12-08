@@ -1,3 +1,4 @@
+import {fitMeasuredPreviewMatrix} from './preview-table-matrix.mjs'
 import {resolvePage} from './layout-library/contract.mjs'
 const LEGACY='pre-design-native-html-v1.0';
 const EPS=1e-5;
@@ -74,8 +75,26 @@ export function measuredPreviewTitleFit(page,issue,config){
  return {...page,nativeLayout:{...l,layout:{...l.layout,slots}}};
 }
 
+// Only promote a legacy table after the existing measured claim fit has
+// already accepted its identity and binding. Reuse the native slot builder,
+// but never shrink text to make the new rendering fit.
+function promoteLegacyComparison(page){
+ const bodySize=page.nativeLayout?.theme?.bodySize;
+ if(!Number.isFinite(bodySize)||bodySize<24||bodySize>30)return null;
+ try{
+  const l=resolvePage({page,measuredCompactTable:true});
+  const slots=l.layout?.slots;
+  if(!l.platformStructuredDefault||!slots||l.theme.bodySize!==bodySize||
+    !slots.some(s=>s.role==='table')||!slots.some(s=>s.role==='source')||
+    slots.some(s=>['claim','body','text'].includes(s.role)&&s.style?.fontSize!==bodySize))return null;
+  return {...l,layout:{...l.layout,slots:slots.map(s=>s.role==='table'?{
+   ...s,style:{...s.style,fontSize:Math.max(bodySize,s.style?.fontSize??0)}
+  }:s)}};
+ }catch{return null}
+}
+
 // Carry fitting evidence in a private per-attempt set, never in stored authored pages.
-export async function fitMixedSourcePreview(initial,error,config,compile,verify,splitTables) {
+export async function fitMixedSourcePreview(initial,error,config,compile,verify,splitTables,{verifyMatrix}={}) {
  let pages=initial;
  const fitted=new Set();
  let lastFingerprint=null;
@@ -88,6 +107,10 @@ export async function fitMixedSourcePreview(initial,error,config,compile,verify,
   const unique=new Set(issues.map(i=>i.pageId+'\0'+i.slot));if(unique.size!==issues.length)throw error;
   const key=JSON.stringify(issues.map(i=>[i.pageId,i.slot,i.clientHeight,i.scrollHeight,i.clientWidth,i.scrollWidth]).sort());
   if(key===lastFingerprint)throw error;lastFingerprint=key;
+  if(verifyMatrix){
+   const result=await fitMeasuredPreviewMatrix(pages,error,config,verifyMatrix,{fitted,promoteLegacy:promoteLegacyComparison});
+   if(result)return result;
+  }
   const tableOnly=issues.filter(i=>i.slot==='table');
   // For a page with both issues split the table first, then measure the new lead page again.
   const splitIds=new Set(tableOnly.map(i=>i.pageId));

@@ -70,13 +70,31 @@ export function renderReadingGroups(rows,columns,{numeric=false,continuationCard
  }).join('')}</div>`
 }
 
+const sourceLabel=/^(?:资料来源|附件出处|原件位置|引用来源|原件定位|原文定位|引文出处|证据索引|资料引用)$/u
+// Limited alternative to card overflow for unmerged, readable short matrices.
+// A source column is never surfaced by this renderer path.
+export function canFitMeasuredComparisonMatrix(table){
+ const columns=table?.columns,rows=table?.rows
+ const cell=value=>typeof value==='string'&&value.trim()&&[...value].length<=120
+ return Array.isArray(columns)&&columns.length>=2&&columns.length<=3&&
+  columns.every(v=>cell(v)&&!sourceLabel.test(v.trim()))&&
+  Array.isArray(rows)&&rows.length>=4&&rows.length<=6&&
+  !table.headerMerges?.length&&!table.merges?.length&&
+  rows.every(row=>Array.isArray(row)&&row.length===columns.length&&row.every(cell))&&
+  new Set(rows.map(row=>row[0].trim())).size===rows.length
+}
+
 export function renderPresentationTable(table,options){
+ if(options?.measuredComparisonMatrix===true&&options?.chronologySequence!==true&&
+    options?.preserveStructure!==true&&canFitMeasuredComparisonMatrix(table)){
+  const widths=table.columns.length===2?[34,66]:[23,34,43]
+  return renderStructuredTable(table,{className:'ln-table-grid',columnWidths:widths})
+ }
  if(options?.chronologySequence===true&&options?.preserveStructure!==true){
   const chronological=eventTableMarkup(table)
   if(chronological)return '<style>'+eventTableCss+'</style>'+chronological
  }
  const labels=expandedTableColumns(table)
- const sourceLabel=/^(?:资料来源|附件出处|原件位置|引用来源|原件定位|原文定位|引文出处|证据索引|资料引用)$/u
  const indices=labels.map((label,i)=>i>0&&sourceLabel.test(label.trim())?-1:i).filter(i=>i>=0)
  const columns=indices.map(i=>labels[i])
  const rows=expandedTableRows(table).map(row=>indices.map(i=>row[i]))

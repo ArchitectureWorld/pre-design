@@ -521,7 +521,13 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
       if(body.formalPair||body.chronology||body.balanceOriginalPhoto||body.photoReview||body.archivedPhotoCompanion||job?.payload.publishPinned&&!atomicStage)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
-       const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions),splitMeasuredPreviewTables)
+       const verify=next=>verifyLayoutPages(next,qaOptions)
+       const verifyMatrix=!isRevision?async next=>{
+        const internal=await verify(next)
+        await verifyLayoutPages(next,{...qaOptions,requiredVisualPageIds:qaOptions.requiredVisualPageIds??[]})
+        return internal
+       }:undefined
+       const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,verify,splitMeasuredPreviewTables,{verifyMatrix})
        pages=updated.pages
        qa=updated.qa
        return
