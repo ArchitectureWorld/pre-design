@@ -3,6 +3,7 @@ import {fitPhotoCompanionClaim} from './photo-companion-proof.mjs'
 import {chronologyOnly,chronologyPreview} from './chronology-preview.mjs'
 import {photoOnlyRenderPreservesContent} from './source-only-photo-preview-proof.mjs'
 import {rebindStrictCopyPages,preservesStrictCopyPreview,fitStrictCopyClaim} from './strict-copy-preview.mjs'
+import {qualifiedRefreshPages,preservesQualifiedPages} from './qualified-refresh.mjs'
 import {pairedEvidenceLayout} from './paired-evidence-preview.mjs'
 import {reflowFormalDecision,isFormalDecisionLayoutOnly} from './formal-decision-preview.mjs'
 import {focusSelectedSourceFigures} from './source-figure-focus.mjs'
@@ -163,6 +164,15 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
      source.pages.map(page=>page.id===change.targetPageId?fitted:page)
     bindingRevision=cfg.revision
     requiredVisualPageIds=[change.targetPageId]
+    keepExistingMedia=true
+   }else if(body.qualifiedRefresh){
+    if(!eligiblePreview||isRevision||!layoutLibrary||!projectPhotos||!derivedSource?.qualifiedRefreshProof)
+     throw workflowError('仅可复用当前已审项目定点修订稿的原版式。')
+    const cfg=await layoutLibrary.bindings(p,conn)
+    pages=qualifiedRefreshPages(source,draft,cfg,body.qualifiedRefresh,derivedSource.qualifiedRefreshProof,packageDigest)
+    if(!pages)throw workflowError('原页、已审资料或版式已变化，保留原预览。')
+    assertProjectSourceMedia(pages,projectPhotos)
+    bindingRevision=cfg.revision
     keepExistingMedia=true
    }else if(body.copyRefresh){
     if(!eligiblePreview||isRevision||!layoutLibrary||!projectPhotos||!derivedSource?.copyOnlyProof||
@@ -427,6 +437,8 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    pages=numberedPages
    if(photoProof&&!photoOnlyRenderPreservesContent({previousPages:source.pages,nextPages:pages,...photoProof}))
     throw workflowError('单页试排改变了受保护内容，原预览保留。')
+   if(body.qualifiedRefresh&&!preservesQualifiedPages(source,pages,derivedSource.qualifiedRefreshProof))
+    throw workflowError('定点修订改变了原版式或非目标页面，保留原预览。')
    if(body.copyRefresh&&!preservesStrictCopyPreview(source,pages,derivedSource.copyOnlyProof,body.copyRefresh))
     throw workflowError('试排改变了原结构或非目标页，原预览保留。')
    if(body.chronology&&!chronologyOnly(source.pages,pages,body.chronology.pageId,packageDigest))
@@ -481,7 +493,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
        pages=fixed
        return
       }
-      if(body.formalPair||body.chronology||body.balanceOriginalPhoto||body.photoReview||body.archivedPhotoCompanion||job?.payload.publishPinned&&!atomicStage)throw error
+      if(body.qualifiedRefresh||body.formalPair||body.chronology||body.balanceOriginalPhoto||body.photoReview||body.archivedPhotoCompanion||job?.payload.publishPinned&&!atomicStage)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
        const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions),splitMeasuredPreviewTables)
@@ -524,7 +536,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(bindingRevision!==null&&document.editorial){
     document.openingLayoutVersion=OPENING_LAYOUT_VERSION
     // Layout-only revisions keep the opening policy of their source visual.
-    if((!isRevision&&!body.copyRefresh)||source?.openingCopyVersion===OPENING_COPY_VERSION)document.openingCopyVersion=OPENING_COPY_VERSION
+    if((!isRevision&&!body.copyRefresh&&!body.qualifiedRefresh)||source?.openingCopyVersion===OPENING_COPY_VERSION)document.openingCopyVersion=OPENING_COPY_VERSION
    }
    if(document.editorial||researchScope?.completion==='partial')document.pageCount=pages.length+reportOpeningPages(document).length
    if(bindingRevision!==null){
