@@ -1,3 +1,4 @@
+import {archivedLayoutDefault,missingRestoredPageLayoutError} from './archived-layout-default.mjs'
 import {restoredSectionPrompt} from './restored-section-prompt.mjs'
 import {readScopedRevisionSource} from './scoped-revision-checkpoint.mjs'
 import {prepareArchivedReviewCheckpoint,appendArchivedReviewCheckpoint} from './archive-only-checkpoint.mjs'
@@ -1116,7 +1117,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               const priorRepair=await workers.replayWorkflow(p,job.payload.resumeEditorialJobId,controller.signal)
               if(priorRepair.webReads?.length)throw Object.assign(fail(409,'原返修稿含外部来源，不能复用。'),{code:'SOURCE_ONLY_EDITORIAL'})
               const recordedPlan=scopedEditorialPlan(incumbent,feedback)
-              incumbent=job.payload.recoverStageEditorialDuplicate===true
+              if(job.payload.restoreArchivedSinglePageLayout===true&&!Array.isArray(priorRepair.webReads))
+                throw fail(409,'原返修归档的来源无法核验。')
+              incumbent=job.payload.restoreArchivedSinglePageLayout===true
+               ?applyScopedEditorial(recordedPlan,archivedLayoutDefault(recordedPlan,priorRepair.response))
+               :job.payload.recoverStageEditorialDuplicate===true
                ?recoverDuplicateEditorialPage(recordedPlan,priorRepair.response,{mirrorChapterLead:!!job.payload.priorStageStructureRecoveryJobId,reflowChapterLead:!!job.payload.priorStageLeadRecoveryJobId})
                :applyScopedEditorial(recordedPlan,priorRepair.response)
               feedback=await check(incumbent)
@@ -1189,6 +1194,9 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                   return runText('report',p,nextPrompt,{structuredWorkflow:true})
                 }})
               await dossierIntegration.store.assertJobCurrent(p,job.dossierTask)
+            }else if(job.payload.restoreArchivedSinglePageLayout===true){
+              if(feedback?.length)throw Object.assign(fail(409,'归档版式补齐后仍有正文问题，未保存。'),{code:'SOURCE_ONLY_EDITORIAL',editorialFeedback:feedback})
+              result={response:incumbent,eventCount:0,modelCalls:0}
             }else if(job.payload.recoverStageEditorialDuplicate===true){
               if(feedback?.length)throw Object.assign(fail(409,'阶段修订合并后仍未通过正文审核，未保存。'),{code:'SOURCE_ONLY_EDITORIAL',editorialFeedback:feedback})
               result={response:incumbent,eventCount:0,modelCalls:0}
@@ -2199,6 +2207,17 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                     await dossierIntegration.store.assertLayoutSourceCurrent(current,attempt.id,conn)
                   }
                 }else if(recoveries.length)throw fail(409,'已对同一阶段返修尝试过一次结构恢复。')
+              }
+              if(repair.error===missingRestoredPageLayoutError&&!body.recoverStageEditorialDuplicate&&!body.restoreEditorialMediaJobId&&
+                 !body.allowStageDraft&&!x.allowStageDraft&&!y.allowStageDraft&&r.run_status==='completed'&&
+                 [x,y].every(f=>f.projectSourceOnly===true&&!f.publicResearch&&!f.automaticPublicResearch&&!f.policyResearch&&
+                    !f.publicEvidence?.length&&f.baseRevision===body.baseRevision)&&
+                 isDeepStrictEqual(prior.policy_snapshot,policy)&&isDeepStrictEqual(repair.policy_snapshot,policy)){
+                if((await query(`SELECT id FROM jobs WHERE project_id=$1 AND kind='workflow'
+                  AND payload->>'resumeEditorialJobId'=$2 AND payload->>'restoreArchivedSinglePageLayout'='true' LIMIT 1`,
+                  [current.id,body.resumeEditorialJobId],conn)).length)
+                  throw fail(409,'该归档页已尝试补齐呈现方式，不再重复。')
+                body.restoreArchivedSinglePageLayout=true
               }
               await dossierIntegration.store.assertLayoutSourceCurrent(current,body.resumeEditorialJobId,conn)
               if(body.restoreEditorialMediaJobId){
