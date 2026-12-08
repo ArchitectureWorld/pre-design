@@ -19,7 +19,52 @@ export async function readOutputLimitedReview(db, projectId, jobId, taskId, maxA
       AND (j.payload->>'generatePresentation'='true' OR (
         j.payload->>'projectSourceOnly'='true' AND j.payload->>'sectionResearchOnly'='true'
         AND NOT (j.payload ?| array['generatePresentation','publicResearch','automaticPublicResearch','publicEvidence'])
-        AND j.payload->>'policyResearch'='false' AND b.job_id=r.job_id AND t.research_count=1 AND t.review_count=1
+        AND j.payload->>'policyResearch'='false' AND b.job_id=r.job_id AND (
+          (t.research_count=1 AND t.review_count=1) OR (
+            t.research_count=2 AND t.review_count=2 AND t.revision=1
+            AND a.failure->>'code'='SECTION_MODEL_OUTPUT_LIMIT'
+            AND a.receipt->>'turnOutcome'='max-tokens'
+            AND b.finished_at<=a.started_at AND b.receipt->>'scope'='section-agent'
+            AND b.receipt->>'role'='research' AND b.receipt->>'attemptId'=b.id::text
+            AND b.receipt->>'sessionId'='section-research-'||b.id::text
+            AND b.receipt->>'requestedPolicyRevision'=r.policy_revision::text
+            AND b.receipt->>'outcome'='completed' AND b.receipt->>'turnOutcome'='completed'
+            AND b.receipt#>>'{parent,status}'='recorded' AND b.receipt#>'{parent,requests,0}' IS NOT NULL
+            AND b.receipt#>'{calls,0}' IS NOT NULL
+            AND a.receipt->>'sessionId'='section-review-'||a.id::text AND a.receipt#>'{calls,0}' IS NOT NULL
+            AND (SELECT count(*) FROM pd_section_agent_attempts prior_chain_size
+                 WHERE prior_chain_size.job_id=r.job_id AND prior_chain_size.task_id=t.task_id)=4
+            AND EXISTS (
+              SELECT 1 FROM pd_section_agent_attempts previous_candidate
+              JOIN pd_section_agent_attempts previous_review ON previous_review.job_id=previous_candidate.job_id
+                AND previous_review.task_id=previous_candidate.task_id AND previous_review.revision=previous_candidate.revision
+              WHERE previous_candidate.job_id=r.job_id AND previous_candidate.task_id=t.task_id
+                AND previous_candidate.revision=0 AND previous_candidate.role='research' AND previous_candidate.state='saved'
+                AND previous_candidate.result->>'candidateHash' ~ '^[a-f0-9]{64}$'
+                AND previous_candidate.result->>'candidateHash'<>b.result->>'candidateHash'
+                AND previous_candidate.finished_at<=previous_review.started_at
+                AND previous_candidate.receipt->>'scope'='section-agent' AND previous_candidate.receipt->>'role'='research'
+                AND previous_candidate.receipt->>'attemptId'=previous_candidate.id::text
+                AND previous_candidate.receipt->>'sessionId'='section-research-'||previous_candidate.id::text
+                AND previous_candidate.receipt->>'requestedPolicyRevision'=r.policy_revision::text
+                AND previous_candidate.receipt->>'outcome'='completed' AND previous_candidate.receipt->>'turnOutcome'='completed'
+                AND previous_candidate.receipt#>>'{parent,status}'='recorded'
+                AND previous_candidate.receipt#>'{parent,requests,0}' IS NOT NULL AND previous_candidate.receipt#>'{calls,0}' IS NOT NULL
+                AND previous_review.role='review' AND previous_review.state='saved'
+                AND previous_review.result->>'decision'='revise' AND previous_review.result->>'modelDecision'='revise'
+                AND previous_review.result->'modelIssues'=previous_review.result->'issues'
+                AND to_jsonb(t.feedback)=previous_review.result->'issues'
+                AND previous_review.finished_at<=b.started_at
+                AND previous_review.receipt->>'scope'='section-agent' AND previous_review.receipt->>'role'='review'
+                AND previous_review.receipt->>'attemptId'=previous_review.id::text
+                AND previous_review.receipt->>'sessionId'='section-review-'||previous_review.id::text
+                AND previous_review.receipt->>'requestedPolicyRevision'=r.policy_revision::text
+                AND previous_review.receipt->>'outcome'='completed' AND previous_review.receipt->>'turnOutcome'='completed'
+                AND previous_review.receipt#>>'{parent,status}'='recorded'
+                AND previous_review.receipt#>'{parent,requests,0}' IS NOT NULL AND previous_review.receipt#>'{calls,0}' IS NOT NULL
+            )
+          )
+        )
       )) AND j.payload#>'{sectionRecovery,outputLimitReview}' IS NULL
       AND t.state='blocked' AND t.block_reason='review_failed' AND t.review_count>0 AND t.review_count<$4
       AND t.review_id IS NULL AND t.review_replay_attempt_id IS NULL AND t.scope_review_attempt_id IS NULL
