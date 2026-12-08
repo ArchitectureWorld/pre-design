@@ -137,7 +137,14 @@ export async function readyUntouchedDependencies(db,projectId,jobId,authorizedSu
     AND t.task_id=h.payload#>>'{sectionRecovery,outputLimitReview,taskId}'
     AND t.candidate_id::text=h.payload#>>'{sectionRecovery,outputLimitReview,candidateId}'
     AND t.revision::text=h.payload#>>'{sectionRecovery,outputLimitReview,revision}'
-    AND t.review_count=2 AND h.payload#>>'{sectionRecovery,outputLimitReview,reviewCount}'='1'
+    AND (
+      (t.review_count=2 AND h.payload#>>'{sectionRecovery,outputLimitReview,reviewCount}'='1')
+      OR (t.research_count=2 AND t.review_count=3 AND t.revision=1
+        AND h.payload#>>'{sectionRecovery,outputLimitReview,reviewCount}'='2'
+        AND h.payload#>>'{sectionRecovery,outputLimitReview,sourceOnly}'='true'
+        AND h.payload->>'sectionResearchOnly'='true' AND h.payload->>'projectSourceOnly'='true'
+        AND COALESCE(h.payload->>'generatePresentation','false')='false')
+    )
   JOIN pd_section_agent_attempts v ON v.id=t.review_id AND v.job_id=h.job_id AND v.task_id=t.task_id
     AND v.revision=t.revision AND v.role='review' AND v.state='saved' AND v.finished_at IS NOT NULL
   WHERE h.depth=0 AND (
