@@ -1731,7 +1731,12 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         if(current.owner_id!==req.user.id)throw fail(403,'仅项目所有者可授权原件定点返修。')
         const {scopedSourceSelector:selector,...request}=body
         scopedSourceRevision=await readScopedRevisionSource(db,{projectId:current.id,ownerId:req.user.id,...selector,
-          digest:frozenDigest,reviewEvidence:sectionReviewEvidence,sectionInputHash})
+          digest:frozenDigest,reviewEvidence:sectionReviewEvidence,sectionInputHash,
+          ...(selector.variant==='coupled-review'?{
+            readNative:row=>workers.replaySectionAttempt(current,{attemptId:row.reviewId,role:'review',sessionId:row.reviewReceipt.sessionId,
+              policyRevision:row.policyRevision,policySnapshot:row.policy,expectedExecution:row.reviewReceipt}),
+            normalize:(raw,row,evidence,data)=>sectionReview(raw,row.spec,row.candidate,evidence,sectionReviewEcho(row.candidate,[],data.feedback??[],1)),
+            strictEnvelope:strictReviewEnvelope}: {})})
         if(!scopedSourceRevision||scopedSourceRevision.row.payload.baseRevision!==request.baseRevision||
            scopedSourceRevision.row.outlineVersion!==request.outlineVersion)throw fail(409,'已归档意见或原件证据范围不符合定点返修。')
         body={...request,projectSourceOnly:true,sectionResearchOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true,
@@ -2225,7 +2230,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         if(scopedSourceRevision){
           const {authorizedBy,...g}=body.sectionRecovery.scopedSourceRevision
           const pinned=await readScopedRevisionSource(conn,{projectId:current.id,ownerId:authorizedBy,headJobId:g.headJobId,taskId:g.taskId,
-            legacyCandidateHash:g.oldCandidateHash,variant:g.variant,digest:frozenDigest,reviewEvidence:sectionReviewEvidence,sectionInputHash})
+            legacyCandidateHash:g.oldCandidateHash,variant:g.variant,coupled:g.coupled,verified:g.verified,digest:frozenDigest,reviewEvidence:sectionReviewEvidence,sectionInputHash})
           if(!pinned||!isDeepStrictEqual(pinned.grant,g)||!isDeepStrictEqual(pinned.row.policy,policy)||
              !isDeepStrictEqual(await platform.getPolicy(conn,true),policy))throw fail(409,'原件、模型或本节最新审核已变化。')
         }
@@ -2461,11 +2466,14 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   })
   app.post('/api/projects/:id/workflow/checkpoint-scoped-source-revision',req=>{
     requireAdmin(req)
-    const {headJobId,taskId,legacyCandidateHash,variant,...body}=base.extend({
+    const {headJobId,taskId,legacyCandidateHash,variant,coupled,...body}=base.extend({
       outlineVersion:z.number().int().positive(),headJobId:idSchema,taskId:workflowBlockId,
-      legacyCandidateHash:z.string().regex(/^[a-f0-9]{64}$/u),variant:z.literal('audit-context').optional()
-    }).strict().parse(req.body)
-    return enqueue(req,'workflow',{...body,scopedSourceSelector:{headJobId,taskId,legacyCandidateHash,...(variant?{variant}:{})}})
+      legacyCandidateHash:z.string().regex(/^[a-f0-9]{64}$/u),variant:z.enum(['audit-context','coupled-review']).optional(),
+      coupled:z.object({inferenceIndex:z.number().int().min(0).max(500),relatedIssueIndexes:z.array(z.number().int().min(0).max(9)).min(1).max(10),
+        packet:z.object({edits:z.array(z.object({index:z.number().int().min(0).max(9),text:z.string().min(1).max(640)}).strict()).min(1).max(10),
+          inference:z.string().min(1).max(640),methodAssumption:z.string().min(1).max(240)}).strict()}).strict().optional()
+    }).strict().refine(v=>(v.variant==='coupled-review')===!!v.coupled).parse(req.body)
+    return enqueue(req,'workflow',{...body,scopedSourceSelector:{headJobId,taskId,legacyCandidateHash,...(variant?{variant}:{}),...(coupled?{coupled}:{})}})
   })
   app.post('/api/projects/:id/workflow/checkpoint-literal-review',req=>{
     requireAdmin(req)

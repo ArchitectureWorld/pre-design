@@ -1,3 +1,4 @@
+import {verifiedFallbackTransport} from './native-transport.mjs'
 import {buildAuditScopePacket,auditScopeReferenceInstruction} from './audit-scope.mjs'
 import {readSettledSectionArchive} from './archive-settle.mjs'
 // BEGIN isolated frozen literal lane
@@ -1545,11 +1546,13 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
     const instruction='\n按确认的节范围独立审查完整候选。区分事实所需的证据与后续方案的待决前提。尚未核实的保护区、规划或数据应继续明示待核；有明确范围和用途的待核事项不应被写成已证事实，也不应该单凭待核存在就要求删除。按真实、仍影响判断的缺口决定通过、返修或阻塞，不能因是定点修正自动通过。'
     prompt=ordinarySectionOutputProtocol(prompt.slice(0,at)+instruction+(audit?' '+auditScopeReferenceInstruction:'')+'\n任务数据：'+JSON.stringify(packet),'review',false,true)
     result=await invoke(prompt,false,null,false)
-    const usage=configuredVisionTransport({attemptId,receipt:execution,policy:job.policy_snapshot})
-    if(!usage)throw failure('未核实本次独立复审的配置路由。','SECTION_RECEIPT_MISSING')
+    const simpleUsage=configuredVisionTransport({attemptId,receipt:execution,policy:job.policy_snapshot})
+    if(!simpleUsage&&g.variant!=='coupled-review')throw failure('未核实本次独立复审的配置路由。','SECTION_RECEIPT_MISSING')
     const archive=await readSettledSectionArchive({replay:opts=>workers.replaySectionAttempt(project,opts),options:{attemptId,role,sessionId:execution.sessionId,policyRevision,
       policySnapshot:job.policy_snapshot,expectedExecution:execution,signal:attemptSignal}})
     const proof=archive?.proof
+    const usage=simpleUsage??verifiedFallbackTransport({attemptId,receipt:execution,policy:job.policy_snapshot,proof})
+    if(!usage)throw failure('未核实本次独立复审的配置路由。','SECTION_RECEIPT_MISSING')
     if(!isDeepStrictEqual(archive.execution,execution)||archive.prompt!==prompt||archive.response!==result.response||
        archive.materialReads?.length!==0||archive.webReads?.length!==0||proof?.attemptId!==attemptId||proof.role!=='review'||
        proof.projectId!==project.id||proof.policyRevision!==policyRevision||proof.sessionId!==execution.sessionId||

@@ -1,3 +1,4 @@
+import {verifiedFallbackTransport} from './native-transport.mjs'
 import {readScopedRevisionSource,openScopedRevisionCandidate,assertScopedRevisionReview} from './scoped-revision-checkpoint.mjs'
 import {configuredVisionTransport} from './configured-review-transport.mjs'
 import {sectionInputHash as revisionInputHash} from './section-agents.mjs'
@@ -1737,7 +1738,8 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
              card.receipt?.projectionHash!==g.projectionHash||p?.role!=='review'||p.projectId!==run.project_id||
              p.policyRevision!==g.policyRevision||p.attemptId!==attemptId||p.sessionId!==receipt.sessionId||
              !validGroundingHash(p.transcriptHash)||p.responseHash!==digest(t.response)||p.promptHash!==digest(t.prompt)||
-             !configuredVisionTransport({receipt,attemptId,policy:jobPolicy?.policy_snapshot})||
+             !t.usage||!isDeepStrictEqual(t.usage,configuredVisionTransport({receipt,attemptId,policy:jobPolicy?.policy_snapshot})??
+                (g.variant==='coupled-review'?verifiedFallbackTransport({receipt,attemptId,policy:jobPolicy?.policy_snapshot,proof:p}):null))||
              !isDeepStrictEqual(sectionReview(t.response,task.spec,card.result,evidence,sectionReviewEcho(card.result,[],[],1)),value))
             throw error('RECEIPT_MISMATCH','定点返修的独立审核或模型收执不完整。')
           const next=reviewerOutcome(value,task)

@@ -1,3 +1,4 @@
+import {readCoupledScopedSource} from './coupled-source.mjs'
 import {classifyMissingAuditReference} from './audit-scope.mjs'
 import {isDeepStrictEqual as same} from 'node:util'
 import {randomUUID} from 'node:crypto'
@@ -6,7 +7,9 @@ const HEX=/^[0-9a-f]{64}$/u
 const sourceOnly=p=>p?.sectionAgents===true&&p.sectionResearchOnly===true&&p.projectSourceOnly===true&&p.policyResearch===false&&
   p.researchContinuationVersion===1&&!p.generatePresentation&&!p.publicResearch&&!p.automaticPublicResearch&&!p.scopedResearch&&!p.publicEvidence
 const reject=()=>Object.assign(new Error('原件返修的已签名意见、证据范围或独立审核次数已变化。'),{code:'SECTION_SCOPED_REVISION_MISMATCH',statusCode:409})
-export async function readScopedRevisionSource(c,{projectId,ownerId,headJobId,taskId,legacyCandidateHash,continuationId=null,variant=undefined,digest,reviewEvidence,sectionInputHash}){
+export async function readScopedRevisionSource(c,{projectId,ownerId,headJobId,taskId,legacyCandidateHash,continuationId=null,variant=undefined,coupled,verified,strictEnvelope,normalize,readNative,digest,reviewEvidence,sectionInputHash}){
+ if(variant==='coupled-review')return await readCoupledScopedSource(c,{projectId,ownerId,headJobId,taskId,legacyCandidateHash,
+   continuationId,coupled,verified,strictEnvelope,normalize,readNative,digest,reviewEvidence,sectionInputHash})
  const audit=variant==='audit-context'
  if(variant!==undefined&&!audit)return null
  const {rows}=await c.query(`
@@ -78,7 +81,7 @@ export async function readScopedRevisionSource(c,{projectId,ownerId,headJobId,ta
 }
 
 export async function openScopedRevisionCandidate(c,{jobId,projectId,ownerId,grant,sourceLoader,digest}){
- const scoped=await sourceLoader(c,{projectId,ownerId,headJobId:grant.headJobId,taskId:grant.taskId,legacyCandidateHash:grant.oldCandidateHash,variant:grant.variant,continuationId:jobId})
+ const scoped=await sourceLoader(c,{projectId,ownerId,headJobId:grant.headJobId,taskId:grant.taskId,legacyCandidateHash:grant.oldCandidateHash,variant:grant.variant,coupled:grant.coupled,verified:grant.verified,continuationId:jobId})
  if(!scoped||grant.authorizedBy!==ownerId||!same(scoped.grant,(( {authorizedBy,...g})=>g)(grant)))throw reject()
  const id=randomUUID(),next=grant.sourceRevision+1
  const receipt={scope:'signed-original-source-projection',role:'research',sourceJobId:grant.headJobId,
@@ -95,17 +98,17 @@ export async function openScopedRevisionCandidate(c,{jobId,projectId,ownerId,gra
   CASE WHEN task_id=$3 THEN $4::uuid ELSE candidate_id END,CASE WHEN task_id=$3 THEN NULL ELSE review_id END,
   CASE WHEN task_id=$3 THEN '{}'::text[] ELSE feedback END,feedback_hashes,
   CASE WHEN task_id=$3 THEN NULL ELSE block_reason END,
-  repair_attempt_id,repair_reply_attempt_id,scope_review_attempt_id,final_grounding_replay_attempt_id,authorized_review_revision,
+  repair_attempt_id,repair_reply_attempt_id,scope_review_attempt_id,final_grounding_replay_attempt_id,CASE WHEN task_id=$3 AND $6::boolean THEN NULL ELSE authorized_review_revision END,
   authorized_revision_replay_attempt_id,review_replay_attempt_id FROM pd_section_agent_tasks WHERE job_id=$1`,
- [grant.headJobId,jobId,grant.taskId,id,next])
+ [grant.headJobId,jobId,grant.taskId,id,next,grant.variant==='coupled-review'])
  const check=await c.query(`WITH old AS (SELECT * FROM pd_section_agent_tasks WHERE job_id=$1),
  new AS (SELECT * FROM pd_section_agent_tasks WHERE job_id=$2)
  SELECT 1 FROM old o FULL JOIN new n USING(task_id)
  WHERE o.task_id IS NULL OR n.task_id IS NULL OR
   (to_jsonb(n)-'job_id'-'created_at'-'updated_at') IS DISTINCT FROM
   ((to_jsonb(o)-'job_id'-'created_at'-'updated_at') || CASE WHEN o.task_id=$3 THEN jsonb_build_object(
-   'state','awaiting_review','revision',$5::int,'candidate_id',$4::uuid,'review_id',NULL,'feedback',to_jsonb('{}'::text[]),'block_reason',NULL)
-   ELSE '{}'::jsonb END) LIMIT 1`,[grant.headJobId,jobId,grant.taskId,id,next])
+   'state','awaiting_review','revision',$5::int,'candidate_id',$4::uuid,'review_id',NULL,'feedback',to_jsonb('{}'::text[]),'block_reason',NULL) || CASE WHEN $6::boolean THEN jsonb_build_object('authorized_review_revision',NULL) ELSE '{}'::jsonb END
+   ELSE '{}'::jsonb END) LIMIT 1`,[grant.headJobId,jobId,grant.taskId,id,next,grant.variant==='coupled-review'])
  if(check.rowCount)throw reject()
 }
 export async function assertScopedRevisionReview(c,{jobId,task,grant,role}){
