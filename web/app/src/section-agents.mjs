@@ -1,3 +1,4 @@
+import {readSettledSectionArchive} from './archive-settle.mjs'
 // BEGIN isolated frozen literal lane
 import {configuredVisionTransport} from './configured-review-transport.mjs'
 // END isolated frozen literal lane
@@ -1542,8 +1543,8 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
     result=await invoke(prompt,false,null,false)
     const usage=configuredVisionTransport({attemptId,receipt:execution,policy:job.policy_snapshot})
     if(!usage)throw failure('未核实本次独立复审的配置路由。','SECTION_RECEIPT_MISSING')
-    const archive=await workers.replaySectionAttempt(project,{attemptId,role,sessionId:execution.sessionId,policyRevision,
-      policySnapshot:job.policy_snapshot,expectedExecution:execution,signal:attemptSignal})
+    const archive=await readSettledSectionArchive({replay:opts=>workers.replaySectionAttempt(project,opts),options:{attemptId,role,sessionId:execution.sessionId,policyRevision,
+      policySnapshot:job.policy_snapshot,expectedExecution:execution,signal:attemptSignal}})
     const proof=archive?.proof
     if(!isDeepStrictEqual(archive.execution,execution)||archive.prompt!==prompt||archive.response!==result.response||
        archive.materialReads?.length!==0||archive.webReads?.length!==0||proof?.attemptId!==attemptId||proof.role!=='review'||
