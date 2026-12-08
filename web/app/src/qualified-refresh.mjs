@@ -42,3 +42,43 @@ export function preservesQualifiedPages(source,pages,proof){
  }
  return replaced===1
 }
+
+const roles=['title','claim','body','table','source']
+const eps=1e-6
+const finite=Number.isFinite
+// Reclaim only the explicitly empty body row. Clip, change font or move neighbouring pages: never.
+export function fitQualifiedTableOverflow(source,pages,proof,error){
+ if(!preservesQualifiedPages(source,pages,proof)||error?.code!=='LAYOUT_PAGE_UNFIT'||
+    !Array.isArray(error.pageIssues)||error.pageIssues.length<1||error.pageIssues.length>2)return null
+ const page=pages.find(p=>p.id===proof.pageId),native=page?.nativeLayout,canvas=native?.canvas,layout=native?.layout,slots=layout?.slots
+ if(!canvas||!finite(canvas.height)||canvas.height<500||canvas.height>2400||
+    !['pre-design-native-html-v1.0','pre-design-native-html-v2.0'].includes(native.renderer)||
+    layout.kind!=='table'||!Array.isArray(page.item.points)||page.item.points.length||
+    !Array.isArray(page.item.table?.rows)||!page.item.table.rows.length||page.tablePart||
+    !Array.isArray(slots)||!same(slots.map(s=>s.role),roles))return null
+ for(let i=0;i<slots.length;i++){
+  const s=slots[i],r=s.rect
+  if(!r||s.binding||s.layer!=null&&s.layer!==0||s.id&&s.id!==s.role||
+    ![r.x,r.y,r.w,r.h].every(finite)||r.w<=0||r.h<=0||
+    r.x<0||r.y<0||r.x+r.w>1+eps||r.y+r.h>1+eps||
+    Math.abs(r.x-slots[0].rect.x)>eps||Math.abs(r.w-slots[0].rect.w)>eps||
+    i>0&&r.y+eps<slots[i-1].rect.y+slots[i-1].rect.h)return null
+ }
+ const debts=new Map()
+ for(const issue of error.pageIssues){
+  if(issue.pageId!==page.id||issue.code!=='overflow'||!['claim','table'].includes(issue.slot)||debts.has(issue.slot)||
+     issue.slotId||issue.binding||!Number.isInteger(issue.scrollHeight)||!Number.isInteger(issue.clientHeight)||
+     !Number.isInteger(issue.scrollWidth)||!Number.isInteger(issue.clientWidth)||issue.scrollWidth>issue.clientWidth||
+     issue.clientHeight<=0||issue.scrollHeight<=issue.clientHeight)return null
+  const slot=slots.find(s=>s.role===issue.slot)
+  // Chromium's measurements use the same pixel canvas. A stale or differently-sized observation cannot allocate space.
+  if(Math.abs(slot.rect.h*canvas.height-issue.clientHeight)>2)return null
+  debts.set(issue.slot,(issue.scrollHeight-issue.clientHeight+6)/canvas.height)
+ }
+ const claim=debts.get('claim')??0,table=debts.get('table')??0
+ if(slots[2].rect.h-claim-table<Math.max(.018,14/canvas.height))return null
+ const adjusted=slots.map(s=>s.role==='claim'?{...s,rect:{...s.rect,h:s.rect.h+claim}}:
+  s.role==='body'?{...s,rect:{...s.rect,y:s.rect.y+claim,h:s.rect.h-claim-table}}:
+  s.role==='table'?{...s,rect:{...s.rect,y:s.rect.y-table,h:s.rect.h+table}}:s)
+ return pages.map(p=>p===page?{...p,nativeLayout:{...native,layout:{...layout,slots:adjusted}}}:p)
+}

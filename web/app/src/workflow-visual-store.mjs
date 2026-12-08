@@ -3,7 +3,7 @@ import {fitPhotoCompanionClaim} from './photo-companion-proof.mjs'
 import {chronologyOnly,chronologyPreview} from './chronology-preview.mjs'
 import {photoOnlyRenderPreservesContent} from './source-only-photo-preview-proof.mjs'
 import {rebindStrictCopyPages,preservesStrictCopyPreview,fitStrictCopyClaim} from './strict-copy-preview.mjs'
-import {qualifiedRefreshPages,preservesQualifiedPages} from './qualified-refresh.mjs'
+import {qualifiedRefreshPages,preservesQualifiedPages,fitQualifiedTableOverflow} from './qualified-refresh.mjs'
 import {pairedEvidenceLayout} from './paired-evidence-preview.mjs'
 import {reflowFormalDecision,isFormalDecisionLayoutOnly} from './formal-decision-preview.mjs'
 import {focusSelectedSourceFigures} from './source-figure-focus.mjs'
@@ -493,7 +493,14 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
        pages=fixed
        return
       }
-      if(body.qualifiedRefresh||body.formalPair||body.chronology||body.balanceOriginalPhoto||body.photoReview||body.archivedPhotoCompanion||job?.payload.publishPinned&&!atomicStage)throw error
+      if(body.qualifiedRefresh){
+       const fitted=fitQualifiedTableOverflow(source,pages,derivedSource.qualifiedRefreshProof,error)
+       if(!fitted)throw error
+       qa=await verifyLayoutPages(fitted,qaOptions)
+       pages=fitted
+       return
+      }
+      if(body.formalPair||body.chronology||body.balanceOriginalPhoto||body.photoReview||body.archivedPhotoCompanion||job?.payload.publishPinned&&!atomicStage)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
        const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,next=>verifyLayoutPages(next,qaOptions),splitMeasuredPreviewTables)
