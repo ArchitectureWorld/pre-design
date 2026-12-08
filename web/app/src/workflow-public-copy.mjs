@@ -1,6 +1,9 @@
 const internalRequest=/(?:^|[。！\n])\s*(?:请问|请(?:您)?(?:提供|补充|确认|选择)|您(?:是否|希望))|(?:^|[。；\n])\s*(?:原文线索|额外假设|成立条件|推翻条件|反证标准|最小核验(?:动作)?|表单字段|本轮用户补充)\s*[：:]/u
 
 const producerOnly=/^(?:[\s>•*-]*)(?:任务指令|分析提纲|写稿要求|制作说明|排版要求|配图要求|生图提示词|AI绘图提示词|内部讨论|设计备注|演讲备注|汇报脚本指令)(?:\s*[：:]|\s*[。！？]?\s*$)|(?:^|[。；\n])\s*(?:请|需要|下一步(?:要|请))\s*(?:在(?:本页|左栏|右栏|页脚|PPT)|把(?:这页|这段|这些文字)|用(?:PPT|图片生成模型|AI生成))[^。；\n]{0,32}(?:添加|插入|替换|配图|排版|呈现|改成|生成|缩短)/imu
+// Workflow acceptance and deck-production notes are distinct from a site's
+// engineering acceptance conditions or an honest simulation disclaimer.
+const producerRationale=/(?:流程验收|平台验收|功能验收|测试(?:生成|导出|出图)(?:的)?链路)(?:性质|目的|编写|撰写|制作|测试|用例)|(?:验证|测试)(?:本次|本轮|平台|系统)?(?:出图效果|汇报流程|导出流程|写稿链路|排版效果)|(?:见|详见|参见|移入|留在|放入|仅列于|在)(?:范围|内部|演讲|制作|排版|编辑|设计)备注(?:中|内|说明|记录|标注|保留|另列|[。；，、！]|$)/u
 const producerOnlyIssue={
  category:'制作者口吻',
  direction:'把工作指令、提纲、制作说明、内部讨论或设计备注留到内部；公开正文只写已有支持的事实、分析判断、策略和实质约束，未核实的事实保持未知。',
@@ -195,7 +198,7 @@ export function publicCopyIssue(text,{strict=true,transition=false}={}){
  if(typeof text!=='string'||!text.trim())return null
  if(internalRequest.test(text)||!transition&&(strict?/[？?]/u.test(text):/[？?]\s*$/u.test(text)))return requestIssue
  if(inputRole.test(text))return inputRoleIssue
- if(producerOnly.test(text))return producerOnlyIssue
+ if(producerOnly.test(text)||producerRationale.test(text))return producerOnlyIssue
  if(!strict)return null
  const matched=editorialRules.find(rule=>rule.patterns.some(pattern=>pattern.test(text.trim())))
  return matched?{category:matched.category,direction:matched.direction}:null
