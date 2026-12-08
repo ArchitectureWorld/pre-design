@@ -1,3 +1,4 @@
+import {buildAuditScopePacket,auditScopeReferenceInstruction} from './audit-scope.mjs'
 import {readSettledSectionArchive} from './archive-settle.mjs'
 // BEGIN isolated frozen literal lane
 import {configuredVisionTransport} from './configured-review-transport.mjs'
@@ -1537,9 +1538,12 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
       throw failure('复审只能承接原件定点候选。','SECTION_REVIEW_REPLAY_SOURCE')
     const at=prompt.lastIndexOf('\n任务数据：')
     if(at<0)throw failure('定点候选缺少冻结证据。','SECTION_REVIEW_REPLAY_SOURCE')
-    const packet={...promptData(prompt),feedback:[]}
+    const audit=g.variant==='audit-context'?buildAuditScopePacket({candidate:claim.candidate,task:claim.spec}):undefined
+    if(g.variant==='audit-context'&&(!audit||digest(audit)!==g.auditPacketHash))
+      throw failure('本节确认的待核范围与本次补审不同。','SECTION_REVIEW_REPLAY_SOURCE')
+    const packet={...promptData(prompt),feedback:[],...(audit??{})}
     const instruction='\n按确认的节范围独立审查完整候选。区分事实所需的证据与后续方案的待决前提。尚未核实的保护区、规划或数据应继续明示待核；有明确范围和用途的待核事项不应被写成已证事实，也不应该单凭待核存在就要求删除。按真实、仍影响判断的缺口决定通过、返修或阻塞，不能因是定点修正自动通过。'
-    prompt=ordinarySectionOutputProtocol(prompt.slice(0,at)+instruction+'\n任务数据：'+JSON.stringify(packet),'review',false,true)
+    prompt=ordinarySectionOutputProtocol(prompt.slice(0,at)+instruction+(audit?' '+auditScopeReferenceInstruction:'')+'\n任务数据：'+JSON.stringify(packet),'review',false,true)
     result=await invoke(prompt,false,null,false)
     const usage=configuredVisionTransport({attemptId,receipt:execution,policy:job.policy_snapshot})
     if(!usage)throw failure('未核实本次独立复审的配置路由。','SECTION_RECEIPT_MISSING')

@@ -2225,7 +2225,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         if(scopedSourceRevision){
           const {authorizedBy,...g}=body.sectionRecovery.scopedSourceRevision
           const pinned=await readScopedRevisionSource(conn,{projectId:current.id,ownerId:authorizedBy,headJobId:g.headJobId,taskId:g.taskId,
-            legacyCandidateHash:g.oldCandidateHash,digest:frozenDigest,reviewEvidence:sectionReviewEvidence,sectionInputHash})
+            legacyCandidateHash:g.oldCandidateHash,variant:g.variant,digest:frozenDigest,reviewEvidence:sectionReviewEvidence,sectionInputHash})
           if(!pinned||!isDeepStrictEqual(pinned.grant,g)||!isDeepStrictEqual(pinned.row.policy,policy)||
              !isDeepStrictEqual(await platform.getPolicy(conn,true),policy))throw fail(409,'原件、模型或本节最新审核已变化。')
         }
@@ -2461,11 +2461,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   })
   app.post('/api/projects/:id/workflow/checkpoint-scoped-source-revision',req=>{
     requireAdmin(req)
-    const {headJobId,taskId,legacyCandidateHash,...body}=base.extend({
+    const {headJobId,taskId,legacyCandidateHash,variant,...body}=base.extend({
       outlineVersion:z.number().int().positive(),headJobId:idSchema,taskId:workflowBlockId,
-      legacyCandidateHash:z.string().regex(/^[a-f0-9]{64}$/u)
+      legacyCandidateHash:z.string().regex(/^[a-f0-9]{64}$/u),variant:z.literal('audit-context').optional()
     }).strict().parse(req.body)
-    return enqueue(req,'workflow',{...body,scopedSourceSelector:{headJobId,taskId,legacyCandidateHash}})
+    return enqueue(req,'workflow',{...body,scopedSourceSelector:{headJobId,taskId,legacyCandidateHash,...(variant?{variant}:{})}})
   })
   app.post('/api/projects/:id/workflow/checkpoint-literal-review',req=>{
     requireAdmin(req)
