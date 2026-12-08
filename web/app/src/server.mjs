@@ -97,7 +97,7 @@ import {assertProjectSourceMedia,sourceProjectPhotoIds,projectPhotoCandidates} f
 import {readProjectSourceHandoff,sourceResearchDeliverable} from './native-handoff.mjs'
 import {makeCopyPlan,applyCopyPlan,restoreCopyDraft} from './source-only-copy.mjs'
 import {openQualifiedWriter} from './qualified-inputs.mjs'
-import {applyQualifiedFields,splitOneRejectedField,recoverQualifiedArchive} from './repair-writer.mjs'
+import {applyQualifiedFields,splitOneRejectedField,recoverQualifiedArchive,recoverSpatialScopeArchive} from './repair-writer.mjs'
 import {proveQualifiedRefresh} from './qualified-refresh.mjs'
 import {approvedReportConclusionCatalog,resolveReportResearchRefs} from './report-research-refs.mjs'
 import {repairProjectStage} from './stage-batched-editorial/project-stage.mjs'
@@ -1101,7 +1101,15 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             workflows.assertCopyRoundtrip(outlineState,job,restoreCopyDraft(original),original)
             await dossierIntegration.store.assertJobCurrent(p,job.dossierTask)
             await dossierIntegration.store.assertLayoutSourceCurrent(p,selected.reviewJobId)
-            if(job.payload.qualificationRecovery){
+            if(job.payload.qualificationScopeArchiveOf){
+              const source=await workers.replayWorkflow(p,job.payload.qualificationScopeArchiveOf,controller.signal)
+              const qualified=Array.isArray(source.webReads)&&!source.webReads.length&&recoverSpatialScopeArchive(original,plan,source.response)
+              const now=await load()
+              if(!qualified||!now||!isDeepStrictEqual(now.plan,plan))throw fail(409,'不能把原答与已审范围逐项对应，报告保留。')
+              const raw=restoreCopyDraft(qualified)
+              workflows.assertCopyRoundtrip(outlineState,job,raw,qualified)
+              result={response:JSON.stringify(raw),eventCount:0,modelCalls:0,qualificationArchiveRecovered:true}
+            }else if(job.payload.qualificationRecovery){
               const {originalJobId,correctionJobId}=job.payload.qualificationRecovery
               const responses=await Promise.all([originalJobId,correctionJobId].map(id=>workers.replayWorkflow(p,id,controller.signal)))
               if(responses.some(row=>!Array.isArray(row.webReads)||row.webReads.length))throw fail(409,'定点修订归档使用了外部来源。')
@@ -2065,10 +2073,10 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         requireAdmin(req)
         sourcePolicy=await platform.snapshotPolicy(['parent','text','vision'])
       }
-      const paid = kind !== 'confirm' && !body.qualificationRecovery && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
+      const paid = kind !== 'confirm' && !body.qualificationRecovery && !body.qualificationScopeArchiveOf && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
       const required = kind===SOURCE_PHOTO_JOB ? ['vision'] : kind==='workflow'&&body.sectionAgents ? (body.sectionResearchOnly?['text','vision']:['parent','text','vision']) : kind === 'page-image-design'||kind==='workflow'&&body.sitePlan?.some(point=>point.references?.length&&!point.observation) ? ['parent','vision'] : kind === 'research' ? ['parent', 'text', 'web'] : kind === 'report' ? reportModelRoles(reportSelection) : ['parent']
       // A zero-model qualification replay still verifies the same configured policy identity.
-      const policy = paid||body.qualificationRecovery ? await platform.snapshotPolicy(required) : sourcePolicy??null
+      const policy = paid||body.qualificationRecovery||body.qualificationScopeArchiveOf ? await platform.snapshotPolicy(required) : sourcePolicy??null
       if((body.sectionRecovery?.conditionalOptions||sourceOnlyGapRepair||body.sectionRecovery?.scopeFormatRetry||body.sectionRecovery?.archiveIdentityReplay||body.sectionRecovery?.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION||body.sectionRecovery?.frozenReview||body.sectionRecovery?.frozenLiteralReview||body.sectionRecovery?.scopedSourceRevision||body.sectionRecovery?.stoppedReview||body.sectionRecovery?.outputLimitReview||body.sectionRecovery?.technicalReviewRetry||body.continueUntouchedDependencies||body.sectionRecovery?.publicEvidenceRetry)&&!isDeepStrictEqual(policy,sourcePolicy))
         throw Object.assign(fail(409,'模型策略快照已变化，不可执行原候选的技术补审。'),{code:'SECTION_RECOVERY_POLICY'})
       if(body.sectionRecovery&&policy?.revision!==sectionSourceRevision)throw Object.assign(fail(409,'模型策略已变更，请从新策略启动逐节研究。'),{code:'SECTION_RECOVERY_POLICY'})
@@ -2172,7 +2180,20 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               const priorAttempts=await query(`SELECT j.id,j.status,j.payload,j.policy_snapshot,j.error,j.execution_metadata,
                 EXISTS(SELECT 1 FROM workflow_drafts d WHERE d.project_id=j.project_id AND d.job_id=j.id) AS draft_exists
                 FROM jobs j WHERE j.project_id=$1 AND j.kind='workflow' AND j.payload#>>'{qualification,reviewJobId}'=$2 LIMIT 3`,[current.id,target.reviewJobId],conn)
-              if(body.qualificationRecovery){
+              if(body.qualificationScopeArchiveOf){
+                const writer=priorAttempts.find(x=>x.id===body.qualificationScopeArchiveOf)
+                const preflight=priorAttempts.find(x=>x.id===writer?.payload.qualificationPreflightRetryOf)
+                if(!spatialQualification(body)||priorAttempts.length!==2||!writer||!preflight||
+                   !isZeroCallSourceHandoffFailure(preflight)||writer.status!=='failed'||writer.draft_exists||preflight.draft_exists||
+                   writer.error!=='限定事实修订未能保留数字、出处或字段边界，不保存。'||
+                   [writer,preflight].some(x=>x.payload.qualificationScopeArchiveOf||x.payload.baseRevision!==body.baseRevision||
+                     x.payload.approvedSourceJobId!==body.approvedSourceJobId||!isDeepStrictEqual(x.policy_snapshot,policy)||!isDeepStrictEqual(x.payload.qualification,target)))
+                  throw fail(409,'仅可恢复一次来源一致、未发布的空间字段原答。')
+                await dossierIntegration.store.assertLayoutSourceCurrent(current,writer.id,conn)
+                const originalAnswer=await workers.replayWorkflow(current,writer.id)
+                if(!Array.isArray(originalAnswer.webReads)||originalAnswer.webReads.length||!recoverSpatialScopeArchive(selection.draft,selection.plan,originalAnswer.response))
+                  throw fail(409,'原答仍不满足空间口径和数量边界，不覆盖成果。')
+              }else if(body.qualificationRecovery){
                 const {originalJobId,correctionJobId}=body.qualificationRecovery
                 const first=priorAttempts.find(x=>x.id===originalJobId),second=priorAttempts.find(x=>x.id===correctionJobId)
                 if(priorAttempts.length!==2||!first||!second||originalJobId===correctionJobId||first.payload?.qualificationRepairOf||
@@ -2493,7 +2514,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   }).strict()
   app.post('/api/projects/:id/workflow/source-only-qualified-draft',req=>{
     requireAdmin(req)
-    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,qualification:qualificationSelector,qualificationRepairOf:idSchema.optional(),qualificationPreflightRetryOf:idSchema.optional(),qualificationRecovery:z.object({originalJobId:idSchema,correctionJobId:idSchema}).strict().optional()}).strict().refine(x=>!(x.qualificationRecovery&&x.qualificationRepairOf)&&(!x.qualification.targets.some(t=>t.separateSpatialRoles)||!x.qualificationRecovery&&!x.qualificationRepairOf)&&(!x.qualificationPreflightRetryOf||spatialQualification(x)),'空间口径校订不得借用历史归档').parse(req.body)
+    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,qualification:qualificationSelector,qualificationRepairOf:idSchema.optional(),qualificationPreflightRetryOf:idSchema.optional(),qualificationScopeArchiveOf:idSchema.optional(),qualificationRecovery:z.object({originalJobId:idSchema,correctionJobId:idSchema}).strict().optional()}).strict().refine(x=>!(x.qualificationRecovery&&x.qualificationRepairOf)&&(!x.qualification.targets.some(t=>t.separateSpatialRoles)||!x.qualificationRecovery&&!x.qualificationRepairOf)&&(!x.qualificationPreflightRetryOf||spatialQualification(x))&&(!x.qualificationScopeArchiveOf||spatialQualification(x)&&!x.qualificationPreflightRetryOf),'空间口径校订不得借用历史归档').parse(req.body)
     return enqueue(req,'workflow',{...body,proofreadDraftId:body.qualification.draftId,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/source-only-draft',req=>{

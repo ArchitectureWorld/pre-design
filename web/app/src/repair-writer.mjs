@@ -1,4 +1,4 @@
-import {pinSeparatedSpatialRoles,separatedSpatialWords} from './separated-scope-writer.mjs'
+import {pinSeparatedSpatialRoles,separatedSpatialWords,collapseRepeatCitedMembers} from './separated-scope-writer.mjs'
 import {isDeepStrictEqual as same} from 'node:util'
 const bad=()=>Object.assign(new Error('限定事实修订未能保留数字、出处或字段边界，不保存。'),{code:'QUALIFIED_COPY_SCOPE',statusCode:409})
 const norm=s=>s.normalize('NFKC').replace(/\s+/gu,'')
@@ -120,6 +120,22 @@ export function recoverQualifiedArchive(original,plan,first,second){
   return period.test(year??'')&&typeof change.text==='string'&&change.text.split(internal).length===2
    ?{...change,text:change.text.replace(internal,year+'基准记录的问题')}:change
  })
+ try{return applyQualifiedFields(original,plan,JSON.stringify({changes}))}
+ catch(e){if(e?.code==='QUALIFIED_COPY_SCOPE')return null;throw e}
+}
+
+export function recoverSpatialScopeArchive(original,plan,response){
+ if(!plan?.edits?.length||!plan.edits.every(e=>e.spatialProof))return null
+ let parsed;try{parsed=JSON.parse(response)}catch{return null}
+ if(!parsed||Object.keys(parsed).join()!=='changes'||!Array.isArray(parsed.changes))return null
+ if(parsed.changes.length!==plan.edits.length)return null
+ const changes=parsed.changes.map(c=>{
+  const e=plan.edits.find(x=>x.path===c?.path)
+  if(!e||!c||typeof c.text!=='string')return c
+  return {...c,text:collapseRepeatCitedMembers(c.text,e.spatialProof)}
+ })
+ // A meaningful recognized normalisation, no blanket retry or hidden editing.
+ if(!changes.some((x,i)=>x?.text!==parsed.changes[i]?.text))return null
  try{return applyQualifiedFields(original,plan,JSON.stringify({changes}))}
  catch(e){if(e?.code==='QUALIFIED_COPY_SCOPE')return null;throw e}
 }
