@@ -5,6 +5,9 @@ export const spatialQualification=payload=>Array.isArray(payload?.qualification?
  payload.qualification.targets.length>0&&payload.qualification.targets.every(x=>x.separateSpatialRoles===true&&!x.requiredPeriod)
 export const historicalQualification=payload=>Array.isArray(payload?.qualification?.targets)&&
  payload.qualification.targets.length>0&&payload.qualification.targets.every(t=>typeof t.requiredPeriod==='string'&&/^(?:18|19|20|21)\d{2}年$/u.test(t.requiredPeriod)&&!t.separateSpatialRoles)
+export const thresholdQualification=p=>!!p?.qualification?.thresholdRebase&&Array.isArray(p.qualification.targets)&&
+ p.qualification.targets.length>0&&p.qualification.targets.every(t=>t.thresholdOnly===true&&!t.requiredPeriod&&!t.separateSpatialRoles)
+export const pinThresholdHandoff=(job,source)=>thresholdQualification(job?.payload)?pinHandoff(job,source):null
 export const qualificationPreflightEligible=p=>spatialQualification(p)||historicalQualification(p)
 export const historicalQualificationRetry=p=>historicalQualification(p)&&[p.qualificationPreflightRetryOf,p.qualificationHistoryCarryOf].filter(id=>typeof id==='string'&&id.length>0).length===1
 export const pinSpatialQualificationHandoff=(job,source)=>spatialQualification(job?.payload)?pinHandoff(job,source):null

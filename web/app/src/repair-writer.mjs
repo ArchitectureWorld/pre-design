@@ -1,5 +1,6 @@
 import {pinSeparatedSpatialRoles,separatedSpatialWords,collapseRepeatCitedMembers} from './separated-scope-writer.mjs'
 import {isDeepStrictEqual as same} from 'node:util'
+import {proposeThresholdDeassertion} from './deassert-threshold.mjs'
 const bad=()=>Object.assign(new Error('限定事实修订未能保留数字、出处或字段边界，不保存。'),{code:'QUALIFIED_COPY_SCOPE',statusCode:409})
 const norm=s=>s.normalize('NFKC').replace(/\s+/gu,'')
 const valueTokens=s=>[...norm(s).matchAll(/[+\-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?(?:亿元|万元|亿亩|万亩|公里|公顷|平方米|立方米|m[23²³]|km[2²]?|mm|cm|m|%|年|月|日|亩|元|处|户|座|村|栋|个|家|人)?/gu)].map(m=>m[0])
@@ -29,6 +30,14 @@ export function qualifyWriterPlan({draft,scope,evidence,targets}={}){
   const target=wanted.get(path);wanted.delete(path)
   const {owner,key}=field(item,path,block)
   if(owner[key]!==target.previous)return null
+  if(t.thresholdOnly===true){
+   if(y!==undefined||t.separateSpatialRoles||target.facts.length!==1||target.factRefs?.length!==1||target.factRefs[0].index!==target.facts[0].index)return null
+   const fact={kind:'fact',assumptions:[],text:target.facts[0].text,evidenceIndexes:target.factRefs[0].evidenceIndexes}
+   const replacement=proposeThresholdDeassertion({before:target.previous,fact,evidence})
+   if(!replacement)return null
+   edits.push({...target,thresholdText:replacement.text})
+   continue
+  }
   if(t.separateSpatialRoles===true){
    if(y!==undefined)return null
    const spatialProof=pinSeparatedSpatialRoles(target,evidence)
@@ -58,7 +67,9 @@ export function applyQualifiedFields(draft,plan,raw){
   if(!edit||!text||text.length>2200||/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(text))throw bad()
   pending.delete(change.path)
   const vals=valueTokens(text)
-  if(edit.spatialProof){
+  if(edit.thresholdText){
+   if(text!==edit.thresholdText||edit.spatialProof||edit.requiredPeriod)throw bad()
+  }else if(edit.spatialProof){
    if(!separatedSpatialWords(text,edit.spatialProof))throw bad()
   }else{
    if(!period.test(edit.requiredPeriod??'')||
@@ -165,4 +176,9 @@ export function recoverHistoricalCarry(original,plan,archived){
  if(!archivedTokens.includes(year)||archivedTokens.length<=valueTokens(previous).length+1)return null
  const preserve='以'+year+'为基准，'+previous+(/[。！？]$/u.test(previous)?'':'。')+'现状待核。'
  try{return applyQualifiedFields(original,plan,JSON.stringify({changes:[{path,text:preserve}]}))}catch(e){if(e?.code!=='QUALIFIED_COPY_SCOPE')throw e;return null}
+}
+
+export function applyThresholdQualification(original,plan){
+ if(!Array.isArray(plan?.edits)||!plan.edits.length||plan.edits.some(x=>typeof x.thresholdText!=='string'))throw bad()
+ return applyQualifiedFields(original,plan,JSON.stringify({changes:plan.edits.map(({path,thresholdText:text})=>({path,text}))}))
 }

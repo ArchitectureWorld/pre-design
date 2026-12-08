@@ -1,4 +1,4 @@
-import {spatialQualification,pinSpatialQualificationHandoff,historicalQualificationRetry,pinHistoricalRetryHandoff} from './scope-handoff-pin.mjs'
+import {spatialQualification,pinSpatialQualificationHandoff,historicalQualificationRetry,pinHistoricalRetryHandoff,thresholdQualification,pinThresholdHandoff} from './scope-handoff-pin.mjs'
 const fail=()=>Object.assign(new Error('同一项目的资料、已确认章节或独立审核回执不匹配，未启动新的研究。'),{code:'SOURCE_ONLY_HANDOFF',statusCode:409})
 const explicitProjectSource=p=>p?.projectSourceOnly===true&&!p.publicResearch&&!p.policyResearch&&!p.automaticPublicResearch&&!p.publicEvidence?.length&&!p.scopedResearch
 
@@ -12,8 +12,9 @@ export async function readProjectSourceHandoff({job,outline,getRun,getApproved,g
  if(!explicitProjectSource(job.payload)||!job.payload.approvedSourceJobId||!job.project_id||!job.owner_id)throw fail()
  const id=job.payload.approvedSourceJobId,path=await getRun(job.project_id,id)
  let frozenContract
- if(spatialQualification(job.payload)||historicalQualificationRetry(job.payload)){
-  const pinned=historicalQualificationRetry(job.payload)?pinHistoricalRetryHandoff(job,path):pinSpatialQualificationHandoff(job,path)
+ if(spatialQualification(job.payload)||historicalQualificationRetry(job.payload)||thresholdQualification(job.payload)){
+  const pinned=thresholdQualification(job.payload)?pinThresholdHandoff(job,path)
+   :historicalQualificationRetry(job.payload)?pinHistoricalRetryHandoff(job,path):pinSpatialQualificationHandoff(job,path)
   if(!pinned)throw fail()
   job=pinned.job
   frozenContract=pinned.contract

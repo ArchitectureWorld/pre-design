@@ -47,10 +47,10 @@ export function approvedQualificationScope({draft,proof,choice}={}){
     if(matches.length!==1)return null
     mapped.push(matches[0]);matched.add(matches[0]);(section?sectionRefs:newRefs).add(matches[0])
    }
-   if(t.separateSpatialRoles===true)factRefs.push({index:k,evidenceIndexes:mapped})
+   if(t.separateSpatialRoles===true||t.thresholdOnly===true)factRefs.push({index:k,evidenceIndexes:mapped})
    facts.push({index:k,text:fact.text})
   }
-  targets.push({path:t.path,previous:t.previous,factIndexes:[...t.conclusions],facts,evidenceIndexes:[...matched],...(t.separateSpatialRoles===true?{factRefs}:{})})
+  targets.push({path:t.path,previous:t.previous,factIndexes:[...t.conclusions],facts,evidenceIndexes:[...matched],...(t.separateSpatialRoles===true||t.thresholdOnly===true?{factRefs}:{})})
  }
  return {draftId:draft.id,blockId:choice.blockId,itemId:choice.itemId,evidenceIndexes:[...newRefs],...(sectionRefs?{sectionEvidenceIndexes:[...sectionRefs]}:{}),targets}
 }

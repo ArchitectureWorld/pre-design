@@ -1,10 +1,10 @@
 import {isDeepStrictEqual as same} from 'node:util'
 import {applyQualifiedFields} from './repair-writer.mjs'
-import {historicalQualificationRetry,spatialQualification} from './scope-handoff-pin.mjs'
+import {historicalQualificationRetry,spatialQualification,thresholdQualification} from './scope-handoff-pin.mjs'
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v)
 export function equalQualificationBuild(current,original,target,build){
  if(same(current.research,original.research)&&same(current.clientReport,original.clientReport))return true
- const allowBuildLabels=spatialQualification({qualification:target})||
+ const allowBuildLabels=spatialQualification({qualification:target})||thresholdQualification({qualification:target})||
   historicalQualificationRetry({qualification:target,qualificationPreflightRetryOf:build?.qualificationPreflightRetryOf})
  if(!allowBuildLabels||!sha(build?.researchSkillHash)||!sha(build?.reportSkillHash)||
     !sha(original.research?.plan?.skillHash)||!sha(original.clientReport?.skillHash)||
