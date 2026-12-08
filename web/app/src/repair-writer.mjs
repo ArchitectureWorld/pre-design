@@ -1,3 +1,4 @@
+import {pinSeparatedSpatialRoles,separatedSpatialWords} from './separated-scope-writer.mjs'
 import {isDeepStrictEqual as same} from 'node:util'
 const bad=()=>Object.assign(new Error('限定事实修订未能保留数字、出处或字段边界，不保存。'),{code:'QUALIFIED_COPY_SCOPE',statusCode:409})
 const norm=s=>s.normalize('NFKC').replace(/\s+/gu,'')
@@ -24,10 +25,18 @@ export function qualifyWriterPlan({draft,scope,evidence,targets}={}){
  const wanted=new Map(scope.targets.map(t=>[t.path,t])),edits=[]
  for(const t of targets){
   const path=t?.path, y=t?.requiredPeriod
-  if(typeof path!=='string'||!(path==='sectionText'||targetPath.test(path))||typeof y!=='string'||!period.test(y)||!wanted.has(path))return null
+  if(typeof path!=='string'||!(path==='sectionText'||targetPath.test(path))||!wanted.has(path))return null
   const target=wanted.get(path);wanted.delete(path)
   const {owner,key}=field(item,path,block)
-  if(owner[key]!==target.previous||!target.facts.some(f=>containsYear(f.text,y))||
+  if(owner[key]!==target.previous)return null
+  if(t.separateSpatialRoles===true){
+   if(y!==undefined)return null
+   const spatialProof=pinSeparatedSpatialRoles(target,evidence)
+   if(!spatialProof)return null
+   edits.push({...target,spatialProof})
+   continue
+  }
+  if(typeof y!=='string'||!period.test(y)||!target.facts.some(f=>containsYear(f.text,y))||
     !target.evidenceIndexes.some(i=>evidence[i]?.kind==='content'&&containsYear(evidence[i]?.quote,y)))return null
   if(valueTokens(target.previous).includes(y))return null
   edits.push({...target,requiredPeriod:y})
@@ -46,12 +55,18 @@ export function applyQualifiedFields(draft,plan,raw){
  for(const change of response.changes){
   if(!change||Object.keys(change).sort().join()!=='path,text'||typeof change.path!=='string'||typeof change.text!=='string')throw bad()
   const edit=pending.get(change.path),text=change.text.trim()
-  if(!edit||!text||text.length>2200||/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(text)||
-    !new RegExp('(?:'+edit.requiredPeriod+'(?:资料)?记载[、，,]现状待核|'+edit.requiredPeriod+'(?:现状)?(?:为[^。；]{0,12})?基准|以'+edit.requiredPeriod+'为基准|截至'+edit.requiredPeriod+')','u').test(norm(text)))throw bad()
+  if(!edit||!text||text.length>2200||/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(text))throw bad()
   pending.delete(change.path)
-  const vals=valueTokens(text),year=vals.indexOf(edit.requiredPeriod)
-  if(year===-1||vals.lastIndexOf(edit.requiredPeriod)!==year)throw bad()
-  vals.splice(year,1)
+  const vals=valueTokens(text)
+  if(edit.spatialProof){
+   if(!separatedSpatialWords(text,edit.spatialProof))throw bad()
+  }else{
+   if(!period.test(edit.requiredPeriod??'')||
+      !new RegExp('(?:'+edit.requiredPeriod+'(?:资料)?记载[、，,]现状待核|'+edit.requiredPeriod+'(?:现状)?(?:为[^。；]{0,12})?基准|以'+edit.requiredPeriod+'为基准|截至'+edit.requiredPeriod+')','u').test(norm(text)))throw bad()
+   const year=vals.indexOf(edit.requiredPeriod)
+   if(year===-1||vals.lastIndexOf(edit.requiredPeriod)!==year)throw bad()
+   vals.splice(year,1)
+  }
   if(!same(vals,valueTokens(edit.previous)))throw bad()
   const {owner,key}=field(item,change.path,block)
   if(owner[key]!==edit.previous)throw bad()

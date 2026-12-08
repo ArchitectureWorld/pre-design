@@ -34,21 +34,23 @@ export function approvedQualificationScope({draft,proof,choice}={}){
   }
   const at=section?blocks[0].sectionText:t.path.split('.').reduce((host,key)=>host?.[key],item)
   if(at!==t.previous)return null
-  const matched=new Set(), facts=[]
+  const matched=new Set(), facts=[], factRefs=[]
   for(const k of t.conclusions){
    const fact=proof.candidate.finding.conclusions?.[k]
    if(fact?.kind!=='fact'||!occupied(fact.text)||!Array.isArray(fact.assumptions)||fact.assumptions.length||
       !ids(fact.evidenceIndexes,8))return null
+   const mapped=[]
    for(const i of fact.evidenceIndexes){
     const source=proof.candidate.evidence[i]
     if(!refShape(source))return null
     const matches=draft.evidence.flatMap((e,j)=>sameSource(source,e)?[j]:[])
     if(matches.length!==1)return null
-    matched.add(matches[0]);(section?sectionRefs:newRefs).add(matches[0])
+    mapped.push(matches[0]);matched.add(matches[0]);(section?sectionRefs:newRefs).add(matches[0])
    }
+   if(t.separateSpatialRoles===true)factRefs.push({index:k,evidenceIndexes:mapped})
    facts.push({index:k,text:fact.text})
   }
-  targets.push({path:t.path,previous:t.previous,factIndexes:[...t.conclusions],facts,evidenceIndexes:[...matched]})
+  targets.push({path:t.path,previous:t.previous,factIndexes:[...t.conclusions],facts,evidenceIndexes:[...matched],...(t.separateSpatialRoles===true?{factRefs}:{})})
  }
  return {draftId:draft.id,blockId:choice.blockId,itemId:choice.itemId,evidenceIndexes:[...newRefs],...(sectionRefs?{sectionEvidenceIndexes:[...sectionRefs]}:{}),targets}
 }
