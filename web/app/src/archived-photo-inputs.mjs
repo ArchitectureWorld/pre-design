@@ -1,4 +1,5 @@
 import {carryArchivedPhotoCompanion} from './archived-photo-companion.mjs'
+import {prepareArchivedStandalonePhoto,placeArchivedSpatialPhoto} from './archived-standalone-photo.mjs'
 import {resolveSourcePhotoReview} from './source-only-photo-preview-job.mjs'
 
 const one=rows=>rows.length===1?rows[0]:null
@@ -10,7 +11,9 @@ export async function prepareArchivedPhotoRevision({p,target,conn,dossierStore,r
  const selection={projectId:p.id,draftId:target.draftId,visualId:target.visualId,
   pageId:target.pageId,materialId:target.materialId,mode:'split-table-companion'}
  const bound=await readPinnedInputs(selection)
- const ready=await resolveSourcePhotoReview(selection,async()=>bound)
+ const ready=target.layoutMode==='inline-spatial'
+  ?bound&&prepareArchivedStandalonePhoto(bound,selection)
+  :await resolveSourcePhotoReview(selection,async()=>bound)
  if(!ready?.plan.companion)return null
 
  const old=one((await conn.query(`SELECT v.document AS visual,d.document AS draft,d.job_id AS "writerId",
@@ -58,5 +61,6 @@ export async function prepareArchivedPhotoRevision({p,target,conn,dossierStore,r
  const change=carryArchivedPhotoCompanion({companion:ready.plan.companion,projectId:p.id,prior,match:old.match,
   oldCard:card(archivedSource),newCard:card(currentSource),newEvidence:bound.visual.evidence,
   asset:{...bound.asset,id:target.materialId},compiledAsset,evidencePhrase:target.evidencePhrase})
+ if(target.layoutMode==='inline-spatial')return placeArchivedSpatialPhoto(ready,change,bound.visual.pages.find(page=>page.id===target.pageId))
  return change?{change:{...change,expectedScopeHash:ready.scopeHash},bindingProof:ready.plan.bindingProof}:null
 }

@@ -1,3 +1,4 @@
+import {fitArchivedSpatialPhoto} from './archived-standalone-photo.mjs'
 import {balanceContinuationPhoto,onlyPhotoLayoutChanged,photoBalanceTarget} from './balance-source-photo-preview.mjs'
 import {fitPhotoCompanionClaim} from './photo-companion-proof.mjs'
 import {chronologyOnly,chronologyPreview} from './chronology-preview.mjs'
@@ -159,7 +160,8 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     const [compiled]=await layoutLibrary.compilePages([shaped],cfg)
     assertProjectSourceMedia([compiled],projectPhotos)
     const [resolved]=await resolveLayoutAssets([compiled],p,conn,{signal})
-    const fitted=await fitOriginalPhotoCandidate(resolved)
+    const baseFit=await fitOriginalPhotoCandidate(resolved)
+    const fitted=change.spatialInline?fitArchivedSpatialPhoto(baseFit):baseFit
     pages=change.companion?source.pages.flatMap(page=>page.id===change.insertAfter?[page,fitted]:[page]):
      source.pages.map(page=>page.id===change.targetPageId?fitted:page)
     bindingRevision=cfg.revision
@@ -431,7 +433,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     pages=pages.map(page=>untouched.get(page.id)??mediaPages.get(page.id))
    }
    }
-   const numberedPages=(photoProof?.change.companion||body.balanceOriginalPhoto)?pages:bindReportNumbers(draft,pages)
+   const numberedPages=(photoProof?.change.companion||photoProof?.change.spatialInline||body.balanceOriginalPhoto)?pages:bindReportNumbers(draft,pages)
    if(body.applyHierarchyNumbering&&numberedPages.every((page,i)=>page.hierarchyNumber===pages[i].hierarchyNumber&&page.hierarchyChapterNumber===pages[i].hierarchyChapterNumber))
     throw workflowError('当前成果已经采用统一编号。')
    pages=numberedPages

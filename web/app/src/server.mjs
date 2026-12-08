@@ -2647,7 +2647,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     const balanceOriginalPhoto=formalPair.extend({sourceAssetHash:z.string().regex(/^[a-f0-9]{64}$/u)})
     const photoReview=z.object({sourceVisualId:idSchema,reviewJobId:idSchema,scopeHash:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
     const archivedPhotoCompanion=z.object({sourceVisualId:idSchema,archiveVisualId:idSchema,
-      sourcePageId:z.string().min(1).max(150),materialId:idSchema,evidencePhrase:z.string().regex(/^[\p{L}·]{4,18}$/u)}).strict()
+      sourcePageId:z.string().min(1).max(150),materialId:idSchema,layoutMode:z.literal('inline-spatial').optional(),evidencePhrase:z.string().regex(/^[\p{L}·]{4,18}$/u)}).strict()
     const body=base.extend({draftId:idSchema,balanceOriginalPhoto:balanceOriginalPhoto.optional(),archivedPhotoCompanion:archivedPhotoCompanion.optional(),photoReview:photoReview.optional(),pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional(),chronology:formalPair.extend({kind:z.literal('decision-roadmap').optional()}).optional(),copyRefresh:formalPair.extend({fitMeasuredClaim:z.literal(true).optional()}).optional(),qualifiedRefresh:formalPair.optional()}).strict().refine(value=>[value.balanceOriginalPhoto,value.archivedPhotoCompanion,value.photoReview,value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair,value.chronology,value.copyRefresh,value.qualifiedRefresh].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
     return serial(`enqueue:${p.id}`,async()=>{
       if((await query("SELECT id FROM jobs WHERE project_id=$1 AND status IN ('queued','running','cancelling') LIMIT 1",[p.id])).length)
