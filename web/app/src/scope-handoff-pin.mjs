@@ -6,7 +6,7 @@ export const spatialQualification=payload=>Array.isArray(payload?.qualification?
 export const historicalQualification=payload=>Array.isArray(payload?.qualification?.targets)&&
  payload.qualification.targets.length>0&&payload.qualification.targets.every(t=>typeof t.requiredPeriod==='string'&&/^(?:18|19|20|21)\d{2}年$/u.test(t.requiredPeriod)&&!t.separateSpatialRoles)
 export const qualificationPreflightEligible=p=>spatialQualification(p)||historicalQualification(p)
-export const historicalQualificationRetry=p=>historicalQualification(p)&&typeof p.qualificationPreflightRetryOf==='string'&&p.qualificationPreflightRetryOf.length>0
+export const historicalQualificationRetry=p=>historicalQualification(p)&&[p.qualificationPreflightRetryOf,p.qualificationHistoryCarryOf].filter(id=>typeof id==='string'&&id.length>0).length===1
 export const pinSpatialQualificationHandoff=(job,source)=>spatialQualification(job?.payload)?pinHandoff(job,source):null
 export const pinHistoricalRetryHandoff=(job,source)=>historicalQualificationRetry(job?.payload)?pinHandoff(job,source):null
 function pinHandoff(job,source){

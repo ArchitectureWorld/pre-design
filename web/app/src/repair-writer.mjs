@@ -144,3 +144,25 @@ export function recoverSpatialScopeArchive(original,plan,response){
  try{return applyQualifiedFields(original,plan,JSON.stringify({changes}))}
  catch(e){if(e?.code==='QUALIFIED_COPY_SCOPE')return null;throw e}
 }
+
+
+// Recover a rejected single history paragraph without reusing any generated
+// elaboration. The caller has verified the archived job and the signed source.
+export function recoverHistoricalCarry(original,plan,archived){
+ const edits=plan?.edits
+ if(!Array.isArray(edits)||edits.length!==1)return null
+ const {path,previous,requiredPeriod:year,evidenceIndexes,facts,spatialProof}=edits[0]
+ if(spatialProof||!/^paragraphs\.\d{1,2}$/u.test(path)||!period.test(year||'')||typeof previous!=='string'||
+    previous.length>2100||valueTokens(previous).includes(year)||/如今|当下|截至目前|现仍|现已|已经整改/u.test(previous)||
+    !Array.isArray(evidenceIndexes)||!evidenceIndexes.some(i=>original?.evidence?.[i]?.kind==='content'&&containsYear(original.evidence[i].quote,year))||
+    !Array.isArray(facts)||!facts.some(f=>containsYear(f.text,year)))return null
+ let envelope
+ try{envelope=JSON.parse(archived)}catch{return null}
+ if(!envelope||Object.keys(envelope).join()!=='changes'||!Array.isArray(envelope.changes)||envelope.changes.length!==1)return null
+ const [delta]=envelope.changes
+ if(!delta||Object.keys(delta).sort().join()!=='path,text'||delta.path!==path||typeof delta.text!=='string')return null
+ const archivedTokens=valueTokens(delta.text)
+ if(!archivedTokens.includes(year)||archivedTokens.length<=valueTokens(previous).length+1)return null
+ const preserve='以'+year+'为基准，'+previous+(/[。！？]$/u.test(previous)?'':'。')+'现状待核。'
+ try{return applyQualifiedFields(original,plan,JSON.stringify({changes:[{path,text:preserve}]}))}catch(e){if(e?.code!=='QUALIFIED_COPY_SCOPE')throw e;return null}
+}
