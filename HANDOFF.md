@@ -639,3 +639,7 @@ An explicit administrator-only route may continue one unattempted registered dir
 - In the first proposed stage repair, an existing table-copy issue may be annotated with its unique header or body row and column. The original finding, target page, wording, scope, and publication checks stay intact. Ambiguous or unmatched copies get no guessed coordinates.
 - Only the correction prompt consumes this metadata. Archived repairs, continuations, existing approved content and the original validator keep their prior semantics. Do not retry an exhausted repair with another identical payload.
 - 37 focused technical checks passed, 1 environment-dependent check skipped. A read-only replay of the failed repair input identifies the two exact cells without editing the draft. This is not proof of a published stage result.
+
+## Measured table continuation: preserve lead copy
+- Reuse the existing compact claim layout on the first part of a table split by the current browser-measured attempt. A default legacy layout can otherwise fall back to a short claim slot after partitioning. Existing layout bindings, externally provided partitions, and other protected content are not eligible.
+- Keep copy, evidence, row order and all cells. The same browser validation must pass before publishing. Three focused guard tests and a full saved synthetic draft verify that a seven-row comparison can become two readable pages (eight source slides become nine) without editing the draft. This does not claim a new case-study deliverable.

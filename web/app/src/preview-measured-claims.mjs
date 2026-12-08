@@ -26,7 +26,7 @@ export function measuredPreviewClaimFit(page, issue, config) {
  return {...page,nativeLayout:{...l,layout:{...l.layout,slots:resized}}};
 }
 
-function measuredCompactClaimFit(page,issue,config){
+function measuredCompactClaimFit(page,issue,config,splitLead=false){
  const i=page.item,l=page.nativeLayout
  if(!Array.isArray(i?.table?.rows)||i.table.rows.length<2||i.table.merges?.length||i.table.headerMerges?.length||
     i.caseStudy||i.figure||i.figures?.length||i.illustration||i.illustrations?.length||i.timeline||i.diagram||i.chart||
@@ -34,7 +34,7 @@ function measuredCompactClaimFit(page,issue,config){
     Object.keys(l.manual??{}).some(k=>k!=='theme')||!clear(l.manual?.theme??{})||
     config.global||!clear(config.globalOverrides??{})||config.local?.[page.id]||config.manual?.[page.id]||
     config.contentMappings?.[page.id]||config.mediaStyle||page.protectedLayout||page.contentMappingSource||
-    page.illustrationPlan||page.tablePart||Object.keys(page.nativeAssets??{}).length||
+    page.illustrationPlan||(page.tablePart&&!splitLead)||Object.keys(page.nativeAssets??{}).length||
     issue.pageId!==page.id||issue.code!=='overflow'||issue.slot!=='claim'||issue.slotId||issue.binding||
     ![issue.clientHeight,issue.scrollHeight,issue.clientWidth,issue.scrollWidth].every(Number.isFinite)||
     issue.clientHeight<=0||issue.clientWidth<=0||issue.scrollHeight<=issue.clientHeight+2||issue.scrollWidth>issue.clientWidth+2)return null
@@ -96,7 +96,7 @@ function promoteLegacyComparison(page){
 // Carry fitting evidence in a private per-attempt set, never in stored authored pages.
 export async function fitMixedSourcePreview(initial,error,config,compile,verify,splitTables,{verifyMatrix}={}) {
  let pages=initial;
- const fitted=new Set();
+ const fitted=new Set(), splitLeads=new Set();
  let lastFingerprint=null;
  for(let round=0;round<4;round++){
   const issues=error?.pageIssues;
@@ -130,13 +130,21 @@ export async function fitMixedSourcePreview(initial,error,config,compile,verify,
    if(page){replacements.set(i.pageId,page);fitted.add(i.pageId);remeasure.add(i.pageId)}
   }
   for(const i of issues.filter(i=>i.slot==='claim'&&!splitIds.has(i.pageId))){
-   const page=measuredPreviewClaimFit(index.get(i.pageId),i,config)??measuredCompactClaimFit(index.get(i.pageId),i,config);
+   const page=measuredPreviewClaimFit(index.get(i.pageId),i,config)??measuredCompactClaimFit(index.get(i.pageId),i,config,splitLeads.has(i.pageId));
    if(!page)throw error;
    replacements.set(i.pageId,page);fitted.add(i.pageId);
   }
   if(replacements.size)pages=pages.map(p=>replacements.get(p.id)??p);
   const readyToSplit=tableOnly.filter(i=>!remeasure.has(i.pageId));
-  if(readyToSplit.length)pages=splitTables(pages,{code:error.code,pageIssues:readyToSplit,message:error.message},config,compile,fitted);
+  if(readyToSplit.length){
+   pages=splitTables(pages,{code:error.code,pageIssues:readyToSplit,message:error.message},config,compile,fitted);
+   // The lead is recompiled after splitting and may fall back to a short legacy claim slot.
+   // Only parts produced by this measured attempt can use the split-lead fallback.
+   for(const {pageId} of readyToSplit){
+    const part=pages.find(page=>page.id===pageId)?.tablePart;
+    if(part?.sourcePageId===pageId&&part.part===1&&part.rowStart===0)splitLeads.add(pageId);
+   }
+  }
   try{return {pages,qa:await verify(pages)}}catch(next){error=next}
  }
  throw error;
