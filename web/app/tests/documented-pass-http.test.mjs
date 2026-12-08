@@ -306,4 +306,30 @@ test('restores documented-list native pass after an archive-tail mismatch withou
 
  assert.deepEqual((await f.db.query('SELECT * FROM pd_section_agent_tasks WHERE job_id=$1 ORDER BY position',[headJobId])).rows,older)
  assert.equal((await f.request('POST',route,{...amend,requestId:randomUUID()})).statusCode,409)
+ const {readyUntouchedDependencies}=await import('../src/section-dependency-continuation.mjs')
+ const {sectionRecoverySource}=await import('../src/section-recovery-source.mjs')
+ const next='outline-documented-comparison',run=accepted.json().id
+ // Synthetic untouched row at the saved checkpoint. No model, no paid dispatch.
+ await f.db.query(`INSERT INTO pd_section_agent_tasks(job_id,task_id,position,spec,dependencies,state,block_reason)
+   VALUES($1,$2,9999,$3,ARRAY[$4::text],'blocked','dependency')`,[run,next,{id:next},taskId])
+ const select=()=>readyUntouchedDependencies(f.db,f.p.id,run)
+ assert.deepEqual(await select(),[next])
+ assert.equal((await sectionRecoverySource(f.db,f.p.id,run,{untouchedOnly:true})).id,run)
+ const corruptions=[
+  ["UPDATE pd_section_agent_tasks SET research_count=1 WHERE job_id=$1 AND task_id=$2",
+   "UPDATE pd_section_agent_tasks SET research_count=0 WHERE job_id=$1 AND task_id=$2"],
+  ["UPDATE pd_section_agent_tasks SET dependencies=ARRAY[$2::text,'unapproved'] WHERE job_id=$1 AND task_id=$3",
+   "UPDATE pd_section_agent_tasks SET dependencies=ARRAY[$2::text] WHERE job_id=$1 AND task_id=$3"],
+  ["UPDATE pd_section_agent_attempts SET receipt=jsonb_set(receipt,'{responseHash}',to_jsonb(repeat('f',64))) WHERE job_id=$1 AND task_id=$2",
+   "UPDATE pd_section_agent_attempts SET receipt=jsonb_set(receipt,'{responseHash}',to_jsonb($3::text)) WHERE job_id=$1 AND task_id=$2"],
+ ]
+ for(const [i,[bad,undo]] of corruptions.entries()){
+  const failArgs=i===0?[run,next]:i===1?[run,taskId,next]:[run,taskId]
+  const undoArgs=i===2?[run,taskId,after.receipt.responseHash]:failArgs
+  await f.db.query(bad,failArgs)
+  try{assert.deepEqual(await select(),[])}finally{await f.db.query(undo,undoArgs)}
+ }
+ assert.deepEqual(await select(),[next])
+ assert.equal(f.trace.attempts.length,before+2)
+
 })

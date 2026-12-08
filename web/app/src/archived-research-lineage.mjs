@@ -3,7 +3,8 @@ import {digest} from './dossier/contract.mjs'
 
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v)
 const fields=['scopedResearch','researchContinuationVersion','inputFingerprint','researchPlan','text','publicResearch','policyResearch','publicEvidence']
-const immutable=p=>Object.fromEntries(fields.map(k=>[k,p[k]]))
+// Match the canonical persisted input hash: absent and explicitly empty text mean no instruction.
+const immutable=p=>Object.fromEntries(fields.map(k=>[k,k==='text'?(p[k]??''):p[k]]))
 export function restoredSectionInputHash(row,contract=row?.payload?.sectionContractHash){
  const p=row.payload
  return digest(JSON.parse(JSON.stringify({contract,...(p.scopedResearch?{scopedResearch:p.scopedResearch}:{}),

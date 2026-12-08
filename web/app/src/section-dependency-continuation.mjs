@@ -14,6 +14,7 @@ export async function readyUntouchedDependencies(db,projectId,jobId,authorizedSu
     j.payload#>>'{sectionRecovery,outputLimitReview,taskId}' IS NOT NULL OR
     j.payload#>>'{sectionRecovery,restoredIndependentReview,taskId}' IS NOT NULL OR
     j.payload#>>'{sectionRecovery,stoppedReview,mode}'='deadline-once' OR
+    j.payload#>>'{sectionRecovery,archiveOnlyFrozenReview,variant}'='documented-list' OR
     j.payload#>>'{sectionRecovery,authorizedReviewRevision,mode}'='archived-identity-revision-v1'
     AND j.payload#>>'{sectionRecovery,authorizedReviewRevision,sourceResearchCount}'='3'
     AND j.payload#>>'{sectionRecovery,authorizedReviewRevision,sourceReviewCount}'='2')
@@ -201,6 +202,48 @@ export async function readyUntouchedDependencies(db,projectId,jobId,authorizedSu
     AND v.receipt#>'{scopeReview,reply,blockingGapIndexes}'='[]'::jsonb
     AND v.receipt#>'{scopeReview,reply,acceptedConclusionIndexes,0}' IS NOT NULL
     AND NOT EXISTS(SELECT 1 FROM pd_section_agent_attempts a WHERE a.job_id=h.job_id AND a.id<>v.id)
+  UNION ALL
+  SELECT t.task_id
+  FROM lineage h JOIN lineage p ON p.job_id=h.resume_from AND p.depth=1
+  JOIN pd_section_agent_tasks t ON t.job_id=h.job_id AND t.state='approved'
+   AND t.task_id=h.payload#>>'{sectionRecovery,archiveOnlyFrozenReview,taskId}'
+  JOIN pd_section_agent_tasks old ON old.job_id=p.job_id AND old.task_id=t.task_id
+   AND old.state='blocked' AND old.block_reason='review_failed' AND old.review_id IS NULL
+   AND old.spec=t.spec AND old.dependencies=t.dependencies AND old.revision=t.revision
+   AND old.research_count=t.research_count AND old.review_count=t.review_count AND old.candidate_id=t.candidate_id
+  JOIN pd_section_agent_attempts c ON c.job_id=p.job_id AND c.id=t.candidate_id
+   AND c.role='research' AND c.state='saved' AND c.revision=t.revision AND c.task_id=t.task_id
+  JOIN pd_section_agent_attempts a ON a.job_id=p.job_id AND a.task_id=t.task_id AND a.revision=t.revision
+   AND a.id::text=h.payload#>>'{sectionRecovery,archiveOnlyFrozenReview,sourceAttemptId}'
+   AND a.role='review' AND a.state='failed' AND a.result IS NULL AND a.finished_at IS NOT NULL
+  JOIN pd_section_agent_attempts v ON v.job_id=h.job_id AND v.id=t.review_id AND v.task_id=t.task_id
+   AND v.revision=t.revision AND v.role='review' AND v.state='saved' AND v.finished_at IS NOT NULL
+  WHERE h.depth=0 AND h.payload#>>'{sectionRecovery,archiveOnlyFrozenReview,variant}'='documented-list'
+   AND p.payload#>>'{sectionRecovery,scopedSourceRevision,variant}'='documented-list'
+   AND h.payload->>'projectSourceOnly'='true' AND h.payload->>'sectionResearchOnly'='true'
+   AND h.payload->>'policyResearch'='false' AND COALESCE(h.payload->>'publicResearch','false')='false'
+   AND COALESCE(h.payload->>'automaticPublicResearch','false')='false'
+   AND COALESCE(h.payload->>'generatePresentation','false')='false'
+   AND COALESCE(h.payload->'publicEvidence','[]'::jsonb)='[]'::jsonb
+   AND cardinality(t.dependencies)=0 AND t.block_reason IS NULL
+   AND a.failure->>'code'='SECTION_REPLAY_UNAVAILABLE' AND a.failure->>'uncertain'='false'
+   AND a.receipt->>'outcome'='completed' AND a.receipt->>'turnOutcome'='completed'
+   AND a.receipt->>'sessionId'='section-review-'||a.id::text
+   AND a.receipt->>'requestedPolicyRevision'=h.policy_revision::text
+   AND v.result->>'decision'='pass' AND v.result->>'modelDecision'='pass'
+   AND v.result->'issues'='[]'::jsonb AND v.result->'modelIssues'='[]'::jsonb
+   AND c.receipt->>'scope'='signed-original-source-projection'
+   AND c.result->>'candidateHash'=v.receipt->>'candidateHash'
+   AND v.receipt->>'scope'='documented-list-native-archive-v1'
+   AND v.receipt->>'sourceAttemptId'=a.id::text AND v.receipt->>'sourceJobId'=p.job_id::text
+   AND v.receipt->>'modelRequestsInThisJob'='0'
+   AND v.receipt->>'transcriptHash'=h.payload#>>'{sectionRecovery,archiveOnlyFrozenReview,transcriptHash}'
+   AND v.receipt->>'transcriptHash' ~ '^[a-f0-9]{64}$'
+   AND v.receipt->>'projectionHash'=h.payload#>>'{sectionRecovery,archiveOnlyFrozenReview,projectionHash}'
+   AND v.receipt->>'projectionHash'=c.receipt->>'projectionHash'
+   AND v.receipt->>'promptHash'=a.failure->>'promptHash' AND v.receipt->>'responseHash'=a.failure->>'responseHash'
+   AND NOT EXISTS(SELECT 1 FROM job_reservations r WHERE r.job_id=h.job_id)
+   AND NOT EXISTS(SELECT 1 FROM pd_section_agent_attempts other WHERE other.job_id=h.job_id AND other.id<>v.id)
  ), pristine AS (
    SELECT t.task_id,t.dependencies,t.position FROM pd_section_agent_tasks t
    WHERE t.job_id=$2 AND t.state='blocked' AND t.block_reason='dependency'
