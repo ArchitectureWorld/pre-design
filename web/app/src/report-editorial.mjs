@@ -61,7 +61,18 @@ function explicitMarketMethod(task){
  if(!title||task.sectionBinding?.roles!=null||/[，,、；;]|实景|专页|对标案例分析|逐案|复盘|量化效果/u.test(title))return false
  return marketMethodTitles.some(pattern=>pattern.test(title))
 }
-export function marketInventoryScope(researchPlan){
+// Confirmed source-only headings may scope a search before naming any cases.
+// The grammar admits intent (scope + filter or a pending evidence register),
+// not a named-case analysis. Non-method tasks still fail the whole chapter.
+function explicitSourceOnlyMarketMethod(task){
+ const title=task.title?.normalize('NFKC').trim()
+ if(!title||title.length>220||task.sectionBinding?.roles!=null||
+    task.sectionBinding?.basis!=='chapter_default'||/逐案|案例专页|实景|实证|实测|复盘|排名|已经核实|已采集/u.test(title))return false
+ const scope=/^(?:(?:依据|结合|根据)[^,;。!?()]{1,48},)?(?:界定|确定|划定)(?:本地)?(?:竞品与案例|竞品及案例|竞品\/案例|竞品|案例|市场)的?(?:(?:三层|分层)的?)?(?:检索|研究|比较)范围(?:\([^()。!?;]{2,48}\))?(?:及|与|和)(?:筛选|纳入|比较)标准(?:\([^()。!?;]{2,60}\))?$/u
+ const evidence=/^(?:登记|列明|拟定)(?:待采集|待核实|待补充)(?:的)?(?:竞品\/案例|竞品与案例|竞品及案例|竞品|案例)(?:线索|对象)?清单(?:与|及|和)(?:采集|核验)?证据要求(?:\([^()。!?;]{2,65}\))?(?:[,;](?:本轮|本阶段|本期)不(?:以外部结论替代|作案例结论|作已核案例分析))?$/u
+ return scope.test(title)||evidence.test(title)
+}
+export function marketInventoryScope(researchPlan,{sourceOnly=false}={}){
  const planned=researchPlan?.tasks?.filter(t=>t.chapterId==='05')??[]
  if(!planned.length)return null
  const ids=new Set()
@@ -69,7 +80,7 @@ export function marketInventoryScope(researchPlan){
   const owner=task.sectionBinding?.roles?.owner
   if(!/^outline-05-[1-9]\d*$/u.test(task.id??'')||ids.has(task.id))return null
   const canonical=Array.isArray(owner)&&owner.length>0&&owner.every(method=>allowedMarketOwners.has(method))
-  if(!canonical&&!explicitMarketMethod(task))return null
+  if(!canonical&&!explicitMarketMethod(task)&&!(sourceOnly&&explicitSourceOnlyMarketMethod(task)))return null
   ids.add(task.id)
  }
  return ids
@@ -83,7 +94,7 @@ function inventoryEvidenceIssue(item,evidence){
   return '设施盘点用本项目已核原图，或有数据与同页锚点的原生图表、确有关系的原生图；定性比较可用比较表辅以已证视觉。普通表格或无据示意不算配图，不用生成示例或网络照片冒充设施。'
 }
 
-export function caseStudyIssues(blocks,evidence,editorial,{researchPlan}={}){
+export function caseStudyIssues(blocks,evidence,editorial,{researchPlan,sourceOnly=false}={}){
  const issues=[]
  const add=(target,instruction)=>issues.push({target,field:'案例展开',category:'page-visual',instruction})
  const groups=groupedCases(blocks)
@@ -94,7 +105,7 @@ export function caseStudyIssues(blocks,evidence,editorial,{researchPlan}={}){
  }
  const openCaseBlocks=blocks.filter(block=>block.chapterId==='05'&&block.publication!=='notes-only'&&block.items?.length)
  const openCaseBlock=openCaseBlocks[0]
- const scoped=marketInventoryScope(researchPlan)
+ const scoped=marketInventoryScope(researchPlan,{sourceOnly})
  if(!groups.length&&openCaseBlock&&!editorial?.caseCoverage?.length&&scoped&&openCaseBlocks.every(block=>scoped.has(block.sourceTaskId??block.id))){
   for(const block of openCaseBlocks)for(const item of block.items){
    const issue=inventoryEvidenceIssue(item,evidence)

@@ -413,7 +413,7 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
    editorialFeedback.push({target:'标题',field:'整册分期决策',category:'report-structure',instruction:'按适用范围填写 editorial.decisionLedger；确无实施分期决策时返回空数组，不扩写未委托的方案。'})
   }
   const reviewedPlan=continuation?{...researchPlan,tasks:continuation.approvedTasks}:approved?researchPlan:undefined
-  editorialFeedback.push(...editorialIssues(parsed.editorial,reportingFlow,blocks),...caseStudyIssues(blocks,evidence,parsed.editorial,{researchPlan:reviewedPlan}))
+  editorialFeedback.push(...editorialIssues(parsed.editorial,reportingFlow,blocks),...caseStudyIssues(blocks,evidence,parsed.editorial,{researchPlan:reviewedPlan,sourceOnly:sourceOnlyEditorial&&!publicResearch&&!automaticPublicResearch&&!policyResearch}))
   if(parsed.editorial){
    checkPublicText(parsed.editorial.subtitle,'标题','副标题')
    for(const chapter of parsed.editorial.chapters)checkPublicText(chapter.heading,'标题','章节标题')
@@ -459,7 +459,7 @@ export function workflowPrompt(project,outline,job,previous){
  const approvedConclusions=writingFindings&&hasKnownReportReferenceScopes(referenceScopes)?approvedReportConclusionCatalog(writingFindings,{evidence:writingEvidence,scopedResearch:referenceScopes,scopeReviews:approved?.scopeReviews??inherited?.scopeReviews??[]}):undefined
  const availableConclusionKeys=new Set(approvedConclusions?.map(c=>c.taskId+':'+c.conclusionIndex))
  const writingPlan=job.payload.researchPlan??inherited?.plan
- const inventoryScope=approved||inheritedReviewed?marketInventoryScope(continuation?{...writingPlan,tasks:continuation.approvedTasks}:writingPlan):null
+ const inventoryScope=approved||inheritedReviewed?marketInventoryScope(continuation?{...writingPlan,tasks:continuation.approvedTasks}:writingPlan,{sourceOnly:job.payload.projectSourceOnly===true&&!job.payload.generatePresentation&&!job.payload.publicResearch&&!job.payload.automaticPublicResearch&&!job.payload.policyResearch}):null
  const writeResearch=approved||inheritedReviewed?undefined:job.payload.researchPlan
  const writePolicySources=!approved&&!inheritedReviewed&&job.payload.policyResearch,writePublicSources=!approved&&!inheritedReviewed&&job.payload.publicResearch
  const exampleIndexes=approved||writeResearch?[]:[0]
