@@ -40,7 +40,7 @@ function readEvidence(evidence,indexes){
 }
 // Adjacent numbers may have different roles. Offer a reviewer the exact copied
 // phrase and candidate source index; never replace text or change a verdict.
-export function scopeRoleHints(finding,evidence){
+function spatialScopeRoleHints(finding,evidence){
  if(!Array.isArray(evidence)||!Array.isArray(finding?.conclusions))return []
  const cited=new Set(finding.conclusions.filter(c=>emitted.has(c?.kind)).flatMap(c=>c.evidenceIndexes??[]))
  const fields=[['finding.answer',finding.answer,cited]]
@@ -62,4 +62,21 @@ export function scopeRoleHints(finding,evidence){
   }
  }
  return issues
+}
+
+export function scopeRoleHints(finding,evidence){
+ const existing=spatialScopeRoleHints(finding,evidence)
+ if(finding?.status!=='conditional'||!Array.isArray(evidence)||!Array.isArray(finding.gaps)||finding.gaps.length||
+    !Array.isArray(finding.conclusions))return existing
+ const indexes=finding.conclusions.flatMap((c,index)=>['inference','proposal'].includes(c?.kind)&&
+  Array.isArray(c.assumptions)&&c.assumptions.some(x=>typeof x==='string'&&x.trim())?[index]:[])
+ if(!indexes.length)return existing
+ const evidenceIndexes=[...new Set(indexes.flatMap(i=>{
+  const refs=finding.conclusions[i].evidenceIndexes
+  return Array.isArray(refs)?refs.filter(r=>Number.isSafeInteger(r)&&r>=0&&evidence[r]?.kind==='content'&&
+    typeof evidence[r].quote==='string'&&evidence[r].quote.trim()):[]
+ }))].slice(0,12)
+ return [...existing,{target:'finding.status',original:'conditional',evidenceIndexes,conclusionIndexes:indexes,
+  reason:'section-status-has-conditional-conclusions',
+  reviewInstruction:'空待核清单不等于所有推断无条件。研究卡状态覆盖全部结论，不能仅凭部分事实有引文或待核清单为空就要求升为无条件。分别核对登记事实与带前提的各条结论；若有不当假设、引文不足或误导实施判断，定位具体结论并照常退回。不预设审核结论，不删条件，不改证据。'}]
 }
