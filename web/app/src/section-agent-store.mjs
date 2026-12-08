@@ -1739,7 +1739,7 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
              p.policyRevision!==g.policyRevision||p.attemptId!==attemptId||p.sessionId!==receipt.sessionId||
              !validGroundingHash(p.transcriptHash)||p.responseHash!==digest(t.response)||p.promptHash!==digest(t.prompt)||
              !t.usage||!isDeepStrictEqual(t.usage,configuredVisionTransport({receipt,attemptId,policy:jobPolicy?.policy_snapshot})??
-                (g.variant==='coupled-review'?verifiedFallbackTransport({receipt,attemptId,policy:jobPolicy?.policy_snapshot,proof:p}):null))||
+                (['coupled-review','documented-list'].includes(g.variant)?verifiedFallbackTransport({receipt,attemptId,policy:jobPolicy?.policy_snapshot,proof:p}):null))||
              !isDeepStrictEqual(sectionReview(t.response,task.spec,card.result,evidence,sectionReviewEcho(card.result,[],[],1)),value))
             throw error('RECEIPT_MISMATCH','定点返修的独立审核或模型收执不完整。')
           const next=reviewerOutcome(value,task)

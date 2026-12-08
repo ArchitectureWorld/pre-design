@@ -1544,11 +1544,12 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
       throw failure('本节确认的待核范围与本次补审不同。','SECTION_REVIEW_REPLAY_SOURCE')
     const packet={...promptData(prompt),feedback:[],...(audit??{})}
     const instruction='\n按确认的节范围独立审查完整候选。区分事实所需的证据与后续方案的待决前提。尚未核实的保护区、规划或数据应继续明示待核；有明确范围和用途的待核事项不应被写成已证事实，也不应该单凭待核存在就要求删除。按真实、仍影响判断的缺口决定通过、返修或阻塞，不能因是定点修正自动通过。'
-    prompt=ordinarySectionOutputProtocol(prompt.slice(0,at)+instruction+(audit?' '+auditScopeReferenceInstruction:'')+'\n任务数据：'+JSON.stringify(packet),'review',false,true)
+    prompt=ordinarySectionOutputProtocol(prompt.slice(0,at)+instruction+(audit?' '+auditScopeReferenceInstruction:'')+
+      (g.variant==='documented-list'?' 对照剩余实际待核项与保留的原件史实。文档时点所列行政村名单不是现状实测或法定边界，不以此推出今天村名、排水现状或许可；只在本节确实承诺给出当期值时要求补核当前值。逐项核对本节候选，不能因修正类型直接通过。':'')+'\n任务数据：'+JSON.stringify(packet),'review',false,true)
     result=await invoke(prompt,false,null,false)
     const simpleUsage=configuredVisionTransport({attemptId,receipt:execution,policy:job.policy_snapshot})
-    if(!simpleUsage&&g.variant!=='coupled-review')throw failure('未核实本次独立复审的配置路由。','SECTION_RECEIPT_MISSING')
-    const archive=await readSettledSectionArchive({replay:opts=>workers.replaySectionAttempt(project,opts),options:{attemptId,role,sessionId:execution.sessionId,policyRevision,
+    if(!simpleUsage&&!['coupled-review','documented-list'].includes(g.variant))throw failure('未核实本次独立复审的配置路由。','SECTION_RECEIPT_MISSING')
+    const archive=await readSettledSectionArchive({replay:opts=>workers.replaySectionAttempt(project,opts),tailWindow:g.variant==='documented-list',options:{attemptId,role,sessionId:execution.sessionId,policyRevision,
       policySnapshot:job.policy_snapshot,expectedExecution:execution,signal:attemptSignal}})
     const proof=archive?.proof
     const usage=simpleUsage??verifiedFallbackTransport({attemptId,receipt:execution,policy:job.policy_snapshot,proof})

@@ -5,9 +5,9 @@ const boundaryMismatch='原模型请求、实际调用或回合边界与平台�
 
 // Only retry strict READS of the same archived attempt/key/receipt, never a
 // provider request or caller submit; final proof strictness is unchanged.
-export async function readSettledSectionArchive({replay,options,wait=waitDefault}){
+export async function readSettledSectionArchive({replay,options,wait=waitDefault,tailWindow=false}){
  const {signal}=options
- const pauses=[100,350]
+ const pauses=tailWindow?[100,350,1000,2500]:[100,350]
  for(let i=0;;i++){
   signal?.throwIfAborted()
   try{

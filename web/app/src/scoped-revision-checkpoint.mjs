@@ -1,3 +1,4 @@
+import {projectDocumentedListGap} from './documented-list-gap.mjs'
 import {readCoupledScopedSource} from './coupled-source.mjs'
 import {classifyMissingAuditReference} from './audit-scope.mjs'
 import {isDeepStrictEqual as same} from 'node:util'
@@ -10,8 +11,8 @@ const reject=()=>Object.assign(new Error('原件返修的已签名意见、证�
 export async function readScopedRevisionSource(c,{projectId,ownerId,headJobId,taskId,legacyCandidateHash,continuationId=null,variant=undefined,coupled,verified,strictEnvelope,normalize,readNative,digest,reviewEvidence,sectionInputHash}){
  if(variant==='coupled-review')return await readCoupledScopedSource(c,{projectId,ownerId,headJobId,taskId,legacyCandidateHash,
    continuationId,coupled,verified,strictEnvelope,normalize,readNative,digest,reviewEvidence,sectionInputHash})
- const audit=variant==='audit-context'
- if(variant!==undefined&&!audit)return null
+ const documented=variant==='documented-list',audit=variant==='audit-context'
+ if(variant!==undefined&&!audit&&!documented)return null
  const {rows}=await c.query(`
   SELECT j.payload,j.policy_snapshot AS policy,r.job_id AS "jobId",r.input_hash AS "inputHash",r.policy_revision AS "policyRevision",
     r.plan_hash AS "planHash",r.outline_version AS "outlineVersion",t.task_id AS "taskId",t.revision,t.spec,t.dependencies,
@@ -35,22 +36,22 @@ export async function readScopedRevisionSource(c,{projectId,ownerId,headJobId,ta
    AND (NOT $7::boolean OR (b.job_id=native.id AND a.result IS NULL))
    AND NOT EXISTS(SELECT 1 FROM jobs z WHERE z.project_id=$1 AND z.status IN ('queued','running','cancelling')
       AND ($6::uuid IS NULL OR z.id<>$6::uuid))
-  `,[projectId,ownerId,headJobId,taskId,legacyCandidateHash,continuationId,audit])
+  `,[projectId,ownerId,headJobId,taskId,legacyCandidateHash,continuationId,audit||documented])
  const row=rows[0],link=row?.payload?.sectionRecovery?.archiveOnlyFrozenReview,receipt=row?.receipt
  if(rows.length!==1||!sourceOnly(row.payload)||!link||link.taskId!==taskId||row.payload.sectionRecovery.jobId!==row.nativeJobId||
     !same(row.nativePolicy,row.policy)||row.policyRevision!==row.policy?.revision||!Array.isArray(row.dependencies)||row.dependencies.length||
     receipt.role!=='review'||receipt.candidateHash!==legacyCandidateHash||receipt.modelRequestsInThisJob!==0||
     link.sourceAttemptId!==receipt.sourceAttemptId||link.transcriptHash!==receipt.transcriptHash||
     receipt.sourceJobId!==row.nativeJobId||row.nativeAttemptId!==link.sourceAttemptId||
-    (audit?(row.nativeFailure?.code!=='SECTION_REPLAY_UNAVAILABLE'||row.nativeFailure.uncertain!==false):
+    ((audit||documented)?(row.nativeFailure?.code!=='SECTION_REPLAY_UNAVAILABLE'||row.nativeFailure.uncertain!==false):
       (row.nativeFailure?.code!=='SECTION_RECEIPT_MISSING'||row.nativeFailure.uncertain!==true))||
     row.nativeReceipt?.outcome!=='completed'||row.nativeReceipt.attemptId!==row.nativeAttemptId||
     ![receipt.transcriptHash,receipt.promptHash,receipt.responseHash].every(x=>HEX.test(x??''))||
     receipt.promptHash!==row.nativeFailure.promptHash||receipt.responseHash!==row.nativeFailure.responseHash||
     sectionInputHash({payload:row.payload,policy_snapshot:row.policy,dossierTask:row.dossierPayload},row.payload.sectionContractHash)!==row.inputHash)return null
- if(audit){
+ if(audit||documented){
   const g=row.nativePayload?.sectionRecovery?.scopedSourceRevision,card=row.candidateReceipt
-  if(!g||!sourceOnly(row.nativePayload)||g.variant!==undefined||g.kind!=='signed-source-projection-v1'||
+  if(!g||!sourceOnly(row.nativePayload)||(documented?g.variant!=='coupled-review':g.variant!==undefined)||g.kind!=='signed-source-projection-v1'||
     g.authorizedBy!==ownerId||g.taskId!==taskId||g.correctedCandidateHash!==legacyCandidateHash||
     row.candidateJobId!==row.nativeJobId||link.variant!=='scoped-projection'||link.projectionHash!==g.projectionHash||
     !HEX.test(g.projectionHash??'')||g.oldCandidateHash===legacyCandidateHash||card?.scope!=='signed-original-source-projection'||
@@ -59,6 +60,21 @@ export async function readScopedRevisionSource(c,{projectId,ownerId,headJobId,ta
     row.reviewCount!==g.sourceReviewCount+1||row.researchCount!==g.sourceResearchCount||
     g.policyRevision!==row.policyRevision||g.outlineVersion!==row.outlineVersion)return null
   const {candidateHash,...candidateBody}=row.candidate
+  if(documented){
+   if(g.verified?.archiveIdentity?.sourceAttemptId!==g.oldReviewId||
+      !HEX.test(g.verified.archiveIdentity.transcriptHash??'')||!g.coupled||
+      receipt.originalNativeRequests!==2||receipt.originalNativeCalls!==2||
+      !same(row.nativeReceipt.parent?.requests.map(x=>x.sessionId),[row.nativeReceipt.sessionId,row.nativeReceipt.sessionId]))return null
+   const projected=projectDocumentedListGap({candidate:row.candidate,verdict:row.verdict,digest})
+   if(!projected)return null
+   const {value,...proof}=projected
+   const grant={kind:'signed-source-projection-v1',variant,headJobId,taskId,oldCandidateHash:legacyCandidateHash,
+    oldCandidateId:row.candidateId,oldReviewId:row.reviewId,nativeAttemptId:row.nativeAttemptId,
+    sourceRevision:row.revision,sourceReviewCount:row.reviewCount,sourceResearchCount:row.researchCount,
+    projectionHash:digest({priorProjection:g.projectionHash,proof}),correctedCandidateHash:value.candidateHash,
+    receiptHash:digest(receipt),policyRevision:row.policyRevision,outlineVersion:row.outlineVersion}
+   return {row,grant,corrected:value}
+  }
   const plan=classifyMissingAuditReference({candidate:row.candidate,task:row.spec,verdict:row.verdict})
   if(!plan||digest(candidateBody)!==candidateHash)return null
   const grant={kind:'signed-source-projection-v1',variant,headJobId,taskId,oldCandidateHash:legacyCandidateHash,

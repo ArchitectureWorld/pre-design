@@ -2468,7 +2468,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     requireAdmin(req)
     const {headJobId,taskId,legacyCandidateHash,variant,coupled,...body}=base.extend({
       outlineVersion:z.number().int().positive(),headJobId:idSchema,taskId:workflowBlockId,
-      legacyCandidateHash:z.string().regex(/^[a-f0-9]{64}$/u),variant:z.enum(['audit-context','coupled-review']).optional(),
+      legacyCandidateHash:z.string().regex(/^[a-f0-9]{64}$/u),variant:z.enum(['audit-context','coupled-review','documented-list']).optional(),
       coupled:z.object({inferenceIndex:z.number().int().min(0).max(500),relatedIssueIndexes:z.array(z.number().int().min(0).max(9)).min(1).max(10),
         packet:z.object({edits:z.array(z.object({index:z.number().int().min(0).max(9),text:z.string().min(1).max(640)}).strict()).min(1).max(10),
           inference:z.string().min(1).max(640),methodAssumption:z.string().min(1).max(240)}).strict()}).strict().optional()
