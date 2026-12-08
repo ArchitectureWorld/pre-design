@@ -1,10 +1,12 @@
 import {isDeepStrictEqual as same} from 'node:util'
 import {applyQualifiedFields} from './repair-writer.mjs'
+import {historicalQualificationRetry,spatialQualification} from './scope-handoff-pin.mjs'
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v)
 export function equalQualificationBuild(current,original,target,build){
  if(same(current.research,original.research)&&same(current.clientReport,original.clientReport))return true
- if(!Array.isArray(target?.targets)||!target.targets.length||target.targets.some(t=>t.separateSpatialRoles!==true||t.requiredPeriod)||
-    !sha(build?.researchSkillHash)||!sha(build?.reportSkillHash)||
+ const allowBuildLabels=spatialQualification({qualification:target})||
+  historicalQualificationRetry({qualification:target,qualificationPreflightRetryOf:build?.qualificationPreflightRetryOf})
+ if(!allowBuildLabels||!sha(build?.researchSkillHash)||!sha(build?.reportSkillHash)||
     !sha(original.research?.plan?.skillHash)||!sha(original.clientReport?.skillHash)||
     current.research?.plan?.skillHash!==build.researchSkillHash||current.clientReport?.skillHash!==build.reportSkillHash)return false
  // Permit exactly the two new build labels from the saved job, not a changed

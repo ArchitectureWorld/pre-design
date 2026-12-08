@@ -1,4 +1,4 @@
-import {spatialQualification,isZeroCallSourceHandoffFailure,isSpatialArchiveSurfaceFailure} from './scope-handoff-pin.mjs'
+import {spatialQualification,qualificationPreflightEligible,isZeroCallSourceHandoffFailure,isSpatialArchiveSurfaceFailure} from './scope-handoff-pin.mjs'
 import {archivedLayoutDefault,missingRestoredPageLayoutError} from './archived-layout-default.mjs'
 import {restoredSectionPrompt} from './restored-section-prompt.mjs'
 import {readScopedRevisionSource} from './scoped-revision-checkpoint.mjs'
@@ -2223,11 +2223,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                   throw fail(409,'原归档并非仅有一个受保护字段不符合。')
               }else if(body.qualificationPreflightRetryOf){
                 const [prior]=priorAttempts
-                if(!spatialQualification(body)||priorAttempts.length!==1||prior.id!==body.qualificationPreflightRetryOf||
+                if(!qualificationPreflightEligible(body)||priorAttempts.length!==1||prior.id!==body.qualificationPreflightRetryOf||
                    prior.draft_exists||prior.payload?.qualificationPreflightRetryOf||!isZeroCallSourceHandoffFailure(prior)||
                    prior.payload.baseRevision!==body.baseRevision||prior.payload.approvedSourceJobId!==body.approvedSourceJobId||
                    !isDeepStrictEqual(prior.payload.qualification,target)||!isDeepStrictEqual(prior.policy_snapshot,policy))
-                  throw fail(409,'只可重试一次未调用模型的原空间口径预检。')
+                  throw fail(409,'只可重试一次未调用模型的原限定修订预检。')
                 await dossierIntegration.store.assertLayoutSourceCurrent(current,prior.id,conn)
               }else if(priorAttempts.length)throw fail(409,'该审核回执已有一轮修订，不重复执行。')
               await dossierIntegration.store.assertLayoutSourceCurrent(current,target.reviewJobId,conn)
@@ -2519,7 +2519,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   }).strict()
   app.post('/api/projects/:id/workflow/source-only-qualified-draft',req=>{
     requireAdmin(req)
-    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,qualification:qualificationSelector,qualificationRepairOf:idSchema.optional(),qualificationPreflightRetryOf:idSchema.optional(),qualificationScopeArchiveOf:idSchema.optional(),qualificationScopeSurfaceRetryOf:idSchema.optional(),qualificationRecovery:z.object({originalJobId:idSchema,correctionJobId:idSchema}).strict().optional()}).strict().refine(x=>!(x.qualificationRecovery&&x.qualificationRepairOf)&&(!x.qualification.targets.some(t=>t.separateSpatialRoles)||!x.qualificationRecovery&&!x.qualificationRepairOf)&&(!x.qualificationPreflightRetryOf||spatialQualification(x))&&(!x.qualificationScopeArchiveOf||spatialQualification(x)&&!x.qualificationPreflightRetryOf)&&(!x.qualificationScopeSurfaceRetryOf||!!x.qualificationScopeArchiveOf),'空间口径校订不得借用历史归档').parse(req.body)
+    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,qualification:qualificationSelector,qualificationRepairOf:idSchema.optional(),qualificationPreflightRetryOf:idSchema.optional(),qualificationScopeArchiveOf:idSchema.optional(),qualificationScopeSurfaceRetryOf:idSchema.optional(),qualificationRecovery:z.object({originalJobId:idSchema,correctionJobId:idSchema}).strict().optional()}).strict().refine(x=>!(x.qualificationRecovery&&x.qualificationRepairOf)&&(!x.qualification.targets.some(t=>t.separateSpatialRoles)||!x.qualificationRecovery&&!x.qualificationRepairOf)&&(!x.qualificationPreflightRetryOf||qualificationPreflightEligible(x)&&!x.qualificationRecovery&&!x.qualificationRepairOf)&&(!x.qualificationScopeArchiveOf||spatialQualification(x)&&!x.qualificationPreflightRetryOf)&&(!x.qualificationScopeSurfaceRetryOf||!!x.qualificationScopeArchiveOf),'空间口径校订不得借用历史归档').parse(req.body)
     return enqueue(req,'workflow',{...body,proofreadDraftId:body.qualification.draftId,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/source-only-draft',req=>{
@@ -2711,7 +2711,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             throw fail(409,'当前稿件不是已留存的定点修订。')
           const ready=await openQualifiedWriter({query,project:fresh,target:selector,digest:frozenDigest,completedDraftId:draft.id})
           const proof=ready&&proveQualifiedRefresh({current:draft.document,original:ready.draft,plan:ready.plan,target:selector,originalSource:draft.payload.approvedSourceJobId,
-            currentBuild:{reportSkillHash:draft.payload.reportSkillHash,researchSkillHash:draft.payload.researchPlan?.skillHash}})
+            currentBuild:{reportSkillHash:draft.payload.reportSkillHash,researchSkillHash:draft.payload.researchPlan?.skillHash,
+              qualificationPreflightRetryOf:draft.payload.qualificationPreflightRetryOf}})
           if(!proof)throw fail(409,'修订稿未能逐字段对齐审定资料，原预览保留。')
           await dossierIntegration.store.assertLayoutSourceCurrent(fresh,ready.reviewJobId)
           derivedSource={qualifiedRefreshProof:proof}

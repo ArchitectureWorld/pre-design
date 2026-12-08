@@ -3,9 +3,15 @@ import {isDeepStrictEqual as same} from 'node:util'
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v)
 export const spatialQualification=payload=>Array.isArray(payload?.qualification?.targets)&&
  payload.qualification.targets.length>0&&payload.qualification.targets.every(x=>x.separateSpatialRoles===true&&!x.requiredPeriod)
-export function pinSpatialQualificationHandoff(job,source){
+export const historicalQualification=payload=>Array.isArray(payload?.qualification?.targets)&&
+ payload.qualification.targets.length>0&&payload.qualification.targets.every(t=>typeof t.requiredPeriod==='string'&&/^(?:18|19|20|21)\d{2}年$/u.test(t.requiredPeriod)&&!t.separateSpatialRoles)
+export const qualificationPreflightEligible=p=>spatialQualification(p)||historicalQualification(p)
+export const historicalQualificationRetry=p=>historicalQualification(p)&&typeof p.qualificationPreflightRetryOf==='string'&&p.qualificationPreflightRetryOf.length>0
+export const pinSpatialQualificationHandoff=(job,source)=>spatialQualification(job?.payload)?pinHandoff(job,source):null
+export const pinHistoricalRetryHandoff=(job,source)=>historicalQualificationRetry(job?.payload)?pinHandoff(job,source):null
+function pinHandoff(job,source){
  const p=job?.payload, old=source?.payload
- if(!spatialQualification(p)||!old||!sha(old.sectionContractHash)||!sha(old.researchPlan?.skillHash)||
+ if(!old||!sha(old.sectionContractHash)||!sha(old.researchPlan?.skillHash)||
     !sha(p.researchPlan?.skillHash)||source.projectId!==job.project_id||source.ownerId!==job.owner_id||
     source.jobId!==p.approvedSourceJobId||old.inputFingerprint!==p.inputFingerprint||
     old.outlineInputHash!==p.outlineInputHash||old.outlineVersion!==p.outlineVersion||

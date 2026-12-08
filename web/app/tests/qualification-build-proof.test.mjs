@@ -14,3 +14,12 @@ test('only two exact persisted build labels may change in a geography correction
   const d=next();change(d);assert.equal(equalQualificationBuild(d,old,target,build),false)
  }
 })
+
+test('one admitted historical retry can also change build labels, never report substance',()=>{
+ const history={targets:[{requiredPeriod:'2020年'}]}, lease={...build,qualificationPreflightRetryOf:'verified prior job'}
+ assert.equal(equalQualificationBuild(next(),old,history,build),false)
+ assert.ok(equalQualificationBuild(next(),old,history,lease))
+ const body=next();body.research.findings=['substituted']
+ assert.equal(equalQualificationBuild(body,old,history,lease),false)
+ assert.equal(equalQualificationBuild(next(),old,{targets:[{requiredPeriod:'2020年'},{separateSpatialRoles:true}]},lease),false)
+})

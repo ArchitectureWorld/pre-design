@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {pinSpatialQualificationHandoff,isZeroCallSourceHandoffFailure,spatialQualification} from '../src/scope-handoff-pin.mjs'
+import {pinSpatialQualificationHandoff,isZeroCallSourceHandoffFailure,spatialQualification,historicalQualification,pinHistoricalRetryHandoff,qualificationPreflightEligible} from '../src/scope-handoff-pin.mjs'
 function sourceAndJob(){
  const source={jobId:'source',projectId:'p',ownerId:'owner',jobStatus:'completed',status:'completed',
   payload:{sectionContractHash:'a'.repeat(64),inputFingerprint:'confirmed',outlineInputHash:'inputs',outlineVersion:2,
@@ -39,3 +39,39 @@ test('only the exact source handoff failure with no recorded calls is retryable'
   const mutated=structuredClone(row);alter(mutated);assert.equal(isZeroCallSourceHandoffFailure(mutated),false);
  }
 });
+
+test('historical retry pins the same original evidence plan; normal jobs do not get a new exception',()=>{
+ const {job,source}=sourceAndJob()
+ job.payload.qualification.targets=[{requiredPeriod:'2020年'}]
+ assert.ok(historicalQualification(job.payload));assert.ok(qualificationPreflightEligible(job.payload))
+ assert.equal(pinHistoricalRetryHandoff(job,source),null)
+ job.payload.qualificationPreflightRetryOf='old'
+ const p=pinHistoricalRetryHandoff(job,source);assert.equal(p.contract,source.payload.sectionContractHash)
+ assert.deepEqual(p.job.payload.researchPlan,source.payload.researchPlan)
+ job.payload.researchPlan.tasks[0].id='changed'
+ assert.equal(pinHistoricalRetryHandoff(job,source),null)
+})
+test('historical retry rejects mixed selector, wrong owner, stale input and nonterminal work',()=>{
+ for(const drift of [(j,s)=>s.ownerId='other',(j,s)=>s.payload.inputFingerprint='other',(j,s)=>s.status='partial',
+ (j,s)=>j.payload.qualification.targets.push({separateSpatialRoles:true}),(j,s)=>j.payload.qualification.targets[0].requiredPeriod='2020',
+ (j,s)=>s.payload.projectSourceOnly=false,(j,s)=>j.payload.outlineVersion=3]){
+  const {job,source}=sourceAndJob()
+  job.payload.qualification={targets:[{requiredPeriod:'2020年'}]};job.payload.qualificationPreflightRetryOf='old'
+  drift(job,source);assert.equal(pinHistoricalRetryHandoff(job,source),null)
+ }
+})
+
+test('native handoff uses the old digest only on the certified retry and never ignores outline or policy',async()=>{
+ const {readProjectSourceHandoff}=await import('../src/native-handoff.mjs')
+ const {job,source}=sourceAndJob()
+ job.payload.qualification={targets:[{requiredPeriod:'2020年'}]}
+ job.policy_snapshot={revision:162};source.outlineVersion=2;source.policyRevision=162;source.inputHash='signed'
+ const props={job,outline:{version:2,draft:{evidence:[]}},getRun:async()=>source,getApproved:async()=>[{taskId:'t'}],
+ tasks:p=>p.tasks,hash:(j,contract)=>contract===source.payload.sectionContractHash&&j.payload.researchPlan.skillHash===source.payload.researchPlan.skillHash?'signed':'other',
+ handoff:()=>({runJobId:'source',findings:[{}],evidence:[],webReads:[],completion:'completed'})}
+ await assert.rejects(readProjectSourceHandoff(props),{code:'SOURCE_ONLY_HANDOFF'})
+ job.payload.qualificationPreflightRetryOf='old'
+ assert.equal((await readProjectSourceHandoff(props)).runJobId,'source')
+ source.policyRevision=161
+ await assert.rejects(readProjectSourceHandoff(props),{code:'SOURCE_ONLY_HANDOFF'})
+})
