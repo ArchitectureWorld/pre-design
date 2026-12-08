@@ -41,7 +41,7 @@ export async function measureHtml(html,{signal,contentSelectors,requiredVisualPa
   if(requiredVisualPageIds?.length){
    const missing=await page.evaluate(ids=>{
     const rendered=new Map([...document.querySelectorAll('[data-native-page]')].map(el=>[el.dataset.nativePage,el]))
-    const hasVisual=container=>[...(container?.querySelectorAll('.ln-image img,.ln-diagram img,.ln-timeline img,.ln-timeline [data-structured-timeline],.ln-chart-content[data-chart-type],.ln-table .ln-event-figure > ol[data-event-sequence="ordered-not-to-scale"]')??[])].some(el=>{
+    const hasVisual=container=>[...(container?.querySelectorAll('.ln-image img,.ln-diagram img,.ln-timeline img,.ln-timeline [data-structured-timeline],.ln-chart-content[data-chart-type],.ln-table .ln-event-figure > ol[data-event-sequence="ordered-not-to-scale"],.ln-table .ln-gate-roadmap > ol[data-decision-roadmap="conditional-not-calendar"]')??[])].some(el=>{
      const bounds=el.getBoundingClientRect(),style=getComputedStyle(el)
      const chronology=el.hasAttribute('data-event-sequence')
      const nodes=[...el.children]
@@ -51,7 +51,18 @@ export async function measureHtml(html,{signal,contentSelectors,requiredVisualPa
         node.getBoundingClientRect().width>1&&node.getBoundingClientRect().height>1&&
         node.scrollWidth<=node.clientWidth+2&&node.scrollHeight<=node.clientHeight+2)&&
        !!el.parentElement?.querySelector('figcaption')?.textContent?.trim()
-     return orderedChronology&&bounds.width>1&&bounds.height>1&&style.visibility!=='hidden'&&Number(style.opacity)>0
+     const visibleCell=(node,measureText=true)=>{
+      if(!node?.textContent?.trim())return false
+      const box=node.getBoundingClientRect(),own=getComputedStyle(node)
+      return box.width>1&&box.height>1&&own.visibility!=='hidden'&&Number(own.opacity)>0&&
+        (!measureText||node.scrollWidth<=node.clientWidth+2&&node.scrollHeight<=node.clientHeight+2)
+     }
+     const roadmap=!el.hasAttribute('data-decision-roadmap')||nodes.length>=2&&nodes.length<=4&&nodes.every(node=>{
+      if(node.tagName!=='LI'||!visibleCell(node,false)||!visibleCell(node.querySelector(':scope > h4')))return false
+      const fields=[...node.querySelectorAll(':scope > dl > div')]
+      return fields.length===3&&fields.every(field=>visibleCell(field.querySelector(':scope > dt'))&&visibleCell(field.querySelector(':scope > dd')))
+     })
+     return orderedChronology&&roadmap&&bounds.width>1&&bounds.height>1&&style.visibility!=='hidden'&&Number(style.opacity)>0
       &&(el.tagName!=='IMG'||(el.complete&&el.naturalWidth>0))
       &&(!el.hasAttribute('data-structured-timeline')||(el.children.length>=3&&[...el.children].every(li=>li.scrollHeight<=li.clientHeight+2&&li.scrollWidth<=li.clientWidth+2)))
     })

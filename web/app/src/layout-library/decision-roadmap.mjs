@@ -19,7 +19,7 @@ export const decisionRoadmapCss=`
 .ln-gate-roadmap ol{display:grid;grid-template-columns:repeat(var(--roadmap-count),minmax(0,1fr));gap:.7em;list-style:none;padding:.34em 0 0;margin:0;align-items:stretch}
 .ln-gate-roadmap li{border-top:.18em solid var(--ln-accent);border-radius:.14em;min-width:0;position:relative;box-sizing:border-box;padding:.6em .64em .72em;background:color-mix(in srgb,var(--ln-accent) 7%,var(--ln-bg))}
 .ln-gate-roadmap li:not(:last-child):after{content:"";position:absolute;top:.92em;right:-.55em;width:.3em;height:.3em;border-right:.1em solid var(--ln-accent);border-top:.1em solid var(--ln-accent);transform:rotate(45deg)}
-.ln-gate-roadmap h4{font-size:1.12em;line-height:1.22;margin:0 0 .42em;color:var(--ln-accent);overflow-wrap:anywhere}
+.ln-gate-roadmap h4{font-size:1.12em;line-height:1.40;margin:0 0 .42em;color:var(--ln-accent);overflow-wrap:anywhere}
 .ln-gate-roadmap dl{margin:0;display:grid;gap:.4em}.ln-gate-roadmap dl div{border-top:.06em solid color-mix(in srgb,var(--ln-accent) 27%,transparent);padding-top:.3em}
 .ln-gate-roadmap dt{font-size:.70em;color:var(--ln-muted);font-weight:650;letter-spacing:.015em}
 @supports(grid-template-rows:subgrid){
