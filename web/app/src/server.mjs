@@ -1,3 +1,5 @@
+import {digest as frozenDigest} from './dossier/contract.mjs'
+import {proveFrozenLiteralRequest,readFrozenLiteralFrame} from './frozen-literal-review-source.mjs'
 import {verifyConditionalCitation} from './conditional-reviewed-citation-source.mjs'
 import {readConditionalOptionsSource,readConditionalOptionsRetry} from './conditional-options-source.mjs'
 import {verifyDirectoryGapFollowup} from './directory-gap-followup-proof.mjs'
@@ -1719,7 +1721,20 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           sourcePolicy=replay.sourcePolicy
         }else body={...body,...await dossierIntegration.prepare(current,body)}
       }
-      let frozenFrame,frozenGrant
+      let frozenFrame,frozenGrant,literalRecovery
+      if(kind==='workflow'&&body.frozenLiteralSelector){
+        requireAdmin(req)
+        if(current.owner_id!==req.user.id)throw fail(403,'仅项目所有者可进行单节独立复审。')
+        const {frozenLiteralSelector:selector,...request}=body
+        literalRecovery=await proveFrozenLiteralRequest({db,workers,project:current,selector,
+          livePolicy:await platform.snapshotPolicy(['text','vision']),digest:frozenDigest,sectionInputHash,
+          sectionReview,sectionReviewEvidence,sectionReviewEcho})
+        const prior=literalRecovery?.priorPayload
+        if(!prior||prior.baseRevision!==request.baseRevision||prior.outlineVersion!==request.outlineVersion)
+          throw Object.assign(fail(409,'原节审核及冻结依据不符合限定补审。'),{code:'SECTION_RECOVERY_MISMATCH'})
+        body={...request,projectSourceOnly:true,sectionResearchOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true,
+          text:prior.text??''}
+      }
       if(kind==='workflow'&&body.frozenReviewSelector){
         requireAdmin(req)
         const {sourceJobId,taskId,candidateHash}=body.frozenReviewSelector
@@ -1761,8 +1776,19 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           await readCarriedArchiveResponse(current,body.archivedCarry,source)
           body={...body,...prepared,blockId:orig.blockId,outlineVersion:orig.outlineVersion,...(focus?{itemId:orig.itemId,...(copy?{copyOnlyRevision:true}:{})}:{carryConfirmedOutline:true})}
           sourcePolicy=source.policy_snapshot
-        }else body={...body,...await workflows.prepare(current,outline,body),...(outline.planning?.source?{planningSource:outline.planning.source}:{})}
+        }else body={...body,...await workflows.prepare(current,outline,literalRecovery?{...body,recoverSectionRunJobId:literalRecovery.grant.headJobId}:body),...(outline.planning?.source?{planningSource:outline.planning.source}:{})}
         if(body.sectionAgents)body.sectionContractHash=sectionContractHash
+        if(literalRecovery){
+          const {priorPayload:prior,grant}=literalRecovery
+          if(prior.inputFingerprint!==body.inputFingerprint||prior.outlineInputHash!==body.outlineInputHash||
+             !isDeepStrictEqual(prior.researchPlan,JSON.parse(JSON.stringify(body.researchPlan))))
+            throw Object.assign(fail(409,'已确认资料或原节编排已变化。'),{code:'SECTION_RECOVERY_MISMATCH'})
+          body.researchContinuationVersion=prior.researchContinuationVersion
+          body.sectionRecovery={jobId:grant.headJobId,contractHash:prior.sectionContractHash,
+            frozenLiteralReview:{...grant,authorizedBy:req.user.id}}
+          sourcePolicy=literalRecovery.policySnapshot
+          sectionSourceRevision=grant.policyRevision
+        }
         if(frozenFrame){
           const prior=frozenFrame.payload
           if(prior.researchContinuationVersion!==undefined)body.researchContinuationVersion=prior.researchContinuationVersion
@@ -1951,7 +1977,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       const paid = kind !== 'confirm' && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
       const required = kind===SOURCE_PHOTO_JOB ? ['vision'] : kind==='workflow'&&body.sectionAgents ? (body.sectionResearchOnly?['text','vision']:['parent','text','vision']) : kind === 'page-image-design'||kind==='workflow'&&body.sitePlan?.some(point=>point.references?.length&&!point.observation) ? ['parent','vision'] : kind === 'research' ? ['parent', 'text', 'web'] : kind === 'report' ? reportModelRoles(reportSelection) : ['parent']
       const policy = paid ? await platform.snapshotPolicy(required) : sourcePolicy??null
-      if((body.sectionRecovery?.conditionalOptions||sourceOnlyGapRepair||body.sectionRecovery?.scopeFormatRetry||body.sectionRecovery?.archiveIdentityReplay||body.sectionRecovery?.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION||body.sectionRecovery?.frozenReview||body.sectionRecovery?.stoppedReview||body.sectionRecovery?.outputLimitReview||body.sectionRecovery?.technicalReviewRetry||body.continueUntouchedDependencies||body.sectionRecovery?.publicEvidenceRetry)&&!isDeepStrictEqual(policy,sourcePolicy))
+      if((body.sectionRecovery?.conditionalOptions||sourceOnlyGapRepair||body.sectionRecovery?.scopeFormatRetry||body.sectionRecovery?.archiveIdentityReplay||body.sectionRecovery?.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION||body.sectionRecovery?.frozenReview||body.sectionRecovery?.frozenLiteralReview||body.sectionRecovery?.stoppedReview||body.sectionRecovery?.outputLimitReview||body.sectionRecovery?.technicalReviewRetry||body.continueUntouchedDependencies||body.sectionRecovery?.publicEvidenceRetry)&&!isDeepStrictEqual(policy,sourcePolicy))
         throw Object.assign(fail(409,'模型策略快照已变化，不可执行原候选的技术补审。'),{code:'SECTION_RECOVERY_POLICY'})
       if(body.sectionRecovery&&policy?.revision!==sectionSourceRevision)throw Object.assign(fail(409,'模型策略已变更，请从新策略启动逐节研究。'),{code:'SECTION_RECOVERY_POLICY'})
       if(kind==='workflow'&&!body.resumeLayoutJobId){
@@ -2170,6 +2196,16 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             else delete body.researchContinuationVersion
           }
         }
+        if(literalRecovery){
+          const g=body.sectionRecovery.frozenLiteralReview
+          const source=await readFrozenLiteralFrame(conn,{project:current,headId:g.headJobId,taskId:g.taskId})
+          if(!source||source.candidate.id!==g.candidateId||source.review.id!==g.oldReviewId||
+             !isDeepStrictEqual(source.head.policySnapshot,policy)||
+             frozenDigest(source.frames.map(f=>[f.jobId,f.inputHash,f.contractHash]))!==g.lineageHash)
+            throw Object.assign(fail(409,'原节已有后续任务或审核范围已变化。'),{code:'SECTION_RECOVERY_MISMATCH'})
+          if(!isDeepStrictEqual(await platform.getPolicy(conn,true),policy))
+            throw Object.assign(fail(409,'模型策略已变化，未占用补审机会。'),{code:'SECTION_RECOVERY_POLICY'})
+        }
         const inserted = (await conn.query("INSERT INTO jobs(id,project_id,request_id,fingerprint,kind,payload,status,policy_snapshot,progress) VALUES($1,$2,$3,$4,$5,$6,'queued',$7,$8) RETURNING *", [id, p.id, body.requestId, fingerprint, kind, body, policy,taskProgress('queued')])).rows[0]
         if (paid) await conn.query("INSERT INTO job_reservations(job_id,owner_id,day,status) VALUES($1,$2,(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Shanghai')::date,'reserved')", [id, req.user.id])
         if (submittedNotes) await conn.query("UPDATE annotations SET status='submitted',batch_id=$1 WHERE id=ANY($2::uuid[]) AND project_id=$3", [id, body.annotationIds, p.id])
@@ -2342,6 +2378,14 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   })
   app.post('/api/projects/:id/workflow/site-design',req=>enqueue(req,'workflow',
     base.extend({baseDraftId:idSchema,outlineVersion:z.number().int().positive(),sitePoints:siteDesignPoints,reuseSiteScript:z.literal(true).optional(),resumeSiteJobId:idSchema.optional()}).parse(req.body)))
+  app.post('/api/projects/:id/workflow/checkpoint-literal-review',req=>{
+    requireAdmin(req)
+    const {headJobId,taskId,candidateHash,...body}=base.extend({
+      outlineVersion:z.number().int().positive(),headJobId:idSchema,taskId:workflowBlockId,
+      candidateHash:z.string().regex(/^[a-f0-9]{64}$/u)
+    }).strict().parse(req.body)
+    return enqueue(req,'workflow',{...body,frozenLiteralSelector:{headJobId,taskId,candidateHash}})
+  })
   app.post('/api/projects/:id/workflow/checkpoint-review',req=>{
     const {sourceJobId,taskId,candidateHash,...body}=base.extend({
       outlineVersion:z.number().int().positive(),sourceJobId:idSchema,taskId:workflowBlockId,

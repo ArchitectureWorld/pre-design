@@ -1,3 +1,6 @@
+// BEGIN isolated frozen literal lane
+import {runFrozenLiteralReview} from './frozen-literal-review-executor.mjs'
+// END isolated frozen literal lane
 import {conditionalCitationKind} from './conditional-reviewed-citation-source.mjs'
 import {projectConditionalCitation} from './conditional-reviewed-citation.mjs'
 import {conditionalOptionsCardIsScoped,conditionalOptionsInstruction,conditionalOptionsResearchPrompt} from './conditional-option-frontier.mjs'
@@ -59,6 +62,12 @@ const contractTexts=contractInputs.map(url=>readFileSync(new URL(url),'utf8'))
 // BEGIN parallel-inventory-pilot
 contractTexts[0]=legacySectionContractText(contractTexts[0])
 // END parallel-inventory-pilot
+// BEGIN isolated frozen literal lane
+// Do not change the normal section contract for an opt-in repair lane.
+const frozenLaneName='isolated frozen literal'+' lane'
+const frozenLanePattern=new RegExp('^// BEGIN '+frozenLaneName+'\\n[\\s\\S]*?^// END '+frozenLaneName+'\\n','gm')
+contractTexts[0]=contractTexts[0].replace(frozenLanePattern,'')
+// END isolated frozen literal lane
 export const sectionContractHash=digest([...contractTexts,sectionEvidenceRules,professionalMethodsHash].map(digest))
 // The sole frozen continuation compatible with this release differs only by the new optional gap scope.
 const gapBridgeStart=' // BEGIN gap-only review extension\n'
@@ -1516,6 +1525,41 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
    await stillCurrent()
    attemptSignal.throwIfAborted()
    let accepted
+// BEGIN isolated frozen literal lane
+   if(claim.frozenLiteralReview){
+    const g=claim.frozenLiteralReview, source=claim.frozenLiteralSource
+    if(scoped||!isOriginalMaterialsLane(job.payload)||claim.dependencies.length)
+      throw failure('仅允许复审同一原件根节。','SECTION_REVIEW_REPLAY_SOURCE')
+    const evidence=sectionReviewEvidence(claim.candidate,[])
+    const pack=data=>Object.fromEntries(['task','candidateHash','finding','evidence','approvedDependencies',
+      'contextualReferences','qualification','qualificationReview','登记依据','reviewSkills','reviewScope',
+      'verifiedCalculations','validFindingStatuses','validReviewDecisions'].filter(k=>Object.hasOwn(data,k)).map(k=>[k,data[k]]))
+    const packet=pack(promptData(prompt))
+    if(packet.task?.id!==claim.taskId||!isDeepStrictEqual(packet.finding,claim.candidate.finding)||
+       !isDeepStrictEqual(packet.evidence,numbered(evidence))||
+       !Array.isArray(packet.approvedDependencies)||packet.approvedDependencies.length)
+      throw failure('候选、证据或已批章节不匹配。','SECTION_REVIEW_REPLAY_SOURCE')
+    const mark=prompt.lastIndexOf('\n任务数据：')
+    prompt=ordinarySectionOutputProtocol(prompt.slice(0,mark)+'\n这是对同一份内容的独立复审。不要猜测上次意见。核对引用及候选中的实际原句，包括字间空格和限定条件。有实质问题照常提出，不得因为这是补审就降低标准。\n任务数据：'+JSON.stringify(packet),'review',false,true)
+    const normalize=(raw,feedback)=>sectionReview(raw,claim.spec,claim.candidate,evidence,
+      sectionReviewEcho(claim.candidate,[],feedback,job.payload.researchContinuationVersion))
+    let historicalPacket
+    const checked=await runFrozenLiteralReview({grant:g,claim,projectId:project.id,policyRevision,source,prompt,digest,
+      stillCurrent:async()=>{attemptSignal.throwIfAborted();await stillCurrent()},
+      readArchive:async({attemptId:id,execution:expectedExecution})=>{
+        const native=await workers.replaySectionAttempt(project,{attemptId:id,role:'review',sessionId:expectedExecution.sessionId,
+          policyRevision,policySnapshot:job.policy_snapshot,expectedExecution,signal:attemptSignal})
+        if(id===source.attemptId)historicalPacket=promptData(native.prompt)
+        return native
+      },
+      invoke:async p=>{result=await invoke(p,false,null,false);return result},
+      readPromptData:p=>pack(promptData(p)),normalize:raw=>normalize(raw,[]),strictEnvelope:strictReviewEnvelope,
+      originalConflict:(raw,_packet,which)=>literalWhitespaceReviewConflict(claim.candidate,
+        normalize(raw,which==='source'?historicalPacket?.priorReviewIssues??[]:[]),evidence)})
+    execution={...execution,frozenLiteralReview:{...checked.trace,response:result.response,prompt}}
+    accepted=checked.outcome
+   }else
+// END isolated frozen literal lane
    if(claim.publicEvidenceRetry&&role==='research'){
     const {grant,source}=claim.publicEvidenceRetry
     if(!grant||!source||scoped||claim.replayOnly||grant.taskId!==claim.taskId||grant.sourceAttemptId!==source.attemptId||
