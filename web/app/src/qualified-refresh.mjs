@@ -66,9 +66,10 @@ export function fitQualifiedTableOverflow(source,pages,proof,error){
  const page=pages.find(p=>p.id===proof.pageId),native=page?.nativeLayout,canvas=native?.canvas,layout=native?.layout,slots=layout?.slots
  if(!canvas||!finite(canvas.height)||canvas.height<500||canvas.height>2400||
     !['pre-design-native-html-v1.0','pre-design-native-html-v2.0'].includes(native.renderer)||
-    layout.kind!=='table'||!Array.isArray(page.item.points)||page.item.points.length||
-    !Array.isArray(page.item.table?.rows)||!page.item.table.rows.length||page.tablePart||
-    !Array.isArray(slots)||!same(slots.map(s=>s.role),roles))return null
+    !Array.isArray(page.item.points)||page.item.points.length||
+    !Array.isArray(page.item.table?.rows)||!page.item.table.rows.length||page.tablePart||!Array.isArray(slots))return null
+ if(layout.kind==='composition')return fitQualifiedCompositionClaim(pages,page,error)
+ if(layout.kind!=='table'||!same(slots.map(s=>s.role),roles))return null
  for(let i=0;i<slots.length;i++){
   const s=slots[i],r=s.rect
   if(!r||s.binding||s.layer!=null&&s.layer!==0||s.id&&s.id!==s.role||
@@ -93,5 +94,34 @@ export function fitQualifiedTableOverflow(source,pages,proof,error){
  const adjusted=slots.map(s=>s.role==='claim'?{...s,rect:{...s.rect,h:s.rect.h+claim}}:
   s.role==='body'?{...s,rect:{...s.rect,y:s.rect.y+claim,h:s.rect.h-claim-table}}:
   s.role==='table'?{...s,rect:{...s.rect,y:s.rect.y-table,h:s.rect.h+table}}:s)
+ return pages.map(p=>p===page?{...p,nativeLayout:{...native,layout:{...layout,slots:adjusted}}}:p)
+}
+
+// A four-band composition has no empty body row to borrow. Use only measured
+// whitespace around a proved claim. Fonts, table, source and other pages do not move.
+function fitQualifiedCompositionClaim(pages,page,error){
+ const native=page.nativeLayout, {canvas,layout}=native, slots=layout.slots
+ if(!Number.isFinite(canvas.width)||canvas.width<500||canvas.width>4000||error.pageIssues.length!==1||
+    !same(slots.map(s=>s.role),['title','claim','table','source']))return null
+ const scaling=canvas.height
+ for(const [i,s] of slots.entries()){
+  const r=s.rect
+  if(!r||s.binding||s.layer!=null&&s.layer!==0||s.id&&s.id!==s.role||
+     ![r.x,r.y,r.w,r.h].every(finite)||r.w<=0||r.h<=0||r.x<0||r.y<0||
+     r.x+r.w>1+eps||r.y+r.h>1+eps||
+     Math.abs(r.x-slots[0].rect.x)>eps||Math.abs(r.w-slots[0].rect.w)>eps||
+     i>0&&r.y+eps<slots[i-1].rect.y+slots[i-1].rect.h)return null
+ }
+ const [issue]=error.pageIssues, title=slots[0].rect, claim=slots[1].rect, table=slots[2].rect
+ if(issue.pageId!==page.id||issue.slot!=='claim'||issue.code!=='overflow'||issue.slotId||issue.binding||
+    ![issue.scrollHeight,issue.clientHeight,issue.scrollWidth,issue.clientWidth].every(Number.isInteger)||
+    issue.clientHeight<=0||issue.clientWidth<=0||issue.scrollHeight<=issue.clientHeight||issue.scrollWidth>issue.clientWidth||
+    Math.abs(claim.h*scaling-issue.clientHeight)>2||Math.abs(claim.w*canvas.width-issue.clientWidth)>2)return null
+ const margin=Math.max(8,Math.ceil(scaling*.009)), upRoom=Math.floor((claim.y-title.y-title.h)*scaling+eps)-margin,
+  downRoom=Math.floor((table.y-claim.y-claim.h)*scaling+eps)-margin,
+  need=issue.scrollHeight-issue.clientHeight+6
+ if(upRoom<0||downRoom<0||need>upRoom+downRoom||need>Math.min(56,scaling*.065))return null
+ const up=Math.max(need-downRoom,Math.min(upRoom,Math.ceil(need/2)))
+ const adjusted=slots.map((slot,i)=>i===1?{...slot,rect:{...claim,y:claim.y-up/scaling,h:claim.h+need/scaling}}:slot)
  return pages.map(p=>p===page?{...p,nativeLayout:{...native,layout:{...layout,slots:adjusted}}}:p)
 }
