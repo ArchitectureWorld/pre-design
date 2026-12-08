@@ -283,3 +283,21 @@ test('完整末项遗漏中间的对象闭合时保留原值，截断尾部仍�
  assert.deepEqual(repaired.finding.conclusions,[conclusion])
  assert.throws(()=>applySectionReviewRevision(raw.slice(0,-1),candidate,scope))
 })
+
+test('独立复核看得到已发布单元格，旧任务消息不变',async()=>{
+ const {sectionPrompt}=await import('../src/section-agents.mjs')
+ const chapter={id:'06',canDo:['可说明位置关系'],cannotDo:['客流测算'],gaps:['缺少客流调查']}
+ const spec=buildSectionTasks({...plan,tasks:[{...one,skillIds:['C06.01','C06.04']}]},{draft:{chapters:[chapter]}})[0]
+ const a=original(one,'a','入口连接河岸。'),candidate=sectionCandidate(JSON.stringify(a.raw),a.params)
+ const job={payload:{researchPlan:{skillCatalog:[{id:'C06.01',name:'空间'},{id:'C06.04',name:'安全'}]}}}
+ const page={itemId:'outline-06-1-item-1',claims:[{path:'table.rows.0.1',text:'仍有散排'}],evidenceIndexes:[1]}
+ function prompt(meta){return sectionPrompt({spec:{...spec,...(meta?{publishedSection:meta}:{})},candidate,role:'review'},
+  {name:'测试'},{draft:{conditions:[]}},job,[],null,'',false)}
+ function payload(msg){ return JSON.parse(msg.split('任务数据：').at(-1)) }
+ const before=prompt(),old={draftId:'legacy',pageTitles:['测试']}
+ assert.equal(prompt(old),before)
+ const next=payload(prompt({reviewVersion:1,draftId:'current',visiblePages:[page]}))
+ assert.deepEqual(next.task.publishedSection.visiblePages,[page])
+ assert.match(next.task.publishedSection.independentReview,/不是本轮 evidence 表编号/u)
+ assert.deepEqual(next.evidence,payload(before).evidence)
+})

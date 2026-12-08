@@ -3,7 +3,7 @@ const splitClause=text=>text.split(/[。；;\n]/u)
 const safeAttribution=/©|摄影\s*[:：]|署名\s*[:：]|版权所有|许可\s*[:：]|\bCC(?: BY|0)/iu
 const validRef=/^[A-Za-z0-9][A-Za-z0-9_.-]{2,48}$/u
 const escape=value=>value.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')
-function* visible(item){
+export function* visiblePageFields(item){
  const leaf=(path,text)=>({path,text})
  yield leaf('title',item.title)
  for(const k of ['paragraphs','points'])for(const [i,v] of (item[k]??[]).entries())yield leaf(k+'.'+i,v)
@@ -38,7 +38,7 @@ export function auditVisiblePages(pages,{internalRefs=new Set(),decisionLanguage
  const candidates=[...internalRefs].filter(v=>typeof v==='string'&&validRef.test(v))
  const ref=candidates.length?new RegExp('(?<![A-Za-z0-9_.-])(?:'+candidates.map(escape).join('|')+')(?![A-Za-z0-9_.-])','gu'):null
  const issues=[]
- for(const page of pages)for(const {path,text} of visible(page.item??{})){
+ for(const page of pages)for(const {path,text} of visiblePageFields(page.item??{})){
    if(typeof text!=='string'||!text)continue
    const add=(reason,match)=>issues.push({pageId:page.id,itemId:page.itemId??page.item?.id,path,reason,match,reviewOnly:true})
    if(decisionLanguage)for(const [reason,match] of decisionLanguageIssues(text,path))add(reason,match)
@@ -53,3 +53,4 @@ export function auditVisiblePages(pages,{internalRefs=new Set(),decisionLanguage
  }
  return issues
 }
+
