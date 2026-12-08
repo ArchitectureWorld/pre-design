@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {createHash} from 'node:crypto'
 import {approvedQualificationScope} from '../src/historical-qualification-scope.mjs'
-import {qualifyWriterPlan,applyQualifiedFields} from '../src/repair-writer.mjs'
+import {qualifyWriterPlan,applyQualifiedFields,splitOneRejectedField} from '../src/repair-writer.mjs'
 import {proveQualifiedRefresh,qualifiedRefreshPages,preservesQualifiedPages} from '../src/qualified-refresh.mjs'
 import {openQualifiedWriter} from '../src/qualified-inputs.mjs'
 const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
@@ -59,4 +59,15 @@ test('candidate tampering and stale/current-head substitution cannot open a writ
  const x=caseStudy();x.row.candidate.finding.conclusions[0].text+='未核实内容。'
  assert.equal(await openQualifiedWriter({query:x.getQuery(false),project:x.project,target:x.target,digest}),null)
  assert.equal(await openQualifiedWriter({query:x.getQuery(true),project:x.project,target:x.target,digest}),null)
+})
+
+test('reuses only the two valid archived fields and can limit a follow-up to one rejected field',()=>{
+ const x=caseStudy(),response=structuredClone(x.response)
+ for(const c of response.changes)c.text=c.text.replace('2021年基准','2021年现状基准年')
+ response.changes[0].text+='2处又重复了一次。'
+ const scope=splitOneRejectedField(x.original,x.plan,JSON.stringify(response))
+ assert.equal(scope.rejected.path,'sectionText')
+ assert.deepEqual(scope.admitted.map(a=>a.path),['paragraphs.0','table.rows.0.1'])
+ response.changes[1].text+='3户无来源。'
+ assert.equal(splitOneRejectedField(x.original,x.plan,JSON.stringify(response)),null)
 })

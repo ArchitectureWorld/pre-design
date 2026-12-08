@@ -47,7 +47,7 @@ export function applyQualifiedFields(draft,plan,raw){
   if(!change||Object.keys(change).sort().join()!=='path,text'||typeof change.path!=='string'||typeof change.text!=='string')throw bad()
   const edit=pending.get(change.path),text=change.text.trim()
   if(!edit||!text||text.length>2200||/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(text)||
-    !new RegExp('(?:'+edit.requiredPeriod+'(?:为[^。；]{0,12})?基准|以'+edit.requiredPeriod+'为基准|截至'+edit.requiredPeriod+')','u').test(norm(text)))throw bad()
+    !new RegExp('(?:'+edit.requiredPeriod+'(?:现状)?(?:为[^。；]{0,12})?基准|以'+edit.requiredPeriod+'为基准|截至'+edit.requiredPeriod+')','u').test(norm(text)))throw bad()
   pending.delete(change.path)
   const vals=valueTokens(text),year=vals.indexOf(edit.requiredPeriod)
   if(year===-1||vals.lastIndexOf(edit.requiredPeriod)!==year)throw bad()
@@ -67,4 +67,24 @@ export function applyQualifiedFields(draft,plan,raw){
  item.evidenceIndexes=[...plan.evidenceIndexes]
  if(Array.isArray(block.evidenceIndexes))block.evidenceIndexes=[...new Set(block.items.flatMap(x=>x.evidenceIndexes??[]))]
  return out
+}
+
+// Reuse admitted fields from a signed prior run. Never accept a new shape, path, or more than one rejected field.
+export function splitOneRejectedField(original,plan,raw){
+ let decoded
+ try{decoded=JSON.parse(raw)}catch{return null}
+ if(!decoded||Object.keys(decoded).join()!=='changes'||!Array.isArray(decoded.changes)||decoded.changes.length!==plan.edits.length)return null
+ const changes=new Map()
+ for(const entry of decoded.changes){
+  if(!entry||Object.keys(entry).sort().join()!=='path,text'||typeof entry.text!=='string'||typeof entry.path!=='string'||changes.has(entry.path))return null
+  changes.set(entry.path,entry)
+ }
+ const admitted=[],rejected=[]
+ for(const edit of plan.edits){
+  if(!changes.has(edit.path))return null
+  const patch=changes.get(edit.path)
+  try{applyQualifiedFields(original,{...plan,edits:[edit]},JSON.stringify({changes:[patch]}));admitted.push(patch)}
+  catch(e){if(e?.code!=='QUALIFIED_COPY_SCOPE')throw e;rejected.push(edit)}
+ }
+ return rejected.length===1?{admitted,rejected:rejected[0]}:null
 }
