@@ -1,3 +1,6 @@
+import {prepareArchivedReviewCheckpoint,appendArchivedReviewCheckpoint} from './archive-only-checkpoint.mjs'
+import {strictReviewEnvelope} from './exact-review-envelope.mjs'
+import {literalWhitespaceReviewConflict} from './section-review-literal-check.mjs'
 import {digest as frozenDigest} from './dossier/contract.mjs'
 import {proveFrozenLiteralRequest,readFrozenLiteralFrame} from './frozen-literal-review-source.mjs'
 import {verifyConditionalCitation} from './conditional-reviewed-citation-source.mjs'
@@ -2378,6 +2381,54 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   })
   app.post('/api/projects/:id/workflow/site-design',req=>enqueue(req,'workflow',
     base.extend({baseDraftId:idSchema,outlineVersion:z.number().int().positive(),sitePoints:siteDesignPoints,reuseSiteScript:z.literal(true).optional(),resumeSiteJobId:idSchema.optional()}).parse(req.body)))
+  app.post('/api/projects/:id/workflow/archive-literal-review', async req=>{
+    requireAdmin(req)
+    const body=base.extend({
+      outlineVersion:z.number().int().positive(),sourceJobId:idSchema,attemptId:idSchema,taskId:workflowBlockId,
+      candidateHash:z.string().regex(/^[a-f0-9]{64}$/u)
+    }).strict().parse(req.body)
+    const p=await project(req)
+    if(p.owner_id!==req.user.id)throw fail(403,'只有项目所有者可以恢复本节归档意见。')
+    const fingerprint=hash({action:'archive-literal-review-v1',...body})
+    let written=false
+    const result=await serial(`enqueue:${p.id}`,()=>serial(`dossier-finalize:${p.id}`,async()=>{
+      const duplicate=async(c)=>{
+        const [old]=await query('SELECT id,status,fingerprint FROM jobs WHERE project_id=$1 AND request_id=$2',[p.id,body.requestId],c)
+        if(old&&old.fingerprint!==fingerprint)throw fail(409,'请求编号已用于不同内容')
+        return old?{id:old.id,status:old.status,modelRequests:0}:null
+      }
+      const prior=await duplicate(db)
+      if(prior)return prior
+      revision(p,body.baseRevision)
+      if(p.archived_at)throw fail(404,'项目已移出总览')
+      const outline=await outlines.current(p)
+      if(outline.status!=='confirmed'||outline.version!==body.outlineVersion)throw fail(409,'本轮确认大纲已变化。')
+      const snapshot=await platform.snapshotPolicy(['text','vision'])
+      const prepared=await prepareArchivedReviewCheckpoint({db,workers,project:p,body,policy:snapshot,digest:frozenDigest,sectionInputHash,
+        strictEnvelope:strictReviewEnvelope,sectionReview,sectionReviewEvidence,sectionReviewEcho,checkConflict:literalWhitespaceReviewConflict})
+      if(prepared.row.payload.inputFingerprint!==workflowFingerprint(outline)||
+         prepared.row.payload.outlineInputHash!==outline.currentInputHash)throw fail(409,'本次归档不属于当前确认大纲。')
+      const c=await db.connect()
+      try{
+        await c.query('BEGIN')
+        await c.query("SELECT pg_advisory_xact_lock(hashtext(current_database() || ':' || current_schema() || ':owner:' || $1))",[req.user.id])
+        const existing=await duplicate(c)
+        if(existing){await c.query('COMMIT');return existing}
+        const current=await project(req,c)
+        revision(current,body.baseRevision)
+        if(current.archived_at||current.owner_id!==req.user.id)throw fail(409,'项目或所有者已变化。')
+        await dossierIntegration.store.lock(c,p.id)
+        await dossierIntegration.store.assertLayoutSourceCurrent(current,body.sourceJobId,c)
+        if(!isDeepStrictEqual(await platform.getPolicy(c,true),snapshot))throw fail(409,'模型策略已变化，未保存复审归档。')
+        const result=await appendArchivedReviewCheckpoint({connection:c,project:current,body,requestFingerprint:fingerprint,
+          prepared,progress:taskProgress('partial')})
+        await c.query('COMMIT');written=true
+        return result
+      }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
+    }))
+    if(written)await event(p.id,{type:'task-partial',id:result.id,revision:body.baseRevision})
+    return result
+  })
   app.post('/api/projects/:id/workflow/checkpoint-literal-review',req=>{
     requireAdmin(req)
     const {headJobId,taskId,candidateHash,...body}=base.extend({
