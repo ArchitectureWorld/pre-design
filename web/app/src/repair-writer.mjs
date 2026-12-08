@@ -47,7 +47,7 @@ export function applyQualifiedFields(draft,plan,raw){
   if(!change||Object.keys(change).sort().join()!=='path,text'||typeof change.path!=='string'||typeof change.text!=='string')throw bad()
   const edit=pending.get(change.path),text=change.text.trim()
   if(!edit||!text||text.length>2200||/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(text)||
-    !new RegExp('(?:'+edit.requiredPeriod+'(?:现状)?(?:为[^。；]{0,12})?基准|以'+edit.requiredPeriod+'为基准|截至'+edit.requiredPeriod+')','u').test(norm(text)))throw bad()
+    !new RegExp('(?:'+edit.requiredPeriod+'(?:资料)?记载[、，,]现状待核|'+edit.requiredPeriod+'(?:现状)?(?:为[^。；]{0,12})?基准|以'+edit.requiredPeriod+'为基准|截至'+edit.requiredPeriod+')','u').test(norm(text)))throw bad()
   pending.delete(change.path)
   const vals=valueTokens(text),year=vals.indexOf(edit.requiredPeriod)
   if(year===-1||vals.lastIndexOf(edit.requiredPeriod)!==year)throw bad()
@@ -87,4 +87,24 @@ export function splitOneRejectedField(original,plan,raw){
   catch(e){if(e?.code!=='QUALIFIED_COPY_SCOPE')throw e;rejected.push(edit)}
  }
  return rejected.length===1?{admitted,rejected:rejected[0]}:null
+}
+
+// Only the two source-bound, signed replies can supply text. This never reauthors it.
+export function recoverQualifiedArchive(original,plan,first,second){
+ const scope=splitOneRejectedField(original,plan,first)
+ if(!scope)return null
+ let repair
+ try{repair=JSON.parse(second)}catch{return null}
+ if(!repair||Object.keys(repair).join()!=='changes'||!Array.isArray(repair.changes)||repair.changes.length!==1||
+    repair.changes[0]?.path!==scope.rejected.path)return null
+ const changes=[...scope.admitted,...repair.changes].map(change=>{
+  const year=plan.edits.find(edit=>edit.path===change.path)?.requiredPeriod
+  const internal=year+'现状基准年资料记载的现实问题'
+  // Strip the source-description wrapper only from the particular certified historical period.
+  // Keep every parenthetical condition, number, subject and other word from the archived result.
+  return period.test(year??'')&&typeof change.text==='string'&&change.text.split(internal).length===2
+   ?{...change,text:change.text.replace(internal,year+'基准记录的问题')}:change
+ })
+ try{return applyQualifiedFields(original,plan,JSON.stringify({changes}))}
+ catch(e){if(e?.code==='QUALIFIED_COPY_SCOPE')return null;throw e}
 }

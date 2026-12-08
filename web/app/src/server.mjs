@@ -96,7 +96,7 @@ import {assertProjectSourceMedia,sourceProjectPhotoIds,projectPhotoCandidates} f
 import {readProjectSourceHandoff,sourceResearchDeliverable} from './native-handoff.mjs'
 import {makeCopyPlan,applyCopyPlan,restoreCopyDraft} from './source-only-copy.mjs'
 import {openQualifiedWriter} from './qualified-inputs.mjs'
-import {applyQualifiedFields,splitOneRejectedField} from './repair-writer.mjs'
+import {applyQualifiedFields,splitOneRejectedField,recoverQualifiedArchive} from './repair-writer.mjs'
 import {proveQualifiedRefresh} from './qualified-refresh.mjs'
 import {approvedReportConclusionCatalog,resolveReportResearchRefs} from './report-research-refs.mjs'
 import {repairProjectStage} from './stage-batched-editorial/project-stage.mjs'
@@ -1100,6 +1100,16 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             workflows.assertCopyRoundtrip(outlineState,job,restoreCopyDraft(original),original)
             await dossierIntegration.store.assertJobCurrent(p,job.dossierTask)
             await dossierIntegration.store.assertLayoutSourceCurrent(p,selected.reviewJobId)
+            if(job.payload.qualificationRecovery){
+              const {originalJobId,correctionJobId}=job.payload.qualificationRecovery
+              const responses=await Promise.all([originalJobId,correctionJobId].map(id=>workers.replayWorkflow(p,id,controller.signal)))
+              if(responses.some(row=>!Array.isArray(row.webReads)||row.webReads.length))throw fail(409,'定点修订归档使用了外部来源。')
+              const repaired=recoverQualifiedArchive(original,plan,...responses.map(row=>row.response)),now=await load()
+              if(!repaired||!now||!isDeepStrictEqual(now.plan,plan))throw fail(409,'不能证明两个原写作回执只改变已经审核的字段。')
+              const raw=restoreCopyDraft(repaired)
+              workflows.assertCopyRoundtrip(outlineState,job,raw,repaired)
+              result={response:JSON.stringify(raw),eventCount:0,modelCalls:0,qualificationArchiveRecovered:true}
+            }else{
             let recovered
             if(job.payload.qualificationRepairOf){
               const archived=await workers.replayWorkflow(p,job.payload.qualificationRepairOf,controller.signal)
@@ -1124,6 +1134,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             const revised=applyQualifiedFields(original,plan,response),raw=restoreCopyDraft(revised)
             workflows.assertCopyRoundtrip(outlineState,job,raw,revised)
             result={...edit,response:JSON.stringify(raw)}
+            }
           }else if(job.kind==='workflow'&&job.payload.proofreadDraftId){
             const [baseDraft]=await query('SELECT document FROM workflow_drafts WHERE project_id=$1 AND id=$2',[p.id,job.payload.proofreadDraftId])
             const doc=baseDraft?.document
@@ -2051,7 +2062,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         requireAdmin(req)
         sourcePolicy=await platform.snapshotPolicy(['parent','text','vision'])
       }
-      const paid = kind !== 'confirm' && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
+      const paid = kind !== 'confirm' && !body.qualificationRecovery && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
       const required = kind===SOURCE_PHOTO_JOB ? ['vision'] : kind==='workflow'&&body.sectionAgents ? (body.sectionResearchOnly?['text','vision']:['parent','text','vision']) : kind === 'page-image-design'||kind==='workflow'&&body.sitePlan?.some(point=>point.references?.length&&!point.observation) ? ['parent','vision'] : kind === 'research' ? ['parent', 'text', 'web'] : kind === 'report' ? reportModelRoles(reportSelection) : ['parent']
       const policy = paid ? await platform.snapshotPolicy(required) : sourcePolicy??null
       if((body.sectionRecovery?.conditionalOptions||sourceOnlyGapRepair||body.sectionRecovery?.scopeFormatRetry||body.sectionRecovery?.archiveIdentityReplay||body.sectionRecovery?.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION||body.sectionRecovery?.frozenReview||body.sectionRecovery?.frozenLiteralReview||body.sectionRecovery?.scopedSourceRevision||body.sectionRecovery?.stoppedReview||body.sectionRecovery?.outputLimitReview||body.sectionRecovery?.technicalReviewRetry||body.continueUntouchedDependencies||body.sectionRecovery?.publicEvidenceRetry)&&!isDeepStrictEqual(policy,sourcePolicy))
@@ -2155,7 +2166,20 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               if(!selection||target.draftId!==body.proofreadDraftId||selection.draft.sourceOnlyResearchJobId!==body.approvedSourceJobId)
                 throw fail(409,'时点修订未能核实当前报告和独立复核。')
               const priorAttempts=await query("SELECT id,status,payload,policy_snapshot FROM jobs WHERE project_id=$1 AND kind='workflow' AND payload#>>'{qualification,reviewJobId}'=$2 LIMIT 3",[current.id,target.reviewJobId],conn)
-              if(body.qualificationRepairOf){
+              if(body.qualificationRecovery){
+                const {originalJobId,correctionJobId}=body.qualificationRecovery
+                const first=priorAttempts.find(x=>x.id===originalJobId),second=priorAttempts.find(x=>x.id===correctionJobId)
+                if(priorAttempts.length!==2||!first||!second||originalJobId===correctionJobId||first.payload?.qualificationRepairOf||
+                   second.payload?.qualificationRepairOf!==originalJobId||[first,second].some(x=>x.status!=='failed'||x.payload.qualificationRecovery||
+                      x.payload.baseRevision!==body.baseRevision||x.payload.approvedSourceJobId!==body.approvedSourceJobId||
+                      !isDeepStrictEqual(x.payload.qualification,target)||!isDeepStrictEqual(x.policy_snapshot,policy)))
+                  throw fail(409,'仅允许同版本的两个确切失败回执作零模型恢复。')
+                for(const id of [originalJobId,correctionJobId])await dossierIntegration.store.assertLayoutSourceCurrent(current,id,conn)
+                const responses=await Promise.all([originalJobId,correctionJobId].map(id=>workers.replayWorkflow(current,id)))
+                if(responses.some(row=>!Array.isArray(row.webReads)||row.webReads.length)||
+                   !recoverQualifiedArchive(selection.draft,selection.plan,...responses.map(row=>row.response)))
+                  throw fail(409,'原归档仍不符合时点与数量边界，不重写现有报告。')
+              }else if(body.qualificationRepairOf){
                 const [prior]=priorAttempts,old=prior?.payload
                 if(priorAttempts.length!==1||prior.id!==body.qualificationRepairOf||prior.status!=='failed'||old?.qualificationRepairOf||
                    old.baseRevision!==body.baseRevision||old.approvedSourceJobId!==body.approvedSourceJobId||
@@ -2453,7 +2477,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   }).strict()
   app.post('/api/projects/:id/workflow/source-only-qualified-draft',req=>{
     requireAdmin(req)
-    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,qualification:qualificationSelector,qualificationRepairOf:idSchema.optional()}).strict().parse(req.body)
+    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,qualification:qualificationSelector,qualificationRepairOf:idSchema.optional(),qualificationRecovery:z.object({originalJobId:idSchema,correctionJobId:idSchema}).strict().optional()}).strict().refine(x=>!(x.qualificationRecovery&&x.qualificationRepairOf),'只能选择一种归档处理').parse(req.body)
     return enqueue(req,'workflow',{...body,proofreadDraftId:body.qualification.draftId,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/source-only-draft',req=>{

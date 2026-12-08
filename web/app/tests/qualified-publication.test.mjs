@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {createHash} from 'node:crypto'
 import {approvedQualificationScope} from '../src/historical-qualification-scope.mjs'
-import {qualifyWriterPlan,applyQualifiedFields,splitOneRejectedField} from '../src/repair-writer.mjs'
+import {qualifyWriterPlan,applyQualifiedFields,splitOneRejectedField,recoverQualifiedArchive} from '../src/repair-writer.mjs'
 import {proveQualifiedRefresh,qualifiedRefreshPages,preservesQualifiedPages} from '../src/qualified-refresh.mjs'
 import {openQualifiedWriter} from '../src/qualified-inputs.mjs'
 const digest=x=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
@@ -70,4 +70,25 @@ test('reuses only the two valid archived fields and can limit a follow-up to one
  assert.deepEqual(scope.admitted.map(a=>a.path),['paragraphs.0','table.rows.0.1'])
  response.changes[1].text+='3户无来源。'
  assert.equal(splitOneRejectedField(x.original,x.plan,JSON.stringify(response)),null)
+})
+
+test('replays both signed replies with no model and preserves the attested current uncertainty',()=>{
+ const x=caseStudy(),first=structuredClone(x.response)
+ first.changes[0].text+='又重复2处。'
+ const isolated={changes:[{path:'sectionText',text:'2021年记载、现状待核的2处未接入，等待实测。'}]}
+ const next=recoverQualifiedArchive(x.original,x.plan,JSON.stringify(first),JSON.stringify(isolated))
+ assert.equal(next.blocks[0].sectionText,isolated.changes[0].text)
+ assert.equal(next.blocks[0].items[0].table.rows[0][1],first.changes[2].text)
+ isolated.changes[0].text='2021年记载、目前仍有2处未接入。'
+ assert.equal(recoverQualifiedArchive(x.original,x.plan,JSON.stringify(first),JSON.stringify(isolated)),null)
+})
+
+
+test('normalizes only the source-description wrapper for the certified period and retains uncertainty',()=>{
+ const x=caseStudy(),first=structuredClone(x.response)
+ first.changes[0].text+='重复2处。'
+ first.changes[1].text='2处未接入为2021年现状基准年资料记载的现实问题（设施是否建成待核）。'
+ const second=JSON.stringify({changes:[{path:'sectionText',text:'2021年记载、现状待核的2处未接入。'}]})
+ const next=recoverQualifiedArchive(x.original,x.plan,JSON.stringify(first),second)
+ assert.equal(next.blocks[0].items[0].paragraphs[0],'2处未接入为2021年基准记录的问题（设施是否建成待核）。')
 })
