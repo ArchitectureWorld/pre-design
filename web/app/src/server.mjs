@@ -1,3 +1,4 @@
+import {readScopedRevisionSource} from './scoped-revision-checkpoint.mjs'
 import {prepareArchivedReviewCheckpoint,appendArchivedReviewCheckpoint} from './archive-only-checkpoint.mjs'
 import {strictReviewEnvelope} from './exact-review-envelope.mjs'
 import {literalWhitespaceReviewConflict} from './section-review-literal-check.mjs'
@@ -1724,7 +1725,18 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           sourcePolicy=replay.sourcePolicy
         }else body={...body,...await dossierIntegration.prepare(current,body)}
       }
-      let frozenFrame,frozenGrant,literalRecovery
+      let frozenFrame,frozenGrant,literalRecovery,scopedSourceRevision
+      if(kind==='workflow'&&body.scopedSourceSelector){
+        requireAdmin(req)
+        if(current.owner_id!==req.user.id)throw fail(403,'仅项目所有者可授权原件定点返修。')
+        const {scopedSourceSelector:selector,...request}=body
+        scopedSourceRevision=await readScopedRevisionSource(db,{projectId:current.id,ownerId:req.user.id,...selector,
+          digest:frozenDigest,reviewEvidence:sectionReviewEvidence,sectionInputHash})
+        if(!scopedSourceRevision||scopedSourceRevision.row.payload.baseRevision!==request.baseRevision||
+           scopedSourceRevision.row.outlineVersion!==request.outlineVersion)throw fail(409,'已归档意见或原件证据范围不符合定点返修。')
+        body={...request,projectSourceOnly:true,sectionResearchOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true,
+          text:scopedSourceRevision.row.payload.text??''}
+      }
       if(kind==='workflow'&&body.frozenLiteralSelector){
         requireAdmin(req)
         if(current.owner_id!==req.user.id)throw fail(403,'仅项目所有者可进行单节独立复审。')
@@ -1779,8 +1791,19 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           await readCarriedArchiveResponse(current,body.archivedCarry,source)
           body={...body,...prepared,blockId:orig.blockId,outlineVersion:orig.outlineVersion,...(focus?{itemId:orig.itemId,...(copy?{copyOnlyRevision:true}:{})}:{carryConfirmedOutline:true})}
           sourcePolicy=source.policy_snapshot
-        }else body={...body,...await workflows.prepare(current,outline,literalRecovery?{...body,recoverSectionRunJobId:literalRecovery.grant.headJobId}:body),...(outline.planning?.source?{planningSource:outline.planning.source}:{})}
+        }else body={...body,...await workflows.prepare(current,outline,literalRecovery||scopedSourceRevision?{...body,recoverSectionRunJobId:(literalRecovery??scopedSourceRevision).grant.headJobId}:body),...(outline.planning?.source?{planningSource:outline.planning.source}:{})}
         if(body.sectionAgents)body.sectionContractHash=sectionContractHash
+        if(scopedSourceRevision){
+          const {row,grant}=scopedSourceRevision,prior=row.payload
+          if(prior.inputFingerprint!==body.inputFingerprint||prior.outlineInputHash!==body.outlineInputHash||
+             !isDeepStrictEqual(prior.researchPlan,JSON.parse(JSON.stringify(body.researchPlan))))
+             throw fail(409,'原件定点返修不能更换已确认的材料或原节编排。')
+          body.researchContinuationVersion=1
+          body.sectionRecovery={jobId:grant.headJobId,contractHash:prior.sectionContractHash,
+            scopedSourceRevision:{...grant,authorizedBy:req.user.id}}
+          sourcePolicy=row.policy
+          sectionSourceRevision=grant.policyRevision
+        }
         if(literalRecovery){
           const {priorPayload:prior,grant}=literalRecovery
           if(prior.inputFingerprint!==body.inputFingerprint||prior.outlineInputHash!==body.outlineInputHash||
@@ -1980,7 +2003,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       const paid = kind !== 'confirm' && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
       const required = kind===SOURCE_PHOTO_JOB ? ['vision'] : kind==='workflow'&&body.sectionAgents ? (body.sectionResearchOnly?['text','vision']:['parent','text','vision']) : kind === 'page-image-design'||kind==='workflow'&&body.sitePlan?.some(point=>point.references?.length&&!point.observation) ? ['parent','vision'] : kind === 'research' ? ['parent', 'text', 'web'] : kind === 'report' ? reportModelRoles(reportSelection) : ['parent']
       const policy = paid ? await platform.snapshotPolicy(required) : sourcePolicy??null
-      if((body.sectionRecovery?.conditionalOptions||sourceOnlyGapRepair||body.sectionRecovery?.scopeFormatRetry||body.sectionRecovery?.archiveIdentityReplay||body.sectionRecovery?.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION||body.sectionRecovery?.frozenReview||body.sectionRecovery?.frozenLiteralReview||body.sectionRecovery?.stoppedReview||body.sectionRecovery?.outputLimitReview||body.sectionRecovery?.technicalReviewRetry||body.continueUntouchedDependencies||body.sectionRecovery?.publicEvidenceRetry)&&!isDeepStrictEqual(policy,sourcePolicy))
+      if((body.sectionRecovery?.conditionalOptions||sourceOnlyGapRepair||body.sectionRecovery?.scopeFormatRetry||body.sectionRecovery?.archiveIdentityReplay||body.sectionRecovery?.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION||body.sectionRecovery?.frozenReview||body.sectionRecovery?.frozenLiteralReview||body.sectionRecovery?.scopedSourceRevision||body.sectionRecovery?.stoppedReview||body.sectionRecovery?.outputLimitReview||body.sectionRecovery?.technicalReviewRetry||body.continueUntouchedDependencies||body.sectionRecovery?.publicEvidenceRetry)&&!isDeepStrictEqual(policy,sourcePolicy))
         throw Object.assign(fail(409,'模型策略快照已变化，不可执行原候选的技术补审。'),{code:'SECTION_RECOVERY_POLICY'})
       if(body.sectionRecovery&&policy?.revision!==sectionSourceRevision)throw Object.assign(fail(409,'模型策略已变更，请从新策略启动逐节研究。'),{code:'SECTION_RECOVERY_POLICY'})
       if(kind==='workflow'&&!body.resumeLayoutJobId){
@@ -2198,6 +2221,13 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             if(retry.payload.researchContinuationVersion!==undefined)body.researchContinuationVersion=retry.payload.researchContinuationVersion
             else delete body.researchContinuationVersion
           }
+        }
+        if(scopedSourceRevision){
+          const {authorizedBy,...g}=body.sectionRecovery.scopedSourceRevision
+          const pinned=await readScopedRevisionSource(conn,{projectId:current.id,ownerId:authorizedBy,headJobId:g.headJobId,taskId:g.taskId,
+            legacyCandidateHash:g.oldCandidateHash,digest:frozenDigest,reviewEvidence:sectionReviewEvidence,sectionInputHash})
+          if(!pinned||!isDeepStrictEqual(pinned.grant,g)||!isDeepStrictEqual(pinned.row.policy,policy)||
+             !isDeepStrictEqual(await platform.getPolicy(conn,true),policy))throw fail(409,'原件、模型或本节最新审核已变化。')
         }
         if(literalRecovery){
           const g=body.sectionRecovery.frozenLiteralReview
@@ -2428,6 +2458,14 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     }))
     if(written)await event(p.id,{type:'task-partial',id:result.id,revision:body.baseRevision})
     return result
+  })
+  app.post('/api/projects/:id/workflow/checkpoint-scoped-source-revision',req=>{
+    requireAdmin(req)
+    const {headJobId,taskId,legacyCandidateHash,...body}=base.extend({
+      outlineVersion:z.number().int().positive(),headJobId:idSchema,taskId:workflowBlockId,
+      legacyCandidateHash:z.string().regex(/^[a-f0-9]{64}$/u)
+    }).strict().parse(req.body)
+    return enqueue(req,'workflow',{...body,scopedSourceSelector:{headJobId,taskId,legacyCandidateHash}})
   })
   app.post('/api/projects/:id/workflow/checkpoint-literal-review',req=>{
     requireAdmin(req)

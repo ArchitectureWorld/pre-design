@@ -1,3 +1,6 @@
+import {readScopedRevisionSource,openScopedRevisionCandidate,assertScopedRevisionReview} from './scoped-revision-checkpoint.mjs'
+import {configuredVisionTransport} from './configured-review-transport.mjs'
+import {sectionInputHash as revisionInputHash} from './section-agents.mjs'
 import {openFrozenReviewCheckpoint,assertFrozenReviewClaim} from './frozen-literal-review-checkpoint.mjs'
 import {conditionalCitationKind,lockedConditionalCitation} from './conditional-reviewed-citation-source.mjs'
 import {lockedConditionalOptions} from './conditional-options-source.mjs'
@@ -242,7 +245,7 @@ async function transaction(db, operation) {
 // Only state transitions hold this brief lock. Workers run after their dispatch reservation commits.
 // The shared parent-job lock serializes its cancellation with accepting a result.
 async function lockRun(c, jobId) {
-  const [run] = await rows(c, `SELECT r.*,CASE WHEN j.payload->'researchContinuationVersion'='1'::jsonb THEN j.payload END AS continuation_payload,j.payload#>'{sectionRecovery,scopedAnswer}' AS scoped_answer,j.payload#>'{sectionRecovery,archivedReviewEnvelope}' AS archived_review,j.payload#>'{sectionRecovery,technicalReviewRetry}' AS technical_review,j.payload#>'{sectionRecovery,frozenLiteralReview}' AS frozen_literal_review,j.payload#>'{sectionRecovery,archivedResearchEnvelope}' AS archived_research_envelope,j.payload#>'{sectionRecovery,savedTechnicalReview}' AS saved_technical_review,j.payload#>'{sectionRecovery,restoredIndependentReview}' AS restored_independent_review,j.payload#>'{sectionRecovery,publicEvidenceRetry}' AS public_evidence_retry,j.payload#>'{sectionRecovery,scopeFormatRetry}' AS scope_format_retry,j.payload#>'{sectionRecovery,outputLimitReview}' AS output_limit_review,CASE WHEN (j.payload#>>'{sectionRecovery,authorizedReviewRevision,sourceReviewCount}'='2' AND j.payload#>>'{sectionRecovery,authorizedReviewRevision,mode}'='archived-identity-revision-v1') OR j.payload#>>'{sectionRecovery,authorizedReviewRevision,answerSentences}'='true' OR j.payload#>>'{sectionRecovery,authorizedReviewRevision,mode}'='source-only-audited-gap-sync-v1' THEN j.payload#>>'{sectionRecovery,authorizedReviewRevision,taskId}' END AS focused_amendment_task,j.status AS parent_status
+  const [run] = await rows(c, `SELECT r.*,CASE WHEN j.payload->'researchContinuationVersion'='1'::jsonb THEN j.payload END AS continuation_payload,j.payload#>'{sectionRecovery,scopedAnswer}' AS scoped_answer,j.payload#>'{sectionRecovery,archivedReviewEnvelope}' AS archived_review,j.payload#>'{sectionRecovery,technicalReviewRetry}' AS technical_review,j.payload#>'{sectionRecovery,frozenLiteralReview}' AS frozen_literal_review,j.payload#>'{sectionRecovery,scopedSourceRevision}' AS scoped_source_revision,j.payload#>'{sectionRecovery,archivedResearchEnvelope}' AS archived_research_envelope,j.payload#>'{sectionRecovery,savedTechnicalReview}' AS saved_technical_review,j.payload#>'{sectionRecovery,restoredIndependentReview}' AS restored_independent_review,j.payload#>'{sectionRecovery,publicEvidenceRetry}' AS public_evidence_retry,j.payload#>'{sectionRecovery,scopeFormatRetry}' AS scope_format_retry,j.payload#>'{sectionRecovery,outputLimitReview}' AS output_limit_review,CASE WHEN (j.payload#>>'{sectionRecovery,authorizedReviewRevision,sourceReviewCount}'='2' AND j.payload#>>'{sectionRecovery,authorizedReviewRevision,mode}'='archived-identity-revision-v1') OR j.payload#>>'{sectionRecovery,authorizedReviewRevision,answerSentences}'='true' OR j.payload#>>'{sectionRecovery,authorizedReviewRevision,mode}'='source-only-audited-gap-sync-v1' THEN j.payload#>>'{sectionRecovery,authorizedReviewRevision,taskId}' END AS focused_amendment_task,j.status AS parent_status
     FROM pd_section_agent_runs r JOIN jobs j ON j.id=r.job_id
     WHERE r.job_id=$1 FOR SHARE OF j FOR UPDATE OF r`, [jobId])
   return run
@@ -1024,6 +1027,11 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
           parent.payload.policyResearch===false&&!parent.payload.generatePresentation&&!parent.payload.publicResearch&&!parent.payload.automaticPublicResearch&&!parent.payload.publicEvidence:
           parent.payload.generatePresentation&&!parent.payload.sectionResearchOnly)))
         throw error('RESUME_MISMATCH','输出限额补审缺少原任务绑定。')
+      const sourceRevision=parent.payload?.sectionRecovery?.scopedSourceRevision
+      if(sourceRevision&&(!params.sourceInputHash||!resumeFromJobId||sourceRevision.headJobId!==resumeFromJobId||
+        !isOriginalMaterialsLane(parent.payload)||sourceRevision.authorizedBy!==ownerId||
+        Object.keys(parent.payload.sectionRecovery).some(k=>!['jobId','contractHash','scopedSourceRevision'].includes(k))))
+        throw error('RESUME_MISMATCH','定点原件修正只能承接同一候选与项目。')
       const frozenLiteral=parent.payload?.sectionRecovery?.frozenLiteralReview
       if(frozenLiteral&&(!params.sourceInputHash||!resumeFromJobId||frozenLiteral.headJobId!==resumeFromJobId||
         !isOriginalMaterialsLane(parent.payload)||frozenLiteral.authorizedBy!==ownerId||
@@ -1185,7 +1193,10 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       }
       await c.query(`INSERT INTO pd_section_agent_runs(job_id,project_id,owner_id,outline_version,input_hash,policy_revision,plan_hash,resume_from)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, [jobId, projectId, ownerId, outlineVersion, inputHash, policyRevision, planHash, resumeFromJobId])
-      if(frozenLiteral){
+      if(sourceRevision){
+        await openScopedRevisionCandidate(c,{jobId,projectId,ownerId,grant:sourceRevision,digest,
+          sourceLoader:(c,input)=>readScopedRevisionSource(c,{...input,digest,reviewEvidence:sectionReviewEvidence,sectionInputHash:revisionInputHash})})
+      }else if(frozenLiteral){
         await openFrozenReviewCheckpoint({c,jobId,projectId,ownerId,grant:frozenLiteral})
       }else if(conditional){
         await copyRestoredReviewCheckpoint(c,resumeFromJobId,jobId)
@@ -1302,7 +1313,7 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
         WHERE t.job_id=$1 AND ($2::text IS NULL OR t.task_id=$2 AND t.state='pending') AND ($3::text IS NULL OR t.task_id=$3 AND t.state='awaiting_review') AND ($4::text IS NULL OR t.task_id=$4 AND t.state='awaiting_review') AND ($5::text IS NULL OR t.task_id=$5) AND ($6::text IS NULL OR t.task_id=$6) AND ($7::text IS NULL OR t.task_id=$7 AND t.state='awaiting_review') AND t.state IN ('pending','awaiting_review') AND (t.state<>'pending' OR t.authorized_review_revision IS NULL OR t.authorized_revision_replay_attempt_id IS NOT NULL OR t.research_count=COALESCE((t.authorized_review_revision->>'sourceResearchCount')::integer,3)) AND NOT EXISTS (
           SELECT 1 FROM pd_section_agent_tasks dep WHERE dep.job_id=t.job_id
           AND dep.task_id=ANY(t.dependencies) AND dep.state<>'approved'
-        ) ORDER BY (t.state='awaiting_review') DESC,t.position`, [jobId,run.archived_research_envelope?.taskId??null,run.saved_technical_review?.taskId??null,run.restored_independent_review?.taskId??null,run.public_evidence_retry?.taskId??null,run.focused_amendment_task??null,run.frozen_literal_review?.taskId??null])
+        ) ORDER BY (t.state='awaiting_review') DESC,t.position`, [jobId,run.archived_research_envelope?.taskId??null,run.saved_technical_review?.taskId??null,run.restored_independent_review?.taskId??null,run.public_evidence_retry?.taskId??null,run.focused_amendment_task??null,run.frozen_literal_review?.taskId??run.scoped_source_revision?.taskId??null])
       if (!ready.length) return null
 
       // Dispatch decisions share a lock within the project. Counts are separate for each Agent.
@@ -1330,6 +1341,7 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
          AND paid_revision.task_id=t.task_id AND paid_revision.revision=t.revision AND paid_revision.role='research' AND paid_revision.state='failed'
         WHERE t.job_id=$1 AND t.task_id=$2`, [jobId,next.task_id])
       const role = roles[task.state], attemptId = randomUUID()
+      if(run.scoped_source_revision)await assertScopedRevisionReview(c,{jobId,task,grant:run.scoped_source_revision,role})
       let frozenLiteralSource
       if(run.frozen_literal_review){
         const g=run.frozen_literal_review
@@ -1456,6 +1468,7 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
         ...(gapContinuation?{gapContinuation:{...gapContinuation,sourceAttemptId:task.candidate_id}}:{}),
         ...(citationSource?{publicEvidenceRetry:{grant:citation,source:{attemptId:citationSource.id,jobId:citationSource.jobId,execution:citationSource.receipt,error:citationSource.failure}}}:{}),
         ...(outputLimit?{outputLimitReview:outputLimit}:{}),
+        ...(run.scoped_source_revision?{scopedSourceRevision:run.scoped_source_revision}:{}),
         ...(frozenLiteralSource?{frozenLiteralReview:run.frozen_literal_review,frozenLiteralSource,
          candidateId:task.candidate_id,revision:task.revision,researchCount:task.research_count,reviewCount:task.review_count+1}:{}),
         ...(restored?{restoredIndependentReview:restored,candidateId:task.candidate_id,revision:task.revision,researchCount:task.research_count,reviewCount:task.review_count+1}:{}),
@@ -1706,6 +1719,32 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
             [jobId,task.task_id,next.state==='approved'?'approved':'blocked',attemptId,value.issues,next.reason??(next.state==='approved'?null:'review')])
         }
         await c.query("UPDATE pd_section_agent_runs SET status='partial' WHERE job_id=$1 AND status='running'",[jobId])
+        return
+      }
+      if(run.scoped_source_revision){
+        const g=run.scoped_source_revision,t=receipt?.scopedSourceRevision
+        if(task.role!=='review'||task.task_id!==g.taskId||task.revision!==g.sourceRevision+1||
+           task.research_count!==g.sourceResearchCount||task.review_count!==g.sourceReviewCount+1)
+          throw error('RECEIPT_MISMATCH','定点候选的独立复审次数已变化。')
+        if(failed){
+          await c.query("UPDATE pd_section_agent_tasks SET state='blocked',block_reason=$3 WHERE job_id=$1 AND task_id=$2",
+            [jobId,task.task_id,value.uncertain?'uncertain':'review_failed'])
+        }else{
+          const [card]=await rows(c,"SELECT result,receipt FROM pd_section_agent_attempts WHERE id=$1 AND job_id=$2 AND role='research' AND state='saved'",[task.candidate_id,jobId])
+          const [jobPolicy]=await rows(c,"SELECT policy_snapshot FROM jobs WHERE id=$1 AND project_id=$2",[jobId,run.project_id])
+          const evidence=card&&sectionReviewEvidence(card.result,[]),p=t?.proof
+          if(!t||t.projectionHash!==g.projectionHash||card?.result?.candidateHash!==g.correctedCandidateHash||
+             card.receipt?.projectionHash!==g.projectionHash||p?.role!=='review'||p.projectId!==run.project_id||
+             p.policyRevision!==g.policyRevision||p.attemptId!==attemptId||p.sessionId!==receipt.sessionId||
+             !validGroundingHash(p.transcriptHash)||p.responseHash!==digest(t.response)||p.promptHash!==digest(t.prompt)||
+             !configuredVisionTransport({receipt,attemptId,policy:jobPolicy?.policy_snapshot})||
+             !isDeepStrictEqual(sectionReview(t.response,task.spec,card.result,evidence,sectionReviewEcho(card.result,[],[],1)),value))
+            throw error('RECEIPT_MISMATCH','定点返修的独立审核或模型收执不完整。')
+          const next=reviewerOutcome(value,task)
+          await c.query("UPDATE pd_section_agent_tasks SET state=$3,review_id=$4,feedback=$5,block_reason=$6 WHERE job_id=$1 AND task_id=$2",
+            [jobId,task.task_id,next.state==='approved'?'approved':'blocked',attemptId,value.issues,next.reason??(next.state==='approved'?null:'review')])
+        }
+        await refresh(c,jobId)
         return
       }
       if(run.frozen_literal_review){

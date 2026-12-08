@@ -1,4 +1,7 @@
 // BEGIN isolated frozen literal lane
+import {configuredVisionTransport} from './configured-review-transport.mjs'
+// END isolated frozen literal lane
+// BEGIN isolated frozen literal lane
 import {runFrozenLiteralReview} from './frozen-literal-review-executor.mjs'
 // END isolated frozen literal lane
 import {conditionalCitationKind} from './conditional-reviewed-citation-source.mjs'
@@ -1525,6 +1528,34 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
    await stillCurrent()
    attemptSignal.throwIfAborted()
    let accepted
+// BEGIN isolated frozen literal lane
+   if(claim.scopedSourceRevision){
+    const g=claim.scopedSourceRevision
+    if(role!=='review'||scoped||claim.replayOnly||claim.taskId!==g.taskId||claim.candidate.candidateHash!==g.correctedCandidateHash||
+       claim.dependencies.length||!isOriginalMaterialsLane(job.payload))
+      throw failure('复审只能承接原件定点候选。','SECTION_REVIEW_REPLAY_SOURCE')
+    const at=prompt.lastIndexOf('\n任务数据：')
+    if(at<0)throw failure('定点候选缺少冻结证据。','SECTION_REVIEW_REPLAY_SOURCE')
+    const packet={...promptData(prompt),feedback:[]}
+    const instruction='\n按确认的节范围独立审查完整候选。区分事实所需的证据与后续方案的待决前提。尚未核实的保护区、规划或数据应继续明示待核；有明确范围和用途的待核事项不应被写成已证事实，也不应该单凭待核存在就要求删除。按真实、仍影响判断的缺口决定通过、返修或阻塞，不能因是定点修正自动通过。'
+    prompt=ordinarySectionOutputProtocol(prompt.slice(0,at)+instruction+'\n任务数据：'+JSON.stringify(packet),'review',false,true)
+    result=await invoke(prompt,false,null,false)
+    const usage=configuredVisionTransport({attemptId,receipt:execution,policy:job.policy_snapshot})
+    if(!usage)throw failure('未核实本次独立复审的配置路由。','SECTION_RECEIPT_MISSING')
+    const archive=await workers.replaySectionAttempt(project,{attemptId,role,sessionId:execution.sessionId,policyRevision,
+      policySnapshot:job.policy_snapshot,expectedExecution:execution,signal:attemptSignal})
+    const proof=archive?.proof
+    if(!isDeepStrictEqual(archive.execution,execution)||archive.prompt!==prompt||archive.response!==result.response||
+       archive.materialReads?.length!==0||archive.webReads?.length!==0||proof?.attemptId!==attemptId||proof.role!=='review'||
+       proof.projectId!==project.id||proof.policyRevision!==policyRevision||proof.sessionId!==execution.sessionId||
+       proof.promptHash!==digest(prompt)||proof.responseHash!==digest(result.response)||!/^([0-9a-f]{64})$/u.test(proof.transcriptHash??''))
+      throw failure('定点复审缺少可核验的完整签名与回执。','SECTION_RECEIPT_MISSING')
+    const raw=strictReviewEnvelope(result.response,claim.taskId,g.correctedCandidateHash)
+    if(!raw||raw!==result.response.trim())throw failure('逐节模型须返回完整 JSON。')
+    execution={...execution,scopedSourceRevision:{projectionHash:g.projectionHash,usage,proof,response:result.response,prompt}}
+    accepted=sectionReview(raw,claim.spec,claim.candidate,sectionReviewEvidence(claim.candidate,[]),sectionReviewEcho(claim.candidate,[],[],1))
+   }else
+// END isolated frozen literal lane
 // BEGIN isolated frozen literal lane
    if(claim.frozenLiteralReview){
     const g=claim.frozenLiteralReview, source=claim.frozenLiteralSource
