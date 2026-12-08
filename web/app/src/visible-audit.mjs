@@ -53,4 +53,3 @@ export function auditVisiblePages(pages,{internalRefs=new Set(),decisionLanguage
  }
  return issues
 }
-

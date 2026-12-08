@@ -38,5 +38,3 @@ export function publishedSectionResearch(outline,draft,selection,requestId){
    publicationReview:{draftId:draft.id,round:requestId}},publicEvidence:[...sources].map(i=>draft.evidence[i]),
   skillIds:[...new Set(tasks.flatMap(t=>t.skillIds))]}
 }
-
-
