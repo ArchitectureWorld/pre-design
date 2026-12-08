@@ -34,11 +34,11 @@ const lookup=`
  AND NOT EXISTS(SELECT 1 FROM jobs other WHERE other.project_id=$1 AND other.payload#>>'{sectionRecovery,archiveOnlyFrozenReview,sourceAttemptId}'=a.id::text)
 `
 async function read(db,p,body,lock=false){
- const audit=body.variant==='audit-context',scoped=audit||body.variant==='scoped-projection'
+ const audit=body.variant==='audit-context',documented=body.variant==='documented-list',scoped=audit||documented||body.variant==='scoped-projection'
  const {rows}=await db.query(lookup+(lock?' FOR UPDATE OF j,r,t,a,d':''),[p.id,body.sourceJobId,body.taskId,body.attemptId,p.owner_id,scoped,audit])
  const row=rows[0],g=row?.payload?.sectionRecovery?.[scoped?'scopedSourceRevision':'frozenLiteralReview'],z=row?.dossierPayload
  if(rows.length!==1||!originalOnly(row.payload)||!g||row.payload.researchContinuationVersion!==1||
-    (scoped&&(audit?g.variant!=='audit-context':
+    (scoped&&(audit?g.variant!=='audit-context':documented?g.variant!=='documented-list':
       g.variant!==undefined&&(g.variant!=='coupled-review'||g.verified?.archiveIdentity?.sourceAttemptId!==g.oldReviewId||
         !HEX.test(g.verified.archiveIdentity.transcriptHash??'')||!g.coupled)))||
     g.kind!==(scoped?'signed-source-projection-v1':'frozen-literal-tech-review-v1')||g.authorizedBy!==p.owner_id||g.taskId!==row.taskId||
@@ -59,7 +59,7 @@ export async function prepareArchivedReviewCheckpoint({db,workers,project,body,p
  const archive=await workers.replaySectionAttempt(project,{attemptId:row.attemptId,role:'review',sessionId:row.receipt.sessionId,
   policyRevision:row.policyRevision,policySnapshot:policy,expectedExecution:row.receipt})
  const evidence=sectionReviewEvidence(row.candidate,[])
- const scoped=body.variant==='scoped-projection'
+ const scoped=body.variant==='scoped-projection'||body.variant==='documented-list'
  const normal=x=>sectionReview(x,row.spec,row.candidate,evidence,sectionReviewEcho(row.candidate,[],[],1))
  const value=body.variant==='audit-context'?verifyAuditPassRecovery({row,projectId:project.id,policy,archive,evidence,digest,
   strictEnvelope,normalize:normal}):scoped?verifyScopedReviewRecovery({
@@ -79,17 +79,18 @@ export async function prepareArchivedReviewCheckpoint({db,workers,project,body,p
 export async function appendArchivedReviewCheckpoint({connection:c,project,body,requestFingerprint,prepared,progress}){
  const {row:prior,value,digest}=prepared
  const row=await read(c,project,body,true)
- if(!row||!same(prior,row)||value?.verdict?.decision!==(body.variant==='audit-context'?'pass':'revise')||value.sourceAttemptId!==body.attemptId||
+ const passing=body.variant==='audit-context'||body.variant==='documented-list'
+ if(!row||!same(prior,row)||value?.verdict?.decision!==(passing?'pass':'revise')||value.sourceAttemptId!==body.attemptId||
     value.sourceJobId!==body.sourceJobId||value.candidateHash!==body.candidateHash||(body.variant?value.modelRequests!==0:value.technicalCorrectionOnly!==true))throw fail()
- const id=randomUUID(),reviewId=randomUUID(),dossierId=randomUUID(),previous=row.payload,passing=body.variant==='audit-context'
+ const id=randomUUID(),reviewId=randomUUID(),dossierId=randomUUID(),previous=row.payload
  const copied={...previous,requestId:body.requestId,sectionRecovery:{jobId:row.id,contractHash:previous.sectionContractHash,
    archiveOnlyFrozenReview:{sourceAttemptId:value.sourceAttemptId,transcriptHash:value.transcriptHash,taskId:row.taskId,
      ...(body.variant?{variant:body.variant,projectionHash:value.projectionHash}:{})}}}
  const dossier={...row.dossierPayload,taskId:dossierId,sourceTaskId:row.dossierPayload.sourceTaskId??row.dossierTaskId,
    sourceJobId:row.dossierPayload.sourceJobId??row.id,recoveryOfJobId:row.id}
- const receipt={scope:passing?'audit-context-native-archive-v1':body.variant==='scoped-projection'?'scoped-archive-review-v1':'frozen-literal-archive-review-v1',role:'review',sourceJobId:row.id,sourceAttemptId:row.attemptId,
+ const receipt={scope:body.variant==='documented-list'?'documented-list-native-archive-v1':passing?'audit-context-native-archive-v1':body.variant==='scoped-projection'?'scoped-archive-review-v1':'frozen-literal-archive-review-v1',role:'review',sourceJobId:row.id,sourceAttemptId:row.attemptId,
    candidateHash:body.candidateHash,transcriptHash:value.transcriptHash,promptHash:value.promptHash,responseHash:value.responseHash,
-   modelRequestsInThisJob:0,originalNativeRequests:value.nativeRequests,originalNativeCalls:value.nativeCalls,...(passing?{verifiedNativeRetries:value.verifiedRetries,projectionHash:value.projectionHash}:{})}
+   modelRequestsInThisJob:0,originalNativeRequests:value.nativeRequests,originalNativeCalls:value.nativeCalls,...(passing?{...(body.variant==='audit-context'?{verifiedNativeRetries:value.verifiedRetries}:{}),projectionHash:value.projectionHash}:{})}
  await c.query(`INSERT INTO jobs(id,project_id,request_id,fingerprint,kind,payload,status,policy_snapshot,progress,started_at,finished_at)
     VALUES ($1,$2,$3,$4,'workflow',$5,'partial',$6,$7,now(),now())`,
    [id,project.id,body.requestId,requestFingerprint,copied,row.policy,progress])

@@ -9,6 +9,7 @@ const empty=x=>Array.isArray(x)&&!x.length
 export function verifyScopedReviewRecovery({state,grant,attempt,archive,policy,projectId,candidate,candidateReceipt,evidence,digest,strictEnvelope,normalize,checkConflict}={}){
  try{
   const {receipt,failure,id}=attempt,{proof,prompt,response}=archive
+  const documented=grant.variant==='documented-list',expected=documented?'pass':'revise'
   if(state.jobStatus!=='partial'||state.runStatus!=='partial'||state.state!=='blocked'||state.blockReason!=='review_failed'||
     grant.kind!=='signed-source-projection-v1'||state.jobId!==attempt.jobId||state.taskId!==grant.taskId||
     state.revision!==grant.sourceRevision+1||state.revision!==attempt.revision||state.researchCount!==grant.sourceResearchCount||
@@ -33,11 +34,12 @@ export function verifyScopedReviewRecovery({state,grant,attempt,archive,policy,p
   if(p.task?.id!==grant.taskId||p.candidateHash!==candidateHash||!same(p.finding,candidate.finding)||!empty(p.feedback)||
     !same(p.evidence,evidence.map(({snapshot,...e},i)=>({index:i,...e}))))return null
   const raw=strictEnvelope(response,grant.taskId,candidateHash)
-  if(!raw||raw!==response.trim()||JSON.parse(raw).decision!=='revise')return null
+  if(!raw||raw!==response.trim()||JSON.parse(raw).decision!==expected)return null
   const verdict=normalize(raw)
-  if(verdict?.decision!=='revise'||verdict.modelDecision!=='revise'||verdict.platformGate||
-    !Array.isArray(verdict.issues)||!verdict.issues.length||!same(verdict.issues,verdict.modelIssues)||
-    checkConflict(candidate,verdict,evidence))return null
+  if(verdict?.decision!==expected||verdict.modelDecision!==expected||verdict.platformGate||
+    (documented?(!empty(verdict.issues)||!empty(verdict.modelIssues)):
+      (!Array.isArray(verdict.issues)||!verdict.issues.length||!same(verdict.issues,verdict.modelIssues)||
+       checkConflict(candidate,verdict,evidence))))return null
   return {verdict,modelRequests:0,nativeRequests:transport.providerRequests,nativeCalls:transport.providerCalls,
     sourceAttemptId:id,sourceJobId:state.jobId,candidateHash,projectionHash:grant.projectionHash,
     transcriptHash:proof.transcriptHash,promptHash:proof.promptHash,responseHash:proof.responseHash}

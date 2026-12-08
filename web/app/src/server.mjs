@@ -2420,7 +2420,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     requireAdmin(req)
     const body=base.extend({
       outlineVersion:z.number().int().positive(),sourceJobId:idSchema,attemptId:idSchema,taskId:workflowBlockId,
-      candidateHash:z.string().regex(/^[a-f0-9]{64}$/u),variant:z.enum(['scoped-projection','audit-context']).optional()
+      candidateHash:z.string().regex(/^[a-f0-9]{64}$/u),variant:z.enum(['scoped-projection','audit-context','documented-list']).optional()
     }).strict().parse(req.body)
     const p=await project(req)
     if(p.owner_id!==req.user.id)throw fail(403,'只有项目所有者可以恢复本节归档意见。')
