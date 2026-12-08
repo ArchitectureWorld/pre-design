@@ -31,7 +31,7 @@ function photoWriting(withSecondPage=false){
  writingBase.editorial.chapters[0].lead=photoFact
  return writingBase
 }
-async function fixture(t,{withPhoto=false,asAdmin=false,withSecondPage=false}={}){
+async function fixture(t,{withPhoto=false,asAdmin=false,withSecondPage=false,portraitPhoto=false}={}){
  const env=await createTestDb();assert.equal(env.engine,'postgresql')
  const db=env.db,root=await mkdtemp(join(tmpdir(),'partial-delivery-')),trace={attempts:[],writing:[],qa:[]}
  const admin={id:'partial-admin',role:'admin',token:'a'.repeat(40)},owner={id:'partial-owner',role:'user',token:'b'.repeat(40)}
@@ -72,7 +72,7 @@ async function fixture(t,{withPhoto=false,asAdmin=false,withSecondPage=false}={}
    if(trace.photoAbstain)return {response:'{"outcome":"not-relevant"}'}
    assert.equal(modelRole,'vision');assert.equal(images.length,1)
    assert.equal(images[0].mimeType,'image/jpeg')
-   assert.equal((await sharp(Buffer.from(images[0].data,'base64')).metadata()).width,120)
+   assert.equal((await sharp(Buffer.from(images[0].data,'base64')).metadata()).width,portraitPhoto?80:120)
    const input=JSON.parse(prompt.split('\n').at(-1))
    assert.equal(input.pages.length,withSecondPage&&!trace.singlePhotoReview?2:1);assert.equal(input.photos.length,1)
    assert.equal(images[0].fileId,input.photos[0].materialId)
@@ -111,7 +111,7 @@ async function fixture(t,{withPhoto=false,asAdmin=false,withSecondPage=false}={}
  assert.equal(upload.statusCode,200,upload.body)
  let photoId
  if(withPhoto){
-  const image=await sharp({create:{width:120,height:80,channels:3,background:'#52758a'}}).jpeg().toBuffer()
+  const image=await sharp({create:{width:portraitPhoto?80:120,height:portraitPhoto?120:80,channels:3,background:'#52758a'}}).jpeg().toBuffer()
   const uploaded=await request('POST',base+'/materials',{filename:'入口现场.jpg',content:image.toString('base64'),requestId:randomUUID(),baseRevision:0})
   assert.equal(uploaded.statusCode,200,uploaded.body);photoId=uploaded.json().id
  }
@@ -911,7 +911,7 @@ test('retained chronology replays a single native copy repair with zero model ca
 test('evidenced inline original photo preserves exact two-part native table and page count', {
  skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
 },async t=>{
- const f=await fixture(t,{asAdmin:true,withPhoto:true}), frame={baseRevision:0,outlineVersion:1}
+ const f=await fixture(t,{asAdmin:true,withPhoto:true,portraitPhoto:true}), frame={baseRevision:0,outlineVersion:1}
  const post=(route,body,user)=>f.request('POST',f.base+'/workflow/'+route,body,user)
  const research=await post('section-research',{...frame,requestId:randomUUID(),projectSourceOnly:true})
  assert.equal(research.statusCode,200,research.body);await f.app.waitForJobs()
@@ -967,5 +967,22 @@ test('evidenced inline original photo preserves exact two-part native table and 
  assert.equal(art.statusCode,200)
  assert.match(art.body,/北侧入口衔接既有街道/u)
  assert.equal(f.trace.qa.at(-1).options.requiredVisualPageIds[0],photo.id)
+ const {packageDigest}=await import('../src/layout-library/contract.mjs')
+ const layoutArgs={requestId:randomUUID(),baseRevision:0,draftId:draft.id,balanceOriginalPhoto:{sourceVisualId:after.id,pageId:photo.id,
+  bindingRevision:0,expectedItemDigest:packageDigest(photo.item),sourceAssetHash:photo.nativeAssets.images[0].sourceHash}}
+ assert.equal((await post('source-only-preview',{...layoutArgs,balanceOriginalPhoto:{...layoutArgs.balanceOriginalPhoto,sourceAssetHash:'f'.repeat(64)}})).statusCode,409)
+ const balanced=await post('source-only-preview',layoutArgs)
+ assert.equal(balanced.statusCode,200,balanced.body)
+ const resolved=(await f.state()).workflow.visuals.current,target=resolved.pages.find(p=>p.id===photo.id)
+ assert.equal(resolved.pages.length,after.pages.length)
+ assert.deepEqual(resolved.pages.filter(p=>p.id!==photo.id),after.pages.filter(p=>p.id!==photo.id))
+ assert.deepEqual(target.item,photo.item)
+ assert.deepEqual(target.nativeAssets,photo.nativeAssets)
+ assert.deepEqual(target.tablePart,photo.tablePart)
+ assert.equal(target.nativeLayout.platformReportLayout,'evidenced-continuation-photo-v1')
+ assert.equal(target.nativeLayout.layout.slots.find(sl=>sl.role==='table').style.fontSize,29)
+ assert.equal(f.trace.writing.length,writes)
+ assert.equal(f.trace.photoCalls,calls+1)
+
  assert.ok(f.trace.realBrowserQa)
 })

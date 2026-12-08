@@ -1,4 +1,4 @@
-import {onlyPhotoLayoutChanged,photoBalanceTarget} from './balance-source-photo-preview.mjs'
+import {balanceContinuationPhoto,onlyPhotoLayoutChanged,photoBalanceTarget} from './balance-source-photo-preview.mjs'
 import {fitPhotoCompanionClaim} from './photo-companion-proof.mjs'
 import {chronologyOnly,chronologyPreview} from './chronology-preview.mjs'
 import {photoOnlyRenderPreservesContent} from './source-only-photo-preview-proof.mjs'
@@ -196,7 +196,8 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     const [verified]=await resolveLayoutAssets([photo],p,conn,{signal})
     if(packageDigest(verified.nativeAssets)!==packageDigest(photo.nativeAssets))
       throw workflowError('重新核验的原图与已存页面不一致，原预览保留。')
-    const fitted=await fitOriginalPhotoCandidate(photo)
+    const fitted=photo.tablePart?balanceContinuationPhoto(photo):await fitOriginalPhotoCandidate(photo)
+    if(!fitted)throw workflowError('无法无损调整当前续页。')
     pages=source.pages.map(page=>page===photo?fitted:page)
     bindingRevision=cfg.revision
     requiredVisualPageIds=[photo.id]
