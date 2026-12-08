@@ -3,17 +3,27 @@ const mark='(以下|以上)'
 const place='(?:的)?(?:空间|范围|场地|地块|区域|岸段|地区)?'
 const meaning='(?:受[^。；;，、]{0,12}约束|属于[^。；;，、]{1,20}|(?:划入|纳入|禁止)[^。；;，、]{1,20}|(?:为|是)[^。；;，、]{1,18}(?:边界|范围))'
 const pattern=()=>new RegExp('('+metrics+')\\s*(\\d+(?:\\.\\d+)?)\\s*[m米]\\s*'+mark+place+meaning,'gu')
+const reference=()=>new RegExp('('+metrics+'|(?:该|上述|所述|这一)(?:高程|标高|水位|潮位))\s*'+mark+place+meaning,'gu')
 const metric=()=>new RegExp('('+metrics+')\\s*(\\d+(?:\\.\\d+)?)\\s*[m米]','gu')
 const hypothet=/若|如果|假定|假设|情景|是否|尚待|不等于|无法确认|不得视为/u
 const normalized=s=>s.replace(/[０-９]/gu,c=>String(c.charCodeAt(0)-0xff10)).replace(/．/gu,'.')
 const role=m=>m[1]+'|'+m[2]
 function pins(text){
- const s=normalized(text)
- return [...s.matchAll(pattern())].map(m=>({...m,original:text.slice(m.index,m.index+m[0].length),role:role(m),side:m[3]})).filter(m=>{
-  // A qualified question or scenario isn't an asserted boundary.
+ const s=normalized(text), mentions=[]
+ const notAssertion=(m)=>{
   const prefix=s.slice(0,m.index).split(/[。；;，、]/u).at(-1)
-  return !hypothet.test(prefix)&&!hypothet.test(m[0])
- })
+  return hypothet.test(prefix)||hypothet.test(m[0])
+ }
+ for(const m of s.matchAll(pattern()))if(!notAssertion(m))mentions.push({original:text.slice(m.index,m.index+m[0].length),roles:[role(m)],reference:false})
+ for(const m of s.matchAll(reference())){
+  if(notAssertion(m))continue
+  const before=s.slice(0,m.index).split(/[。；;\n]/u).at(-1).slice(-145)
+  const history=[...before.matchAll(metric())]
+  const label=new RegExp('^(?:'+metrics+')$','u').test(m[1])?m[1]:null
+  const prior=label?history.filter(h=>h[1]===label).slice(-1):history.slice(-3)
+  if(prior.length)mentions.push({original:text.slice(m.index,m.index+m[0].length),roles:[...new Set(prior.map(role))],reference:true})
+ }
+ return mentions
 }
 function readRoles(evidence,indexes){
  const rows=[]
@@ -40,8 +50,11 @@ export function thresholdRoleHints(finding,evidence){
   if(!mentions.length)continue
   const sources=readRoles(evidence,indexes)
   for(const h of mentions){
-   const values=sources.filter(s=>s.values.has(h.role))
-   if(!values.length||sources.some(s=>s.text.includes(normalized(h.original).replace(/\s+/gu,''))))continue
+   const values=sources.filter(s=>h.roles.some(r=>s.values.has(r)))
+   const phrase=normalized(h.original).replace(/\s+/gu,'')
+   const directlySupported=h.reference?values.some(s=>s.text.split(/[。；;\n]/u).some(clause=>clause.includes(phrase)&&
+    [...clause.matchAll(metric())].some(m=>h.roles.includes(role(m))))):sources.some(s=>s.text.includes(phrase))
+   if(!values.length||directlySupported)continue
    const k=target+'|'+h.original
    if(seen.has(k))continue
    seen.add(k)

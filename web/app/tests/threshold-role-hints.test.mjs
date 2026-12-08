@@ -18,3 +18,12 @@ test('supports direct proof of the threshold relation and does not borrow anothe
  a.deepEqual(thresholdRoleHints({conclusions:[v(text)]},[source]),[]);
  a.deepEqual(thresholdRoleHints({conclusions:[v(text)]},[{kind:'content',quote:text}]),[]);
 });
+test('same-clause indirect antecedents are surfaced, not silently treated as scoped facts',()=>{
+ const list=[v('设计洪水位73.95m、校核洪水位75.35m，校核洪水位以下空间受防洪约束。'),
+  v('校核洪水位75.35m、设计洪水位73.95m意味着库区该高程以下空间受防洪调蓄与调度约束，范围需另核。')];
+ const hints=thresholdRoleHints({conclusions:list},[source]);
+ a.deepEqual(hints.map(h=>h.original),['校核洪水位以下空间受防洪约束','该高程以下空间受防洪调蓄与调度约束']);
+});
+test('does not borrow levels across sentences or flag a doubted inference as an assertion',()=>{
+ a.deepEqual(thresholdRoleHints({conclusions:[v('校核洪水位75.35m。该高程以下空间受防洪约束。'),v('校核洪水位75.35m，是否该高程以下空间受防洪约束尚待核实。')]},[source]),[]);
+});
