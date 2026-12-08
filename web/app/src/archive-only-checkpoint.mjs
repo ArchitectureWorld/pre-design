@@ -38,7 +38,9 @@ async function read(db,p,body,lock=false){
  const {rows}=await db.query(lookup+(lock?' FOR UPDATE OF j,r,t,a,d':''),[p.id,body.sourceJobId,body.taskId,body.attemptId,p.owner_id,scoped,audit])
  const row=rows[0],g=row?.payload?.sectionRecovery?.[scoped?'scopedSourceRevision':'frozenLiteralReview'],z=row?.dossierPayload
  if(rows.length!==1||!originalOnly(row.payload)||!g||row.payload.researchContinuationVersion!==1||
-    (scoped&&(audit?g.variant!=='audit-context':g.variant!==undefined))||
+    (scoped&&(audit?g.variant!=='audit-context':
+      g.variant!==undefined&&(g.variant!=='coupled-review'||g.verified?.archiveIdentity?.sourceAttemptId!==g.oldReviewId||
+        !HEX.test(g.verified.archiveIdentity.transcriptHash??'')||!g.coupled)))||
     g.kind!==(scoped?'signed-source-projection-v1':'frozen-literal-tech-review-v1')||g.authorizedBy!==p.owner_id||g.taskId!==row.taskId||
     g.headJobId!==row.resumeFrom||row.payload.sectionRecovery.jobId!==row.resumeFrom||
     (scoped?(g.correctedCandidateHash!==body.candidateHash||row.candidateReceipt?.sourceReviewId!==g.oldReviewId||row.candidateReceipt?.sourceJobId!==row.resumeFrom):
