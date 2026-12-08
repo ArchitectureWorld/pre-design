@@ -77,7 +77,7 @@ async function fixture(t,{withPhoto=false,asAdmin=false,withSecondPage=false}={}
    assert.equal(input.pages.length,withSecondPage&&!trace.singlePhotoReview?2:1);assert.equal(input.photos.length,1)
    assert.equal(images[0].fileId,input.photos[0].materialId)
    return {response:JSON.stringify({outcome:'depicts-page-object',materialId:images[0].fileId,assetHash:images[0].sha256,
-    pageKey:input.pages[0].pageKey,anchor:'北侧入口',observed:'识别出北侧入口与街道路面。'})}
+    pageKey:input.pages[0].pageKey,anchor:trace.inlinePhotoAnchor??'北侧入口',observed:trace.inlinePhotoAnchor?'图上可辨认'+trace.inlinePhotoAnchor+'。':'识别出北侧入口与街道路面。'})}
   },
   async listArtifacts(){return []},async close(){},async closeAll(){},
  }
@@ -905,4 +905,67 @@ test('retained chronology replays a single native copy repair with zero model ca
  const same=await post('source-only-retained-chronology',params)
  assert.equal(same.statusCode,200,same.body);assert.equal(same.json().id,j.id)
  assert.equal((await post('source-only-retained-chronology',{...params,requestId:randomUUID()})).statusCode,409)
+})
+
+
+test('evidenced inline original photo preserves exact two-part native table and page count', {
+ skip:!process.env.PRE_DOSSIER_TEST_DATABASE,timeout:45000,
+},async t=>{
+ const f=await fixture(t,{asAdmin:true,withPhoto:true}), frame={baseRevision:0,outlineVersion:1}
+ const post=(route,body,user)=>f.request('POST',f.base+'/workflow/'+route,body,user)
+ const research=await post('section-research',{...frame,requestId:randomUUID(),projectSourceOnly:true})
+ assert.equal(research.statusCode,200,research.body);await f.app.waitForJobs()
+ f.trace.photoAbstain=true
+ f.setWriting(()=>{
+  const raw=photoWriting(),item=raw.blocks[0].items[0]
+  item.paragraphs[0]='场地北侧入口衔接既有街道，逐步改善入口与街道的联系。'
+  raw.editorial.chapters[0].lead=item.paragraphs[0]
+  item.researchRefs=[{taskId:approvedId,conclusionIndexes:[0]}]
+  item.table={columns:['要素','情况'],rows:Array.from({length:5},(_,i)=>['要素'+(i+1),'北侧入口衔接既有街道。'])}
+  return raw
+ })
+ const writing=await post('source-only-draft',{...frame,requestId:randomUUID(),approvedSourceJobId:research.json().id,allowStageDraft:true})
+ assert.equal(writing.statusCode,200,writing.body);await f.app.waitForJobs()
+ f.trace.forceSplitTable=true
+ const draft=(await f.state()).workflow.current
+ assert.ok(draft)
+ const initial=await post('source-only-preview',{requestId:randomUUID(),baseRevision:0,draftId:draft.id})
+ assert.equal(initial.statusCode,200,initial.body)
+ const before=(await f.state()).workflow.visuals.current
+ const parent=before.pages.find(x=>x.tablePart?.part===1)
+ assert.ok(parent)
+ const selector={draftId:draft.id,visualId:before.id,pageId:parent.id,materialId:f.photoId,mode:'split-table-inline',anchorSelector:{phrase:'北侧入口衔接既有街道',conclusionIndex:0,evidenceIndex:0}}
+ const usual=await post('source-photo-preflight',{...selector,mode:undefined,anchorSelector:undefined})
+ assert.equal(usual.statusCode,409,usual.body)
+ const rejected=await post('source-photo-preflight',{...selector,anchorSelector:{...selector.anchorSelector,phrase:'岸线水质良好'}})
+ assert.equal(rejected.statusCode,409,rejected.body)
+ const possible=await post('source-photo-preflight',selector)
+ assert.equal(possible.statusCode,200,possible.body)
+ f.trace.photoAbstain=false;f.trace.inlinePhotoAnchor='北侧入口衔接既有街道'
+ const calls=f.trace.photoCalls??0,writes=f.trace.writing.length
+ const {requestId,scopeHash}=possible.json(),pick=await post('source-photo-review',{requestId,selector,baseRevision:0})
+ assert.equal(pick.statusCode,200,pick.body);await f.app.waitForJobs()
+ const job=(await f.state()).jobs.find(x=>x.id===pick.json().id)
+ assert.equal(job.result?.photoStatus,'matched',JSON.stringify(job))
+ assert.equal(f.trace.photoCalls,calls+1)
+ f.trace.chromiumPhotoPreview=true
+ const finish=await post('source-only-preview',{requestId:randomUUID(),baseRevision:0,draftId:draft.id,
+  photoReview:{sourceVisualId:before.id,scopeHash,reviewJobId:job.id}})
+ assert.equal(finish.statusCode,200,finish.body)
+ const after=(await f.state()).workflow.visuals.current
+ const continuation=before.pages.find(x=>x.tablePart?.part===2)
+ const photo=after.pages.find(x=>x.id===continuation.id)
+ assert.ok(photo)
+ assert.equal(after.pages.length,before.pages.length)
+ assert.deepEqual(after.pages.filter(x=>x.id!==photo.id),before.pages.filter(x=>x.id!==photo.id))
+ assert.deepEqual(photo.item.table,continuation.item.table)
+ assert.deepEqual(photo.tablePart,continuation.tablePart)
+ assert.deepEqual(photo.item.researchRefs,continuation.item.researchRefs)
+ assert.equal(photo.nativeAssets?.images[0].provenance.materialId,f.photoId)
+ assert.equal(f.trace.writing.length,writes)
+ const art=await f.request('GET',f.base+'/artifacts/workflow-visual-'+after.id+'-html')
+ assert.equal(art.statusCode,200)
+ assert.match(art.body,/北侧入口衔接既有街道/u)
+ assert.equal(f.trace.qa.at(-1).options.requiredVisualPageIds[0],photo.id)
+ assert.ok(f.trace.realBrowserQa)
 })

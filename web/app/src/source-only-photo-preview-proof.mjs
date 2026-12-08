@@ -1,4 +1,6 @@
-import {preparePhotoCompanion, bindPhotoCompanionReview} from './photo-companion-proof.mjs'
+import {researchFindingHash} from './report-research-refs.mjs'
+import {evidencedPhotoAnchor} from './evidenced-photo-anchor.mjs'
+import {exactPhotoTablePartition,preparePhotoCompanion, bindPhotoCompanionReview} from './photo-companion-proof.mjs'
 import {createHash} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {decodeLayoutResponse as parseMatchedCompanionObservation} from './layout-library/response.mjs'
@@ -13,7 +15,7 @@ const single=items=>items.length===1?items[0]:null
 
 // All records passed here must be loaded server-side. This proof binds bytes and versions;
 // it does not grant project access, certify the current source, or authenticate a job record.
-export function preparePhotoOnlyPreview({projectId,draft,visual,binding,targetPageId,asset,approvedTaskIds,mode}){
+export function preparePhotoOnlyPreview({projectId,draft,visual,binding,targetPageId,asset,approvedTaskIds,mode,anchorSelector}){
  if(!uuid.test(projectId)||!uuid.test(draft?.id)||!uuid.test(visual?.id)||!uuid.test(draft?.sourceOnlyResearchJobId)||
     draft.stale||draft.formatVersion!==2||visual.stale||visual.reviewPreview!==true||visual.draftId!==draft.id||
     visual.layoutBindingRevision!==0||binding?.revision!==0||binding.draftId!==null||
@@ -28,6 +30,36 @@ export function preparePhotoOnlyPreview({projectId,draft,visual,binding,targetPa
     page.nativeAssets?.generated||page.nativeAssets?.webImages)return null
  const block=single(draft.blocks.filter(row=>row.id===page.blockId))
  if(!Array.isArray(block?.items))return null
+ if(mode==='split-table-inline'){
+  if(!anchorSelector||binding.globalOverrides&&Object.keys(binding.globalOverrides).length||
+     Object.keys(binding.contentMappings??{}).length)return null
+  const at=block.items.findIndex((it,index)=>page.itemId===block.id+'-item-'+(index+1))
+  const original=block.items[at],split=exactPhotoTablePartition({pages:visual.pages,sourcePageId:page.id,draftItem:original})
+  if(!split||split.group.length!==2)return null
+  const tail=split.group[1]
+  if(!tail.finalVisual||tail.item.table.rows.length>3||tail.item.table.rows.length<2||
+     tail.item.table.merges?.length||tail.item.table.headerMerges?.length||
+     tail.item.paragraphs.length||tail.item.points.length||tail.item.textBlocks?.length||
+     tail.item.figure||tail.item.figures?.length||tail.item.diagram||tail.item.illustration||
+     tail.item.illustrations?.length||tail.item.chart||tail.item.timeline||tail.item.caseStudy||
+     Object.keys(tail.nativeAssets??{}).length||
+     draft.blocks.some(b=>b.items?.some(i=>[i.figure,...(i.figures??[])].some(f=>f?.materialId===asset.materialId)))||
+     visual.pages.some(p=>[p.item.figure,...(p.item.figures??[])].some(f=>f?.materialId===asset.materialId)))return null
+  const finding=single((draft.research.findings??[]).filter(f=>f.taskId===block.id))
+  const quote=finding&&evidencedPhotoAnchor({selector:anchorSelector,pageItem:original,taskId:block.id,approvedTaskIds,
+   finding,findingHash:researchFindingHash(finding),evidence:visual.evidence})
+  if(!quote)return null
+  const item={title:original.title,paragraphs:[quote.phrase+'。'],points:[],pageIntent:{relationship:'spatial',visualPriority:'text'},
+   evidenceIndexes:[quote.evidenceIndex]}
+  const plan=prepareOriginalPhotoMatch(json({blocks:[{...block,items:[item]}]}),[asset],new Set([block.id]))
+  if(!plan||plan.pages.length!==1)return null
+  const bindingProof={projectId,draftId:draft.id,visualId:visual.id,sourceResearchId:draft.sourceOnlyResearchJobId,
+   inputHash:draft.inputHash,expectedBindingRevision:binding.revision,targetPageId:tail.id,sourcePageId:page.id,
+   oldPageDigest:digest(tail),oldOrderDigest:digest(visual.pages.map(p=>p.id)),inlineGroupDigest:digest(split.group),quote,
+   exactAsset:{id:asset.materialId,sha256:asset.sha256,bytes:asset.bytes,width:asset.width,height:asset.height}}
+  return {scopeHash:digest(bindingProof),bindingProof,plan,page:tail,inline:true}
+ }
+ if(anchorSelector)return null
  if(mode==='split-table-companion'){
   if(!page.tablePart||page.tablePart.sourcePageId!==page.id||binding.globalOverrides&&Object.keys(binding.globalOverrides).length||
     Object.keys(binding.contentMappings??{}).length)return null
@@ -68,6 +100,14 @@ export function applyPhotoOnlyPreview(freshPlan,receipt){
  let matched
  try{matched=applyOriginalPhotoMatch(freshPlan.plan,receipt.response)}catch{return null}
  if(!matched)return null
+ if(freshPlan.inline){
+  const t=freshPlan.page,item=matched.page.item,phrase=freshPlan.bindingProof.quote.phrase
+  if(item.figure?.textAnchor!==phrase||item.figure?.caption!==phrase)return null
+  return {targetPageId:t.id,inline:true,expectedScopeHash:freshPlan.scopeHash,reviewJobId:receipt.id,
+   item:{...t.item,paragraphs:[phrase+'。'],figure:item.figure,
+    pageIntent:{...t.item.pageIntent,relationship:'spatial',visualPriority:'balanced'},
+    presentation:{...t.item.presentation,layout:'composition',visualAnchor:phrase}}}
+ }
  if(freshPlan.companion){
   const response=JSON.parse(json(matched.page.item.figure))
   const {anchor,observed}=parseMatchedCompanionObservation(receipt.response)
@@ -103,6 +143,10 @@ export function photoOnlyRenderPreservesContent({previousPages,nextPages,change,
     digest(previousPages.map(row=>row.id))!==bindingProof.oldOrderDigest)return false
  const id=change.targetPageId
  if(id!==bindingProof.targetPageId)return false
+ if(change.inline){
+  const group=previousPages.filter(p=>p.tablePart?.sourcePageId===bindingProof.sourcePageId)
+  if(group.length!==2||group[1].id!==id||digest(group)!==bindingProof.inlineGroupDigest)return false
+ }
  let found=0
  for(let i=0;i<previousPages.length;i++){
   const previous=previousPages[i],next=nextPages[i]
@@ -115,7 +159,10 @@ export function photoOnlyRenderPreservesContent({previousPages,nextPages,change,
   if(digest(previous)!==bindingProof.oldPageDigest||
      ['itemId','blockId','chapterId','number','itemCount','finalVisual','chapterTitle','sectionTitle','hierarchyNumber','hierarchyChapterNumber']
       .some(key=>!isDeepStrictEqual(previous[key],next[key]))||
-     !isDeepStrictEqual(next.item,change.item))return false
+     !isDeepStrictEqual(next.item,change.item)||
+     change.inline&&(!isDeepStrictEqual(next.tablePart,previous.tablePart)||
+      !isDeepStrictEqual(next.item.table,previous.item.table)||!isDeepStrictEqual(next.item.evidenceIndexes,previous.item.evidenceIndexes)||
+      !isDeepStrictEqual(next.item.researchRefs,previous.item.researchRefs)))return false
   const expected=bindingProof.exactAsset
   const actual=single(next.nativeAssets?.images??[])
   if(!actual||actual.materialId!==expected.id||actual.source!=='project'||actual.sourceHash!==expected.sha256||

@@ -2370,7 +2370,10 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       })
     })
   })
-  const originalPhotoSelector=z.object({draftId:idSchema,visualId:idSchema,pageId:z.string().min(1).max(150),materialId:idSchema,mode:z.literal('split-table-companion').optional()}).strict()
+  const originalPhotoSelector=z.object({draftId:idSchema,visualId:idSchema,pageId:z.string().min(1).max(150),materialId:idSchema,mode:z.enum(['split-table-companion','split-table-inline']).optional(),
+    anchorSelector:z.object({phrase:z.string().regex(/^[\p{Script=Han}]{4,18}$/u),conclusionIndex:z.number().int().min(0).max(79),
+      evidenceIndex:z.number().int().min(0).max(9999)}).strict().optional()}).strict()
+    .refine(x=>(x.mode==='split-table-inline')===!!x.anchorSelector,'续页原图必须绑定一个已审的视觉事实。')
   app.post('/api/projects/:id/workflow/source-photo-preflight',async req=>{
     requireAdmin(req)
     const selector=originalPhotoSelector.parse(req.body),p=await project(req)
