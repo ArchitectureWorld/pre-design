@@ -2710,7 +2710,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               draft.result?.workflowDraftId!==draft.id||draft.document.sourceDraftId!==selector.draftId)
             throw fail(409,'当前稿件不是已留存的定点修订。')
           const ready=await openQualifiedWriter({query,project:fresh,target:selector,digest:frozenDigest,completedDraftId:draft.id})
-          const proof=ready&&proveQualifiedRefresh({current:draft.document,original:ready.draft,plan:ready.plan,target:selector,originalSource:draft.payload.approvedSourceJobId})
+          const proof=ready&&proveQualifiedRefresh({current:draft.document,original:ready.draft,plan:ready.plan,target:selector,originalSource:draft.payload.approvedSourceJobId,
+            currentBuild:{reportSkillHash:draft.payload.reportSkillHash,researchSkillHash:draft.payload.researchPlan?.skillHash}})
           if(!proof)throw fail(409,'修订稿未能逐字段对齐审定资料，原预览保留。')
           await dossierIntegration.store.assertLayoutSourceCurrent(fresh,ready.reviewJobId)
           derivedSource={qualifiedRefreshProof:proof}

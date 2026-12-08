@@ -1,14 +1,25 @@
 import {isDeepStrictEqual as same} from 'node:util'
 import {applyQualifiedFields} from './repair-writer.mjs'
+const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v)
+export function equalQualificationBuild(current,original,target,build){
+ if(same(current.research,original.research)&&same(current.clientReport,original.clientReport))return true
+ if(!Array.isArray(target?.targets)||!target.targets.length||target.targets.some(t=>t.separateSpatialRoles!==true||t.requiredPeriod)||
+    !sha(build?.researchSkillHash)||!sha(build?.reportSkillHash)||
+    !sha(original.research?.plan?.skillHash)||!sha(original.clientReport?.skillHash)||
+    current.research?.plan?.skillHash!==build.researchSkillHash||current.clientReport?.skillHash!==build.reportSkillHash)return false
+ // Permit exactly the two new build labels from the saved job, not a changed
+ // plan, facts, references, section order or editorial disposition.
+ return same({...current.research,plan:{...current.research.plan,skillHash:original.research.plan.skillHash}},original.research)&&
+  same({...current.clientReport,skillHash:original.clientReport.skillHash},original.clientReport)
+}
 // Rows and plans are created server-side from the same-project completed write and earlier audit.
-export function proveQualifiedRefresh({current,original,plan,target,originalSource}){
+export function proveQualifiedRefresh({current,original,plan,target,originalSource,currentBuild}){
  if(!current||!original||!plan||!target||current.id===original.id||
     current.sourceDraftId!==original.id||current.version!==original.version+1||
     current.outlineVersion!==original.outlineVersion||current.inputHash!==original.inputHash||
     current.research?.reviewStatus!=='approved'||current.sourceOnlyResearchJobId!==originalSource||
     original.sourceOnlyResearchJobId!==originalSource||
-    !same(current.research,original.research)||!same(current.evidence,original.evidence)||
-    !same(current.clientReport,original.clientReport))return null
+    !equalQualificationBuild(current,original,target,currentBuild)||!same(current.evidence,original.evidence))return null
  const block=current.blocks.find(b=>b.id===target.blockId)
  const item=block?.items.find(i=>i.id===target.itemId)
  if(!item)return null
