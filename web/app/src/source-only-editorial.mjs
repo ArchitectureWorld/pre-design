@@ -30,6 +30,27 @@ export function scopedEditorialPlan(response,issues){
  if(headers.has('editorial')){headers.delete('subtitle');headers.delete('decisionLedger');headers.delete('chapterLeads')}
  return {source,ids:[...affected],blocks:source.blocks.filter(b=>affected.has(b.id)),headerKeys:[...headers],leadIds:[...leads],issues}
 }
+// Repair prompt metadata only. Keep the recorded issue, common public validator,
+// archive binding and editable block set unchanged.
+export function tableRepairIssues(plan){
+ const blocks=new Map(plan.blocks.map(b=>[b.id,b]))
+ return plan.issues.map(issue=>{
+  if(issue.field!=='表格内容'||typeof issue.statement!=='string'||!issue.statement)return issue
+  const target=/^(outline-\d{2}-\d+)-item-([1-9]\d*)$/u.exec(issue.target)
+  const page=target&&blocks.get(target[1])?.items?.[Number(target[2])-1]
+  const table=page?.table
+  if(!Array.isArray(table?.columns)||!Array.isArray(table?.rows))return issue
+  const found=[]
+  const locate=(cells,area,row)=>{
+   if(!Array.isArray(cells))return
+   for(const [i,value] of cells.entries())if(typeof value==='string'&&value.trim()===issue.statement)
+    found.push({area,...(row!==undefined?{row}:{}),column:i+1})
+  }
+  locate(table.columns,'header')
+  for(const [i,row] of table.rows.entries())locate(row,'body',i+1)
+  return found.length===1?{...issue,tableCell:found[0]}:issue
+ })
+}
 export function applyScopedEditorial(plan,response){
  const patch=decode(response),keys=new Set(['blocks',...plan.headerKeys])
  if(!patch||Object.keys(patch).length!==keys.size||Object.keys(patch).some(k=>!keys.has(k))||!Array.isArray(patch.blocks))throw failure()

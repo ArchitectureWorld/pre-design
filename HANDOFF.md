@@ -634,3 +634,8 @@ An explicit administrator-only route may continue one unattempted registered dir
 - Research and independent review receive the same instruction: keep internal chapter handoff and production routing out of findings, retain source-backed clauses and substantive verification steps. A real source chapter or clause is not an internal chapter handoff.
 - When a finding repeats one problem across its answer and several gaps, the reviewer names each exact field and quotes its own anchored text in a separate issue. Do not treat an unbound mention inside another issue as a revision grant.
 - Runtime and prompt regression: 48 passed, 0 failed, 18 environment-dependent skips in the focused suite. The previous report and approvals are not edited. Native from-source verification is still required; passing these tests is not a claim of a better finished report.
+
+## Stage editorial repair: identify the affected table cell
+- In the first proposed stage repair, an existing table-copy issue may be annotated with its unique header or body row and column. The original finding, target page, wording, scope, and publication checks stay intact. Ambiguous or unmatched copies get no guessed coordinates.
+- Only the correction prompt consumes this metadata. Archived repairs, continuations, existing approved content and the original validator keep their prior semantics. Do not retry an exhausted repair with another identical payload.
+- 37 focused technical checks passed, 1 environment-dependent check skipped. A read-only replay of the failed repair input identifies the two exact cells without editing the draft. This is not proof of a published stage result.

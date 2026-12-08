@@ -106,7 +106,7 @@ import {reframeArchivedClientPage} from './stage-batched-editorial/client-refram
 import {prepareClientChronology} from './stage-batched-editorial/client-chronology.mjs'
 import {bindArchivedReply} from './stage-batched-editorial/archive-only-reply.mjs'
 import {splitBoundCopyArchive,residualCopyPrompt,mergeResidualCopy} from './stage-batched-editorial/residual.mjs'
-import {scopedEditorialPlan,applyScopedEditorial,recoverDuplicateEditorialPage} from './source-only-editorial.mjs'
+import {scopedEditorialPlan,applyScopedEditorial,recoverDuplicateEditorialPage,tableRepairIssues} from './source-only-editorial.mjs'
 import {planSourceOnlyMediaCheck} from './source-only-media-preflight.mjs'
 import {projectRetainedChronologies} from './project-source-chronology-replay.mjs'
 import {createWorkflowVisualMedia} from './workflow-visual-media.mjs'
@@ -1303,8 +1303,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               const ids=new Set(plan.ids.map(id=>taskMap.get(id)??id))
               const findings=job.sectionHandoff.findings.filter(f=>ids.has(f.taskId))
               const wanted=['blocks',...plan.headerKeys].join('、')
-              const targetData={issues:plan.issues,blocks:plan.blocks,findings,reportTitle:plan.source.reportTitle,editorial:plan.source.editorial,chapterLeadIds:plan.leadIds}
-              const prompt='你负责按退回意见局部修订同一冻结项目的阶段汇报。正文用项目或候选场址作主语；已证实的对比和具体条件保留，核查安排、来源清单、历史局限放内部备注，不应把历史描述写成现状。若一节只交待资料质量，使用 publication:"notes-only"、items:[]、保留充分 internalNotes，省略 sectionText 和 sectionEvidenceIndexes。不得修改未列出的块，不添新来源，不联网，不加生图。若要求 chapterLeads，按 chapterLeadIds 返回 {id,lead} 对象数组，第一张内容页 paragraphs[0] 使用完全相同的 lead；其它章首语不动。若要求 decisionLedger，只改这张决策表，使用对应页真实出现的对象名；没有已定正式分期就用 null，未决、预留、比较与补查不冒充一期二期。采用已核验项目原图或原生表格与逻辑图，保留原证据编号和实际单位。仅返回一个完整 JSON 对象，顶层严格仅有 '+wanted+'。blocks 必须完整且仅覆盖目标 ID；仅修改退回的问题。'+restoredSectionPrompt(plan)+(job.payload.resumeEditorialJobId&&job.payload.writingBrief?'校对员给出的范围内用语参考（先按研究卡核实）：'+job.payload.writingBrief+'。':'')+'数据：'+JSON.stringify(targetData)
+              // Use precise coordinates on initial stage repair only; existing archive/recovery inputs stay byte-stable.
+              const anchoredTableIssues=job.payload.allowStageDraft===true&&!job.payload.resumeEditorialJobId?tableRepairIssues(plan):plan.issues
+              const tableLocationHint=anchoredTableIssues.some(issue=>issue.tableCell)?'表格问题带有 tableCell 时，area:header 指列名，area:body 指正文行；row 和 column 从 1 开始。核对 statement 后只改精确的单元格文字，保留同一行其它事实、数字、单位，保留表格行列数、位置和依据。表头和首列也应用读者能理解的业务对象或实质限制，不写生产标签。':''
+              const targetData={issues:anchoredTableIssues,blocks:plan.blocks,findings,reportTitle:plan.source.reportTitle,editorial:plan.source.editorial,chapterLeadIds:plan.leadIds}
+              const prompt='你负责按退回意见局部修订同一冻结项目的阶段汇报。正文用项目或候选场址作主语；已证实的对比和具体条件保留，核查安排、来源清单、历史局限放内部备注，不应把历史描述写成现状。若一节只交待资料质量，使用 publication:"notes-only"、items:[]、保留充分 internalNotes，省略 sectionText 和 sectionEvidenceIndexes。不得修改未列出的块，不添新来源，不联网，不加生图。若要求 chapterLeads，按 chapterLeadIds 返回 {id,lead} 对象数组，第一张内容页 paragraphs[0] 使用完全相同的 lead；其它章首语不动。若要求 decisionLedger，只改这张决策表，使用对应页真实出现的对象名；没有已定正式分期就用 null，未决、预留、比较与补查不冒充一期二期。采用已核验项目原图或原生表格与逻辑图，保留原证据编号和实际单位。仅返回一个完整 JSON 对象，顶层严格仅有 '+wanted+'。blocks 必须完整且仅覆盖目标 ID；仅修改退回的问题。'+tableLocationHint+restoredSectionPrompt(plan)+(job.payload.resumeEditorialJobId&&job.payload.writingBrief?'校对员给出的范围内用语参考（先按研究卡核实）：'+job.payload.writingBrief+'。':'')+'数据：'+JSON.stringify(targetData)
               workflowStructurePhase='editorial_revision'
               const repair=await runText('report',p,prompt,{structuredWorkflow:true})
               if(repair.webReads?.length)throw fail(409,'修订尝试引入了外部来源，原稿保留。')
