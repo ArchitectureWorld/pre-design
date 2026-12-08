@@ -14,9 +14,17 @@ export function pinSpatialQualificationHandoff(job,source){
  return {job:{...job,payload:{...p,researchPlan:old.researchPlan}},contract:old.sectionContractHash}
 }
 
-export function isZeroCallSourceHandoffFailure(row){
+export function noRecordedQualificationCalls(row){
  const x=row?.execution_metadata
- return row?.status==='failed'&&row.error==='同一项目的资料、已确认章节或独立审核回执不匹配，未启动新的研究。'&&
-  x?.usage===null&&x.parent?.status==='not_recorded'&&
+ return x?.usage===null&&x.parent?.status==='not_recorded'&&
   [x.executions,x.parent.requests,x.images,x.search].every(list=>Array.isArray(list)&&list.length===0)
+}
+export function isZeroCallSourceHandoffFailure(row){
+ return row?.status==='failed'&&row.error==='同一项目的资料、已确认章节或独立审核回执不匹配，未启动新的研究。'&&noRecordedQualificationCalls(row)
+}
+export function isSpatialArchiveSurfaceFailure(row){
+ const error=row?.error
+ return row?.status==='failed'&&typeof error==='string'&&error.startsWith('图文交付检查退回 ')&&
+  (error.match(/资料解释/g)??[]).length===3&&
+  !/制作者口吻|汇报说明|汇报用语|调研安排|空泛工作|工作指令/u.test(error)&&noRecordedQualificationCalls(row)
 }

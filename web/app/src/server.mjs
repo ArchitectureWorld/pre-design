@@ -1,4 +1,4 @@
-import {spatialQualification,isZeroCallSourceHandoffFailure} from './scope-handoff-pin.mjs'
+import {spatialQualification,isZeroCallSourceHandoffFailure,isSpatialArchiveSurfaceFailure} from './scope-handoff-pin.mjs'
 import {archivedLayoutDefault,missingRestoredPageLayoutError} from './archived-layout-default.mjs'
 import {restoredSectionPrompt} from './restored-section-prompt.mjs'
 import {readScopedRevisionSource} from './scoped-revision-checkpoint.mjs'
@@ -2183,10 +2183,15 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               if(body.qualificationScopeArchiveOf){
                 const writer=priorAttempts.find(x=>x.id===body.qualificationScopeArchiveOf)
                 const preflight=priorAttempts.find(x=>x.id===writer?.payload.qualificationPreflightRetryOf)
-                if(!spatialQualification(body)||priorAttempts.length!==2||!writer||!preflight||
+                const [surface]=priorAttempts.filter(x=>x.payload?.qualificationScopeArchiveOf===writer?.id)
+                const retrySurface=!!body.qualificationScopeSurfaceRetryOf
+                if(!spatialQualification(body)||priorAttempts.length!==(retrySurface?3:2)||!writer||!preflight||
+                   (retrySurface&&(!surface||surface.id!==body.qualificationScopeSurfaceRetryOf||surface.draft_exists||
+                     surface.payload.qualificationScopeSurfaceRetryOf||!isSpatialArchiveSurfaceFailure(surface)))||
                    !isZeroCallSourceHandoffFailure(preflight)||writer.status!=='failed'||writer.draft_exists||preflight.draft_exists||
                    writer.error!=='限定事实修订未能保留数字、出处或字段边界，不保存。'||
-                   [writer,preflight].some(x=>x.payload.qualificationScopeArchiveOf||x.payload.baseRevision!==body.baseRevision||
+                   [writer,preflight].some(x=>x.payload.qualificationScopeArchiveOf)||
+                   [writer,preflight,...(retrySurface?[surface]:[])].some(x=>x.payload.baseRevision!==body.baseRevision||
                      x.payload.approvedSourceJobId!==body.approvedSourceJobId||!isDeepStrictEqual(x.policy_snapshot,policy)||!isDeepStrictEqual(x.payload.qualification,target)))
                   throw fail(409,'仅可恢复一次来源一致、未发布的空间字段原答。')
                 await dossierIntegration.store.assertLayoutSourceCurrent(current,writer.id,conn)
@@ -2514,7 +2519,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   }).strict()
   app.post('/api/projects/:id/workflow/source-only-qualified-draft',req=>{
     requireAdmin(req)
-    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,qualification:qualificationSelector,qualificationRepairOf:idSchema.optional(),qualificationPreflightRetryOf:idSchema.optional(),qualificationScopeArchiveOf:idSchema.optional(),qualificationRecovery:z.object({originalJobId:idSchema,correctionJobId:idSchema}).strict().optional()}).strict().refine(x=>!(x.qualificationRecovery&&x.qualificationRepairOf)&&(!x.qualification.targets.some(t=>t.separateSpatialRoles)||!x.qualificationRecovery&&!x.qualificationRepairOf)&&(!x.qualificationPreflightRetryOf||spatialQualification(x))&&(!x.qualificationScopeArchiveOf||spatialQualification(x)&&!x.qualificationPreflightRetryOf),'空间口径校订不得借用历史归档').parse(req.body)
+    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,qualification:qualificationSelector,qualificationRepairOf:idSchema.optional(),qualificationPreflightRetryOf:idSchema.optional(),qualificationScopeArchiveOf:idSchema.optional(),qualificationScopeSurfaceRetryOf:idSchema.optional(),qualificationRecovery:z.object({originalJobId:idSchema,correctionJobId:idSchema}).strict().optional()}).strict().refine(x=>!(x.qualificationRecovery&&x.qualificationRepairOf)&&(!x.qualification.targets.some(t=>t.separateSpatialRoles)||!x.qualificationRecovery&&!x.qualificationRepairOf)&&(!x.qualificationPreflightRetryOf||spatialQualification(x))&&(!x.qualificationScopeArchiveOf||spatialQualification(x)&&!x.qualificationPreflightRetryOf)&&(!x.qualificationScopeSurfaceRetryOf||!!x.qualificationScopeArchiveOf),'空间口径校订不得借用历史归档').parse(req.body)
     return enqueue(req,'workflow',{...body,proofreadDraftId:body.qualification.draftId,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/source-only-draft',req=>{

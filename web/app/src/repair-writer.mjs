@@ -132,7 +132,12 @@ export function recoverSpatialScopeArchive(original,plan,response){
  const changes=parsed.changes.map(c=>{
   const e=plan.edits.find(x=>x.path===c?.path)
   if(!e||!c||typeof c.text!=='string')return c
-  return {...c,text:collapseRepeatCitedMembers(c.text,e.spatialProof)}
+  const expanded=collapseRepeatCitedMembers(c.text,e.spatialProof)
+  // Phrase the historical limitation as a fact qualifier, preserving its warning.
+  const literal='资料记载，现状待核：'
+  const text=expanded!==c.text&&expanded.split(literal).length===2
+   ?expanded.replace(literal,'历史口径（现状待核）：'):expanded
+  return {...c,text}
  })
  // A meaningful recognized normalisation, no blanket retry or hidden editing.
  if(!changes.some((x,i)=>x?.text!==parsed.changes[i]?.text))return null
