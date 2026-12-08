@@ -27,3 +27,24 @@ test('same-clause indirect antecedents are surfaced, not silently treated as sco
 test('does not borrow levels across sentences or flag a doubted inference as an assertion',()=>{
  a.deepEqual(thresholdRoleHints({conclusions:[v('校核洪水位75.35m。该高程以下空间受防洪约束。'),v('校核洪水位75.35m，是否该高程以下空间受防洪约束尚待核实。')]},[source]),[]);
 });
+
+test('a potential footprint used as a siting restriction still needs direct spatial evidence',()=>{
+ const text='校核洪水位75.35m（吴淞高程）对应的可能淹没范围构成场地利用的防洪安全约束：永久设施应避让该范围。';
+ const management={kind:'content',quote:'在已划定的管理范围内，严控开发利用。'};
+ const finding={conclusions:[{...v(text),evidenceIndexes:[0,1],assumptions:['具体范围尚未推算。']}]};
+ a.deepEqual(thresholdRoleHints(finding,[source,management]).map(x=>x.evidenceIndexes),[[0]]);
+});
+test('does not reject spatial validation as an action or borrow an unrelated boundary',()=>{
+ const text=['以校核洪水位75.35m作为输入，核实可能淹没范围。','若以设计洪水位73.95m计算影响范围，须先查核地形。','校核洪水位75.35m对应的可能淹没范围尚无依据；不把它当作选址排除线。','设计潮位3.4m。管理范围内按现有分区执行。'];
+ a.deepEqual(thresholdRoleHints({conclusions:text.map(v)},[source]),[]);
+});
+test('does not flag an exactly cited modeled effect and its restriction',()=>{
+ const text='设计潮位3.4m淹没范围为海堤以北50m。';
+ a.deepEqual(thresholdRoleHints({conclusions:[v(text)]},[{kind:'content',quote:text}]),[]);
+});
+test('detects modeled range asserted in the main answer and not in the source',()=>{
+ const text='校核潮位4.2米所确定的影响范围为沿岸500m。';
+ const datum={kind:'content',quote:'对于该工况，校核潮位4.2米。'};
+ const finding={answer:text,conclusions:[v('校核潮位4.2米是该工况参数。')]};
+ a.deepEqual(thresholdRoleHints(finding,[datum]).map(x=>x.target),['finding.answer']);
+});

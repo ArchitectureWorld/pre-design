@@ -5,6 +5,9 @@ const meaning='(?:受[^。；;，、]{0,12}约束|属于[^。；;，、]{1,20}|(
 const pattern=()=>new RegExp('('+metrics+')\\s*(\\d+(?:\\.\\d+)?)\\s*[m米]\\s*'+mark+place+meaning,'gu')
 const reference=()=>new RegExp('('+metrics+'|(?:该|上述|所述|这一)(?:高程|标高|水位|潮位))\s*'+mark+place+meaning,'gu')
 const metric=()=>new RegExp('('+metrics+')\\s*(\\d+(?:\\.\\d+)?)\\s*[m米]','gu')
+
+// Match an asserted use of a derived footprint, not mention of a possible study.
+const derivedFootprint=()=>new RegExp('('+metrics+')\\s*(\\d+(?:\\.\\d+)?)\\s*[m米]\\s*(?:[（(][^）)\\n]{1,24}[）)])?\\s*(?:(?:所)?(?:对应|确定|形成|划定|圈定|推定|覆盖)的?)?\\s*(?:可能|潜在|预测|推定)?(?:淹没|漫溢|洪水影响|影响)(?:的)?(?:范围|边界|区|带)\\s*(?:构成|属于|是|为|按|纳入|划入|作为)[^。；;，、\\n：:]{1,36}','gu')
 const hypothet=/若|如果|假定|假设|情景|是否|尚待|不等于|无法确认|不得视为/u
 const normalized=s=>s.replace(/[０-９]/gu,c=>String(c.charCodeAt(0)-0xff10)).replace(/．/gu,'.')
 const role=m=>m[1]+'|'+m[2]
@@ -15,6 +18,10 @@ function pins(text){
   return hypothet.test(prefix)||hypothet.test(m[0])
  }
  for(const m of s.matchAll(pattern()))if(!notAssertion(m))mentions.push({original:text.slice(m.index,m.index+m[0].length),roles:[role(m)],reference:false})
+ for(const m of s.matchAll(derivedFootprint())){
+  if(!notAssertion(m)&&!/(?:尚无|待核|待确认|未确认|未划定|需核|不应|不等于|不能|不作为)/u.test(m[0]))
+   mentions.push({original:text.slice(m.index,m.index+m[0].length),roles:[role(m)]})
+ }
  for(const m of s.matchAll(reference())){
   if(notAssertion(m))continue
   const before=s.slice(0,m.index).split(/[。；;\n]/u).at(-1).slice(-145)
