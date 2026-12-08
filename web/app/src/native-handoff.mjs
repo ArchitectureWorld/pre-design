@@ -1,3 +1,4 @@
+import {spatialQualification,pinSpatialQualificationHandoff} from './scope-handoff-pin.mjs'
 const fail=()=>Object.assign(new Error('同一项目的资料、已确认章节或独立审核回执不匹配，未启动新的研究。'),{code:'SOURCE_ONLY_HANDOFF',statusCode:409})
 const explicitProjectSource=p=>p?.projectSourceOnly===true&&!p.publicResearch&&!p.policyResearch&&!p.automaticPublicResearch&&!p.publicEvidence?.length&&!p.scopedResearch
 
@@ -10,9 +11,16 @@ export function sourceResearchDeliverable(status,jobStatus,version,stageAllowed)
 export async function readProjectSourceHandoff({job,outline,getRun,getApproved,getStatus,tasks,hash,handoff}){
  if(!explicitProjectSource(job.payload)||!job.payload.approvedSourceJobId||!job.project_id||!job.owner_id)throw fail()
  const id=job.payload.approvedSourceJobId,path=await getRun(job.project_id,id)
+ let frozenContract
+ if(spatialQualification(job.payload)){
+  const pinned=pinSpatialQualificationHandoff(job,path)
+  if(!pinned)throw fail()
+  job=pinned.job
+  frozenContract=pinned.contract
+ }
  if(path?.jobId!==id||path.projectId!==job.project_id||path.ownerId!==job.owner_id||!sourceResearchDeliverable(path.status,path.jobStatus,path.payload?.researchContinuationVersion,job.payload.allowStageDraft)||
     path.outlineVersion!==outline.version||path.policyRevision!==job.policy_snapshot?.revision||!path.payload?.sectionResearchOnly||!explicitProjectSource(path.payload)||
-    path.inputHash!==hash({...job,payload:{...job.payload,text:path.payload.text}}))throw fail()
+    path.inputHash!==hash({...job,payload:{...job.payload,text:path.payload.text}},frozenContract))throw fail()
  const required=tasks(job.payload.researchPlan,outline)
  const approved=await getApproved(id)
  if(job.payload.researchContinuationVersion!==path.payload.researchContinuationVersion||

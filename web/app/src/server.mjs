@@ -1,3 +1,4 @@
+import {spatialQualification,isZeroCallSourceHandoffFailure} from './scope-handoff-pin.mjs'
 import {archivedLayoutDefault,missingRestoredPageLayoutError} from './archived-layout-default.mjs'
 import {restoredSectionPrompt} from './restored-section-prompt.mjs'
 import {readScopedRevisionSource} from './scoped-revision-checkpoint.mjs'
@@ -2168,7 +2169,9 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               const selection=await openQualifiedWriter({query:(sql,args)=>query(sql,args,conn),project:current,target,digest:frozenDigest})
               if(!selection||target.draftId!==body.proofreadDraftId||selection.draft.sourceOnlyResearchJobId!==body.approvedSourceJobId)
                 throw fail(409,'时点修订未能核实当前报告和独立复核。')
-              const priorAttempts=await query("SELECT id,status,payload,policy_snapshot FROM jobs WHERE project_id=$1 AND kind='workflow' AND payload#>>'{qualification,reviewJobId}'=$2 LIMIT 3",[current.id,target.reviewJobId],conn)
+              const priorAttempts=await query(`SELECT j.id,j.status,j.payload,j.policy_snapshot,j.error,j.execution_metadata,
+                EXISTS(SELECT 1 FROM workflow_drafts d WHERE d.project_id=j.project_id AND d.job_id=j.id) AS draft_exists
+                FROM jobs j WHERE j.project_id=$1 AND j.kind='workflow' AND j.payload#>>'{qualification,reviewJobId}'=$2 LIMIT 3`,[current.id,target.reviewJobId],conn)
               if(body.qualificationRecovery){
                 const {originalJobId,correctionJobId}=body.qualificationRecovery
                 const first=priorAttempts.find(x=>x.id===originalJobId),second=priorAttempts.find(x=>x.id===correctionJobId)
@@ -2192,7 +2195,15 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                 const archived=await workers.replayWorkflow(current,prior.id)
                 if(!Array.isArray(archived.webReads)||archived.webReads.length||!splitOneRejectedField(selection.draft,selection.plan,archived.response))
                   throw fail(409,'原归档并非仅有一个受保护字段不符合。')
-              }else if(priorAttempts.length)throw fail(409,'该审核回执已有一轮时点修订，不重复执行。')
+              }else if(body.qualificationPreflightRetryOf){
+                const [prior]=priorAttempts
+                if(!spatialQualification(body)||priorAttempts.length!==1||prior.id!==body.qualificationPreflightRetryOf||
+                   prior.draft_exists||prior.payload?.qualificationPreflightRetryOf||!isZeroCallSourceHandoffFailure(prior)||
+                   prior.payload.baseRevision!==body.baseRevision||prior.payload.approvedSourceJobId!==body.approvedSourceJobId||
+                   !isDeepStrictEqual(prior.payload.qualification,target)||!isDeepStrictEqual(prior.policy_snapshot,policy))
+                  throw fail(409,'只可重试一次未调用模型的原空间口径预检。')
+                await dossierIntegration.store.assertLayoutSourceCurrent(current,prior.id,conn)
+              }else if(priorAttempts.length)throw fail(409,'该审核回执已有一轮修订，不重复执行。')
               await dossierIntegration.store.assertLayoutSourceCurrent(current,target.reviewJobId,conn)
             }
           }
@@ -2482,7 +2493,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   }).strict()
   app.post('/api/projects/:id/workflow/source-only-qualified-draft',req=>{
     requireAdmin(req)
-    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,qualification:qualificationSelector,qualificationRepairOf:idSchema.optional(),qualificationRecovery:z.object({originalJobId:idSchema,correctionJobId:idSchema}).strict().optional()}).strict().refine(x=>!(x.qualificationRecovery&&x.qualificationRepairOf)&&(!x.qualification.targets.some(t=>t.separateSpatialRoles)||!x.qualificationRecovery&&!x.qualificationRepairOf),'空间口径校订不得借用历史归档').parse(req.body)
+    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,qualification:qualificationSelector,qualificationRepairOf:idSchema.optional(),qualificationPreflightRetryOf:idSchema.optional(),qualificationRecovery:z.object({originalJobId:idSchema,correctionJobId:idSchema}).strict().optional()}).strict().refine(x=>!(x.qualificationRecovery&&x.qualificationRepairOf)&&(!x.qualification.targets.some(t=>t.separateSpatialRoles)||!x.qualificationRecovery&&!x.qualificationRepairOf)&&(!x.qualificationPreflightRetryOf||spatialQualification(x)),'空间口径校订不得借用历史归档').parse(req.body)
     return enqueue(req,'workflow',{...body,proofreadDraftId:body.qualification.draftId,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/source-only-draft',req=>{
