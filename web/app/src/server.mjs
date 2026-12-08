@@ -1,3 +1,4 @@
+import {restoredSectionPrompt} from './restored-section-prompt.mjs'
 import {readScopedRevisionSource} from './scoped-revision-checkpoint.mjs'
 import {prepareArchivedReviewCheckpoint,appendArchivedReviewCheckpoint} from './archive-only-checkpoint.mjs'
 import {strictReviewEnvelope} from './exact-review-envelope.mjs'
@@ -1222,7 +1223,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               const findings=job.sectionHandoff.findings.filter(f=>ids.has(f.taskId))
               const wanted=['blocks',...plan.headerKeys].join('、')
               const targetData={issues:plan.issues,blocks:plan.blocks,findings,reportTitle:plan.source.reportTitle,editorial:plan.source.editorial,chapterLeadIds:plan.leadIds}
-              const prompt='你负责按退回意见局部修订同一冻结项目的阶段汇报。正文用项目或候选场址作主语；已证实的对比和具体条件保留，核查安排、来源清单、历史局限放内部备注，不应把历史描述写成现状。若一节只交待资料质量，使用 publication:"notes-only"、items:[]、保留充分 internalNotes，省略 sectionText 和 sectionEvidenceIndexes。不得修改未列出的块，不添新来源，不联网，不加生图。若要求 chapterLeads，按 chapterLeadIds 返回 {id,lead} 对象数组，第一张内容页 paragraphs[0] 使用完全相同的 lead；其它章首语不动。若要求 decisionLedger，只改这张决策表，使用对应页真实出现的对象名；没有已定正式分期就用 null，未决、预留、比较与补查不冒充一期二期。采用已核验项目原图或原生表格与逻辑图，保留原证据编号和实际单位。仅返回一个完整 JSON 对象，顶层严格仅有 '+wanted+'。blocks 必须完整且仅覆盖目标 ID；仅修改退回的问题。'+(job.payload.resumeEditorialJobId&&job.payload.writingBrief?'校对员给出的范围内用语参考（先按研究卡核实）：'+job.payload.writingBrief+'。':'')+'数据：'+JSON.stringify(targetData)
+              const prompt='你负责按退回意见局部修订同一冻结项目的阶段汇报。正文用项目或候选场址作主语；已证实的对比和具体条件保留，核查安排、来源清单、历史局限放内部备注，不应把历史描述写成现状。若一节只交待资料质量，使用 publication:"notes-only"、items:[]、保留充分 internalNotes，省略 sectionText 和 sectionEvidenceIndexes。不得修改未列出的块，不添新来源，不联网，不加生图。若要求 chapterLeads，按 chapterLeadIds 返回 {id,lead} 对象数组，第一张内容页 paragraphs[0] 使用完全相同的 lead；其它章首语不动。若要求 decisionLedger，只改这张决策表，使用对应页真实出现的对象名；没有已定正式分期就用 null，未决、预留、比较与补查不冒充一期二期。采用已核验项目原图或原生表格与逻辑图，保留原证据编号和实际单位。仅返回一个完整 JSON 对象，顶层严格仅有 '+wanted+'。blocks 必须完整且仅覆盖目标 ID；仅修改退回的问题。'+restoredSectionPrompt(plan)+(job.payload.resumeEditorialJobId&&job.payload.writingBrief?'校对员给出的范围内用语参考（先按研究卡核实）：'+job.payload.writingBrief+'。':'')+'数据：'+JSON.stringify(targetData)
               workflowStructurePhase='editorial_revision'
               const repair=await runText('report',p,prompt,{structuredWorkflow:true})
               if(repair.webReads?.length)throw fail(409,'修订尝试引入了外部来源，原稿保留。')
