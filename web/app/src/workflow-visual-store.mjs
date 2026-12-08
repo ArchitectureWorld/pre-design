@@ -1,3 +1,4 @@
+import {qualitativeChoiceMatrix,preservesChoiceMatrix} from './qualitative-choice-matrix.mjs'
 import {fitArchivedSpatialPhoto} from './archived-standalone-photo.mjs'
 import {balanceContinuationPhoto,onlyPhotoLayoutChanged,photoBalanceTarget} from './balance-source-photo-preview.mjs'
 import {fitPhotoCompanionClaim} from './photo-companion-proof.mjs'
@@ -142,7 +143,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    if(isRevision&&(!source||source.id!==body.baseVisualId||source.draftId!==draft.id))throw workflowError('成果或脚本版本已更新，请打开当前成果再修改。')
    if(!isRevision&&(body.pageIds||body.layout))throw workflowError('首次生成须使用整份脚本与统一版式。',400)
    let pages, bindingRevision=null,qa=null,observedBindingRevision,carry,keepExistingMedia=false,requiredVisualPageIds
-   let photoProof
+   let photoProof,matrixProof
    if(body.photoReview||body.archivedPhotoCompanion){
     if(!eligiblePreview||!isRevision||!layoutLibrary||!projectPhotos||!providePhoto)
      throw workflowError('只可对当前已审项目预览补配项目原图。')
@@ -239,19 +240,32 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     keepExistingMedia=true
    }else if(body.compareCharts){
     if(!eligiblePreview||!isRevision||source?.reviewPreview!==true||!layoutLibrary||!source.pages?.length||body.pairMedia)
-     throw workflowError('仅能调整当前待审预览中可比较的数值图。')
+     throw workflowError('仅能调整当前待审预览中可比较的图表。')
     const cfg=await layoutLibrary.bindings(p,conn),opts=body.compareCharts
     if(source.id!==opts.sourceVisualId||cfg.revision!==opts.bindingRevision||cfg.revision!==source.layoutBindingRevision||
        cfg.draftId!==null&&cfg.draftId!==draft.id)throw workflowError('预览或排版绑定已变动。')
     const ids=new Set(opts.pageIds),selected=source.pages.filter(page=>ids.has(page.id))
-    const presentations=new Map(selected.map(page=>[page.id,projectComparisonPresentation(page,opts.display)]))
-    if(!ids.size||ids.size>8||opts.pageIds.length!==ids.size||selected.length!==ids.size||
-       selected.some(page=>page.chartPresentation||!presentations.get(page.id)))
-     throw workflowError('选定页面含不适合自动比较的图表；原预览保留。')
-    assertProjectSourceMedia(selected,projectPhotos)
-    pages=source.pages.map(page=>ids.has(page.id)?{...page,chartPresentation:presentations.get(page.id),...(opts.unitAssumed===true&&opts.display==='range'?{chartRangeUnitAssumed:true}:{})}:page)
+    if(opts.display==='matrix'){
+     if(selected.length!==1||opts.pageIds.length!==1||cfg.global||
+        Object.keys(cfg.globalOverrides??{}).length||Object.keys(cfg.local??{}).length||
+        Object.keys(cfg.manual??{}).length||Object.keys(cfg.contentMappings??{}).length)
+      throw workflowError('版式配置已变化，原预览保留。')
+     matrixProof=qualitativeChoiceMatrix(selected[0],draft,opts.expectedItemDigest,packageDigest)
+     if(!matrixProof)throw workflowError('选定页面不是可逐项对读的已审定性比较表，原预览保留。')
+     assertProjectSourceMedia(selected,projectPhotos)
+     pages=source.pages.map(page=>page.id===matrixProof.id?matrixProof:page)
+    }else{
+     const presentations=new Map(selected.map(page=>[page.id,projectComparisonPresentation(page,opts.display)]))
+     if(!ids.size||ids.size>8||opts.pageIds.length!==ids.size||selected.length!==ids.size||
+        selected.some(page=>page.chartPresentation||!presentations.get(page.id)))
+      throw workflowError('选定页面含不适合自动比较的图表；原预览保留。')
+     assertProjectSourceMedia(selected,projectPhotos)
+     pages=source.pages.map(page=>ids.has(page.id)?{...page,chartPresentation:presentations.get(page.id),...(opts.unitAssumed===true&&opts.display==='range'?{chartRangeUnitAssumed:true}:{})}:page)
+    }
     bindingRevision=cfg.revision
-    requiredVisualPageIds=opts.pageIds
+    // A matrix is native tabular text. It needs normal browser overflow
+    // verification, not the independently reserved raster/diagram gate.
+    requiredVisualPageIds=matrixProof?undefined:opts.pageIds
     keepExistingMedia=true
    }else if(body.pairMedia){
     if(!eligiblePreview||!isRevision||!source?.reviewPreview||!layoutLibrary||!source.pages?.length)
@@ -433,10 +447,12 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     pages=pages.map(page=>untouched.get(page.id)??mediaPages.get(page.id))
    }
    }
-   const numberedPages=(photoProof?.change.companion||photoProof?.change.spatialInline||body.balanceOriginalPhoto)?pages:bindReportNumbers(draft,pages)
+   const numberedPages=(photoProof?.change.companion||photoProof?.change.spatialInline||body.balanceOriginalPhoto||matrixProof)?pages:bindReportNumbers(draft,pages)
    if(body.applyHierarchyNumbering&&numberedPages.every((page,i)=>page.hierarchyNumber===pages[i].hierarchyNumber&&page.hierarchyChapterNumber===pages[i].hierarchyChapterNumber))
     throw workflowError('当前成果已经采用统一编号。')
    pages=numberedPages
+   if(matrixProof&&!preservesChoiceMatrix(source.pages,pages,matrixProof))
+    throw workflowError('定性比较试排改变了非目标页，原预览保留。')
    if(photoProof&&!photoOnlyRenderPreservesContent({previousPages:source.pages,nextPages:pages,...photoProof}))
     throw workflowError('单页试排改变了受保护内容，原预览保留。')
    if(body.qualifiedRefresh&&!preservesQualifiedPages(source,pages,derivedSource.qualifiedRefreshProof))

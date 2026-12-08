@@ -59,7 +59,7 @@ export function renderNativePage(page,spec=page.nativeLayout){
   if(s.role==='claim')body=item.paragraphs.map(p=>`<p>${page.finalVisual?alignedCopy(p,item,{includeReference:true}):esc(p)}</p>`).join('')
   if(s.role==='body')body=`<ul>${item.points.map(p=>`<li>${page.finalVisual?alignedCopy(p,item):esc(p)}</li>`).join('')}</ul>`
   if(s.role==='source')body=`<span>${esc(page.chapterTitle)}${page.finalVisual?'':' · 资料 '+esc((item.evidenceIndexes??[]).map(i=>`[${i+1}]`).join(' '))}</span>`
-  if(s.role==='table')body=item.table?(page.finalVisual?renderPresentationTable:renderStructuredTable)(item.table,{preserveStructure:isQualitativePresentationTable(item)}):'<div class="ln-missing">缺少表格内容</div>'
+  if(s.role==='table')body=item.table?(page.finalVisual?renderPresentationTable:renderStructuredTable)(item.table,{preserveStructure:isQualitativePresentationTable(item)||page.qualitativeComparisonVersion===1}):'<div class="ln-missing">缺少表格内容</div>'
   if(s.role==='image')body=renderFigureContent(page,s,spec)
   return `<div class="ln-slot ln-${s.role}" data-layout-slot="${esc(s.role)}" data-kind="${esc(layout.kind)}" style="${pos}">${body}</div>`
  }).join('')
