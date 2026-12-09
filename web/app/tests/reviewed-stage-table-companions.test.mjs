@@ -18,3 +18,13 @@ for(const [name,p,m,c] of [['horizontal loss',page,{scrollWidth:1500},{}],['unap
  ['manual specification',page,{},{manual:{[page.id]:{layout:'manual'}}}],['linked issue',page,{binding:'feature'},{}],
  ['minor claim',page,{scrollHeight:98},{}],['already partitioned',{...page,tablePart:{}},{},{}]])
  test('reject '+name,()=>a.equal(fitReviewedStageTableCompanions([p],fail({...overflow,...m}),c,compile),null))
+test('partitions created before measured QA keep their complete ordered table',()=>{
+ const p={...page,tablePart:{sourcePageId:page.id,part:1,parts:2,rowStart:0,rowEnd:1},item:{...page.item,table:{...page.item.table,rows:[page.item.table.rows[0]]}}}
+ const tail={...page,id:page.id+'-table-2',tablePart:{sourcePageId:page.id,part:2,parts:2,rowStart:1,rowEnd:2},
+  item:{...page.item,title:page.item.title+'（续）',paragraphs:[],points:[],table:{...page.item.table,rows:[page.item.table.rows[1]]}}}
+ const out=fitReviewedStageTableCompanions([p,tail],fail(overflow),{},compile);
+ a.equal(out?.length,3);a.equal(out[1].id,page.id);a.equal(out[0].tablePart,undefined)
+ a.deepEqual(out.slice(1).flatMap(x=>x.item.table.rows),page.item.table.rows)
+ a.deepEqual(out[0].item.paragraphs,page.item.paragraphs)
+ a.equal(fitReviewedStageTableCompanions([p,{...tail,tablePart:{...tail.tablePart,rowStart:2}}],fail(overflow),{},compile),null)
+})

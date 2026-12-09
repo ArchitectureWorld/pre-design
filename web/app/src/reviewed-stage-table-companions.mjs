@@ -1,17 +1,35 @@
 const plain=v=>!v||typeof v==='object'&&!Array.isArray(v)&&!Object.keys(v).length
-function eligible(page,config){
+function validLead(page,pages){
+ const t=page.tablePart
+ if(!t||t.part!==1||t.sourcePageId!==page.id||t.rowStart!==0)return false
+ const first=pages.indexOf(page), group=pages.filter(p=>p.tablePart?.sourcePageId===page.id)
+ if(group.length<2||group.length>12||group[0]!==page)return false
+ let at=0
+ return group.every((p,i)=>{
+  const a=p.tablePart, rows=p.item?.table?.rows
+  if(p!==pages[first+i]||a.part!==i+1||a.parts!==group.length||a.rowStart!==at||
+   p.blockId!==page.blockId||p.itemId!==page.itemId||!Array.isArray(rows)||!rows.length||
+   JSON.stringify(p.item.table.columns)!==JSON.stringify(page.item.table.columns)||
+   JSON.stringify(p.item.evidenceIndexes)!==JSON.stringify(page.item.evidenceIndexes)||
+   i>0&&(p.item.paragraphs?.length||p.item.points?.length||p.item.textBlocks?.length)||
+   a.rowEnd!==at+rows.length)return false
+  at=a.rowEnd
+  return true
+ })
+}
+function eligible(page,config,partition){
  const i=page.item,l=page.nativeLayout
  return ((l?.renderer==='pre-design-native-html-v1.0'&&l.layout?.kind==='table')||
         (l?.renderer==='pre-design-native-html-v2.0'&&l.platformStructuredDefault===true&&l.layout?.kind==='composition'))&&
   i?.title&&Array.isArray(i.evidenceIndexes)&&i.evidenceIndexes.length>0&&Array.isArray(i.table?.columns)&&i.table.columns.length>0&&
-  Array.isArray(i.table?.rows)&&i.table.rows.length>=2&&
+  Array.isArray(i.table?.rows)&&i.table.rows.length>=(partition?1:2)&&
   !i.table.merges?.length&&!i.table.headerMerges?.length&&
   Array.isArray(i.paragraphs)&&i.paragraphs.some(p=>typeof p==='string'&&p.trim())&&
   i.paragraphs.every(p=>typeof p==='string')&&Array.isArray(i.points)&&i.points.every(p=>typeof p==='string')&&
   !i.textBlocks?.length&&!i.caseStudy&&!i.figure&&!i.figures?.length&&!i.chart&&!i.diagram&&!i.timeline&&!i.illustration&&!i.illustrations?.length&&
   !l.resourceRefs?.length&&Object.keys(l.manual??{}).every(k=>k==='theme')&&plain(l.manual?.theme)&&!config.global&&plain(config.globalOverrides)&&
   !config.local?.[page.id]&&!config.manual?.[page.id]&&!config.contentMappings?.[page.id]&&!config.mediaStyle&&
-  !page.protectedLayout&&!page.contentMappingSource&&!page.illustrationPlan&&!page.tablePart&&!page.stageTableCompanion&&plain(page.nativeAssets)
+  !page.protectedLayout&&!page.contentMappingSource&&!page.illustrationPlan&&!page.stageTableCompanion&&plain(page.nativeAssets)
 }
 
 // Split geometry only; preserve exact approved paragraphs, table rows and
@@ -33,14 +51,15 @@ export function fitReviewedStageTableCompanions(pages,error,config,compile){
  const result=[]
  for(const page of pages){
   if(!groups.has(page.id)){result.push(page);continue}
-  const id=page.id+'-data-table'
-  if(!eligible(page,config)||known.has(id))return null
-  const {nativeLayout,nativeAssets,...plainPage}=page, {table,...narrative}=page.item
+  const partition=page.tablePart?validLead(page,pages):false
+  const id=page.id+(partition?'-analysis':'-data-table')
+  if(page.tablePart&&!partition||!eligible(page,config,partition)||known.has(id))return null
+  const {nativeLayout,nativeAssets,tablePart,...plainPage}=page, {table,...narrative}=page.item
   const copy=part=>({sourcePageId:page.id,part})
-  const lead={...plainPage,layout:'points',stageTableCompanion:copy('analysis'),
+  const lead={...plainPage,id:partition?id:page.id,layout:'points',stageTableCompanion:copy('analysis'),
    item:{...narrative,presentation:{...narrative.presentation,layout:'points'}}}
-  const grid={...plainPage,id,layout:'table',stageTableCompanion:copy('table'),
-   item:{...page.item,title:page.item.title+'（数据表）',paragraphs:[],points:[]}}
+  const grid={...plainPage,id:partition?page.id:id,...(partition?{tablePart}:{}),layout:'table',stageTableCompanion:copy('table'),
+   item:{...page.item,title:page.item.title+(partition?'':'（数据表）'),paragraphs:[],points:[]}}
   let out
   try{out=compile([lead,grid],config)}catch{return null}
   if(out?.length!==2||out[0].id!==lead.id||out[1].id!==grid.id)return null
