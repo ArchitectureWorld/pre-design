@@ -36,6 +36,7 @@ import {recoverCarriedSectionFormatting} from './archived-carry-revision.mjs'
 import {focusArchiveFailure,proveFocusArchive} from './archive-focus-proof.mjs'
 import {deriveSourceOnlyPreview} from './derived-source-preview.mjs'
 import {citationRepairMode} from './inline-citation-authority.mjs'
+import {projectArchiveTimeline} from './source-timeline-replay.mjs'
 import {readCompactResearchGrant} from './compact-research-grant.mjs'
 import {readOutputLimitedReview,bindSinglePublishedRetryPreparation} from './section-output-limit-retry.mjs'
 import {maxSectionRoleAttempts} from './section-research-lineage.mjs'
@@ -1217,6 +1218,16 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             result={...edit,response:applyCopyPlan(plan,edit.response)}
             const remaining=await workflows.checkWriting(p,outlineState,job,result.response,[],{signal:controller.signal})
             if(remaining?.length)throw Object.assign(fail(409,'修订后仍有公开文案问题，未保存。'),{code:'SOURCE_COPY_SCOPE',editorialFeedback:remaining})
+          }else if(job.kind==='workflow'&&job.payload.sourceTimelineArchiveHash){
+            const archived=await workers.replayWorkflow(p,job.payload.repairSourceDraftJobId,controller.signal)
+            if(!Array.isArray(archived.webReads)||archived.webReads.length||typeof archived.response!=='string'||
+               createHash('sha256').update(archived.response).digest('hex')!==job.payload.sourceTimelineArchiveHash)
+              throw fail(409,'原写稿回执或项目来源已变化。')
+            const transformed=JSON.stringify(projectArchiveTimeline(archived.response))
+            const feedback=await workflows.checkWriting(p,outlineState,job,transformed,[],{signal:controller.signal})
+            if(feedback?.length)throw Object.assign(fail(409,'原生时间表已转换，其他正文或证据须复核。'+feedback.slice(0,3).map(x=>x.message??x.problem??String(x)).join(' ')),{code:'SOURCE_ONLY_EDITORIAL'})
+            await dossierIntegration.store.assertJobCurrent(p,job.dossierTask)
+            result={response:transformed,eventCount:0,modelCalls:0}
           }else if(job.kind==='workflow'&&job.payload.repairSourceDraftJobId){
             const archived=await workers.replayWorkflow(p,job.payload.repairSourceDraftJobId,controller.signal)
             if(archived.webReads?.length)throw fail(409,'原稿并非只用项目资料的写作。')
@@ -2156,7 +2167,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         requireAdmin(req)
         sourcePolicy=await platform.snapshotPolicy(['parent','text','vision'])
       }
-      const paid = kind !== 'confirm' && !thresholdQualification(body) && !body.qualificationHistoryCarryOf && !body.qualificationRecovery && !body.qualificationScopeArchiveOf && !body.finalEditorialReplayJobId && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
+      if(body.sourceTimelineArchiveHash)sourcePolicy=await platform.snapshotPolicy(['parent','text','vision'])
+      const paid = kind !== 'confirm' && !thresholdQualification(body) && !body.qualificationHistoryCarryOf && !body.qualificationRecovery && !body.qualificationScopeArchiveOf && !body.finalEditorialReplayJobId && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.sourceTimelineArchiveHash && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
       const required = kind===SOURCE_PHOTO_JOB ? ['vision'] : kind==='workflow'&&body.sectionAgents ? (body.sectionResearchOnly?['text','vision']:['parent','text','vision']) : kind === 'page-image-design'||kind==='workflow'&&body.sitePlan?.some(point=>point.references?.length&&!point.observation) ? ['parent','vision'] : kind === 'research' ? ['parent', 'text', 'web'] : kind === 'report' ? reportModelRoles(reportSelection) : ['parent']
       // A zero-model qualification replay still verifies the same configured policy identity.
       const policy = paid||thresholdQualification(body)||body.qualificationHistoryCarryOf||body.qualificationRecovery||body.qualificationScopeArchiveOf ? await platform.snapshotPolicy(required) : sourcePolicy??null
@@ -2356,6 +2368,10 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               x.outlineVersion!==body.outlineVersion||x.inputFingerprint!==body.inputFingerprint||
               x.baseDraftId!==body.baseDraftId||Number(prior.revision)!==policy.revision)
               throw Object.assign(fail(409,'返修只能复用同一确认流程中未保存的原写稿。'),{code:'SOURCE_ONLY_EDITORIAL'})
+            if(body.sourceTimelineArchiveHash&&(current.owner_id!==req.user.id||body.allowStageDraft!==true||
+              prior.error!=='此版只使用同一项目已核验图片与原生数据图，不执行外部取图或生图。'||
+              !isDeepStrictEqual(prior.policy_snapshot,policy)))
+              throw fail(409,'仅可恢复当前项目因素材校验未保存的阶段写稿。')
             if(body.retainedChronologyRepairJobId){
               const attempts=await query(`SELECT j.id,COALESCE(j.owner_id,p.owner_id) AS owner_id,j.status,j.error,j.payload,j.policy_snapshot,
                 EXISTS(SELECT 1 FROM workflow_drafts d WHERE d.job_id=j.id) AS saved FROM jobs j JOIN projects p ON p.id=j.project_id
@@ -2594,6 +2610,13 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       repairSourceDraftJobId:idSchema,retainedChronologyRepairJobId:idSchema}).strict().parse(req.body)
     if(new Set([body.approvedSourceJobId,body.repairSourceDraftJobId,body.retainedChronologyRepairJobId]).size!==3)
       throw fail(409,'研究、原写稿与定点返修须为不同回执。')
+    return enqueue(req,'workflow',{...body,allowStageDraft:true,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
+  })
+  app.post('/api/projects/:id/workflow/source-only-timeline-replay',req=>{
+    requireAdmin(req)
+    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,repairSourceDraftJobId:idSchema,
+      sourceTimelineArchiveHash:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(req.body)
+    if(body.approvedSourceJobId===body.repairSourceDraftJobId)throw fail(409,'写稿和已审研究须分别绑定。')
     return enqueue(req,'workflow',{...body,allowStageDraft:true,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/source-only-media-recovery',req=>{
