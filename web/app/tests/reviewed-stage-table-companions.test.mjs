@@ -28,3 +28,8 @@ test('partitions created before measured QA keep their complete ordered table',(
  a.deepEqual(out[0].item.paragraphs,page.item.paragraphs)
  a.equal(fitReviewedStageTableCompanions([p,{...tail,tablePart:{...tail.tablePart,rowStart:2}}],fail(overflow),{},compile),null)
 })
+test('when the same table and its analysis overflow, separate both even when the analysis is only one line too tall',()=>{
+ const errors=[{...overflow,scrollHeight:135},{...overflow,slot:'table',clientHeight:486,scrollHeight:493}];
+ const out=fitReviewedStageTableCompanions([page],{code:'LAYOUT_PAGE_UNFIT',pageIssues:errors},{},compile);
+ a.ok(out);a.deepEqual(out[1].item.table,page.item.table);
+})

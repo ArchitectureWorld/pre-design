@@ -38,12 +38,13 @@ export function fitReviewedStageTableCompanions(pages,error,config,compile){
  if(error?.code!=='LAYOUT_PAGE_UNFIT'||!Array.isArray(error.pageIssues)||!error.pageIssues.length||
   error.pageIssues.length>8||!Array.isArray(pages)||typeof compile!=='function')return null
  const groups=new Map(),known=new Set(pages.map(p=>p.id));
+ const overflowingGrid=new Set(error.pageIssues.filter(i=>i.slot==='table').map(i=>i.pageId));
  if(known.size!==pages.length)return null
  for(const issue of error.pageIssues){
   if(!known.has(issue.pageId)||issue.code!=='overflow'||!['claim','table'].includes(issue.slot)||issue.slotId||issue.binding||
    ![issue.clientHeight,issue.scrollHeight,issue.clientWidth,issue.scrollWidth].every(Number.isFinite)||
    issue.clientHeight<=0||issue.clientWidth<=0||issue.scrollHeight<=issue.clientHeight+2||
-   issue.scrollWidth>issue.clientWidth+2||issue.slot==='claim'&&issue.scrollHeight<1.7*issue.clientHeight)return null
+   issue.scrollWidth>issue.clientWidth+2||issue.slot==='claim'&&issue.scrollHeight<1.7*issue.clientHeight&&!overflowingGrid.has(issue.pageId))return null
   const roles=groups.get(issue.pageId)??new Set()
   if(roles.has(issue.slot))return null
   roles.add(issue.slot);groups.set(issue.pageId,roles)
@@ -63,7 +64,24 @@ export function fitReviewedStageTableCompanions(pages,error,config,compile){
   let out
   try{out=compile([lead,grid],config)}catch{return null}
   if(out?.length!==2||out[0].id!==lead.id||out[1].id!==grid.id)return null
-  result.push(...out)
+  result.push(out[0],spaceTableCompanion(out[1]))
  }
  return result.map((page,index)=>({...page,number:index+1}))
+}
+
+
+// Give a separated data table the blank former claim/body area, not smaller typography.
+function spaceTableCompanion(page){
+ const l=page.nativeLayout,i=page.item;
+ if(i.paragraphs?.length||i.points?.length||i.textBlocks?.length||
+    !(l?.renderer==='pre-design-native-html-v1.0'&&l.layout?.kind==='table'||
+      l?.renderer==='pre-design-native-html-v2.0'&&l.platformStructuredDefault===true&&l.layout?.kind==='composition'))return page
+ const slots=l.layout.slots,title=slots?.[0],source=slots?.at(-1),table=slots?.find(s=>s.role==='table');
+ if(title?.role!=='title'||source?.role!=='source'||!table||!Array.isArray(slots)||slots.some(s=>!['title','claim','body','table','source'].includes(s.role)||s.binding||
+  !['x','y','w','h'].every(k=>Number.isFinite(s.rect?.[k]))||
+  Math.abs(s.rect.x-title.rect.x)>.001||Math.abs(s.rect.w-title.rect.w)>.001))return page;
+ const y=title.rect.y+title.rect.h+.025,end=source.rect.y-.018;
+ if(y>=table.rect.y||end-y<table.rect.h||end-y>.82)return page;
+ const area={...table,rect:{...table.rect,y,h:end-y}};
+ return {...page,nativeLayout:{...l,layout:{...l.layout,slots:[title,area,source]}}}
 }

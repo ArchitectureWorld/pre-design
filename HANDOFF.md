@@ -15,3 +15,5 @@ Validation: 73 focused regressions plus a read-only service-database proof for t
 ### Reviewed-stage dense page fitting
 
 Measured text overflow in a verified stage can allocate the existing native text bands or split an untouched section into adjacent leaves. Keeps each whole authored paragraph, bullet, table cell, evidence list, and logical section number. Ordinary previews, custom layouts, protected media, and anomalous widths are unchanged. Browser fit still must pass; on failure the prior preview remains current.
+
+Simultaneous measured table-and-claim overflow uses the same companion separation even for one-line text clipping. The now-empty text band on the data-only leaf is reclaimed without resizing the type or touching table rows.
