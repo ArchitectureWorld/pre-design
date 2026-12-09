@@ -643,3 +643,7 @@ An explicit administrator-only route may continue one unattempted registered dir
 ## Measured table continuation: preserve lead copy
 - Reuse the existing compact claim layout on the first part of a table split by the current browser-measured attempt. A default legacy layout can otherwise fall back to a short claim slot after partitioning. Existing layout bindings, externally provided partitions, and other protected content are not eligible.
 - Keep copy, evidence, row order and all cells. The same browser validation must pass before publishing. Three focused guard tests and a full saved synthetic draft verify that a seven-row comparison can become two readable pages (eight source slides become nine) without editing the draft. This does not claim a new case-study deliverable.
+
+## Client-facing title review
+- On newly generated report and slide titles, report editorial issues for two clear production-only patterns: a current drafting agenda framed as the questions the document will answer, or an internal test commission described as the slide’s topic.
+- Do not alter ordinary body or archive checks, project choices, legitimate tests, or concept disclaimers. Existing visuals remain unchanged. Focused validation: 68 tests passed; read-only comparison on a saved synthetic preview identified just the two affected slide titles, with body checks unchanged.

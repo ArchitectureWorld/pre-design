@@ -269,11 +269,11 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
   }
  }
  if(requireReport&&!revision)checkPublicHeading(parsed.reportTitle,'标题','报告标题',72)
- const checkPublicText=(statement,target,field)=>{
-  const issue=publicCopyIssue(statement,{strict:sectionPages})
+ const checkPublicText=(statement,target,field,heading=false)=>{
+  const issue=publicCopyIssue(statement,{strict:sectionPages,heading})
   if(issue)editorialFeedback.push({target,field,statement,...issue})
  }
- if(requireReport)checkPublicText(parsed.reportTitle,'标题','报告标题')
+ if(requireReport)checkPublicText(parsed.reportTitle,'标题','报告标题',true)
  const blocks=targets.map(target=>{
   const value=rows.get(target.id),noteTarget=targetsById.get(target.id)
   const pageIds=noteTarget?.itemIds,partial=!!(itemId||pageIds)
@@ -365,7 +365,7 @@ export function parseWorkflowResult(response,outline,blockId,{requireStructured=
     }
     if(requireReport)checkPublicHeading(item.title,id,'条标题',36)
     if(requireReport||sectionPages){
-     checkPublicText(item.title,id,'页标题')
+     checkPublicText(item.title,id,'页标题',true)
      for(const {statement,field} of itemPublicStatements(item))checkPublicText(statement,id,field)
     }
     const formalFocus=formalFocusPage(item,deepReport)

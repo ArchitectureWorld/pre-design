@@ -193,14 +193,19 @@ const requestIssue={
  direction:'把向用户提问、征询选择或索取资料的内容放入内部备注。公开页以项目事实和建议为主。',
 }
 
+// Reject an agenda label, not substantive questions or honest concept qualifiers.
+const draftingAgendaHeading=/^本(?:次|轮|阶段)(?:策划|设计|研究|汇报)(?:工作)?(?:要|需(?:要)?|拟)(?:回答|解决|讨论)的(?:[一二三四五六七八九十两几0-9]+(?:个|项|类)|主要|核心|重点)?(?:问题|议题|事项)$/u
+const testBriefHeading=/^(?:合成|模拟|演示)(?:测试|验收)(?:委托|任务|用例)(?:的)?(?:由来|背景|目的|要求)(?:[与和及、](?:业主|委托方|编制|编写|测试)?(?:要求|说明|目的))?$/u
 /** Findings from the editorial check are fed into the existing model revision. */
-export function publicCopyIssue(text,{strict=true,transition=false}={}){
+export function publicCopyIssue(text,{strict=true,transition=false,heading=false}={}){
  if(typeof text!=='string'||!text.trim())return null
  if(internalRequest.test(text)||!transition&&(strict?/[？?]/u.test(text):/[？?]\s*$/u.test(text)))return requestIssue
  if(inputRole.test(text))return inputRoleIssue
  if(producerOnly.test(text)||producerRationale.test(text))return producerOnlyIssue
  if(!strict)return null
- const matched=editorialRules.find(rule=>rule.patterns.some(pattern=>pattern.test(text.trim())))
+ const value=text.trim()
+ const outlineLabel=heading&&!transition&&(draftingAgendaHeading.test(value)||testBriefHeading.test(value))
+ const matched=editorialRules.find(rule=>outlineLabel&&rule.category==='汇报说明'||rule.patterns.some(pattern=>pattern.test(value)))
  return matched?{category:matched.category,direction:matched.direction}:null
 }
 
