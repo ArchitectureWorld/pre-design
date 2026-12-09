@@ -3,6 +3,8 @@ import test from 'node:test'
 import {readFile} from 'node:fs/promises'
 const source=await readFile(new URL('../src/preview-measured-claims.mjs',import.meta.url),'utf8')
 const stubs=`
+import {fitNativeTableClaimCapacity} from '${new URL('../src/preview-claim-capacity.mjs',import.meta.url).href}';
+import {fitMeasuredSplitLeadGap} from '${new URL('../src/preview-table-pagination.mjs',import.meta.url).href}';
 const fitMeasuredPreviewMatrix=async()=>null;
 const resolvePage=({page,measuredCompactTable})=>{
  if(!measuredCompactTable)throw Error('Expected existing compact resolver');
@@ -37,3 +39,4 @@ test('the compact fallback still refuses a page with explicitly bound layout',as
  const bound={...conf,manual:{p:{layoutId:'manual'}}}
  await assert.rejects(fitMixedSourcePreview([parent],overflow('table'),bound,undefined,verify,()=>[first,second]),/claim overflows/);
 });
+

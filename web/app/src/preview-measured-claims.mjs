@@ -1,3 +1,4 @@
+import {fitNativeTableClaimCapacity} from './preview-claim-capacity.mjs'
 import {fitMeasuredSplitLeadGap} from './preview-table-pagination.mjs'
 import {fitMeasuredPreviewMatrix} from './preview-table-matrix.mjs'
 import {resolvePage} from './layout-library/contract.mjs'
@@ -131,7 +132,7 @@ export async function fitMixedSourcePreview(initial,error,config,compile,verify,
    if(page){replacements.set(i.pageId,page);fitted.add(i.pageId);remeasure.add(i.pageId)}
   }
   for(const i of issues.filter(i=>i.slot==='claim'&&!splitIds.has(i.pageId))){
-   const page=measuredPreviewClaimFit(index.get(i.pageId),i,config)??measuredCompactClaimFit(index.get(i.pageId),i,config,splitLeads.has(i.pageId))??
+   const page=measuredPreviewClaimFit(index.get(i.pageId),i,config)??fitNativeTableClaimCapacity(index.get(i.pageId),i,config)??measuredCompactClaimFit(index.get(i.pageId),i,config,splitLeads.has(i.pageId))??
      (splitLeads.has(i.pageId)?fitMeasuredSplitLeadGap(index.get(i.pageId),i,config):
       (!index.get(i.pageId).tablePart?fitMeasuredSplitLeadGap(index.get(i.pageId),i,config,{allowUnpartitioned:true}):null));
    if(!page)throw error;
