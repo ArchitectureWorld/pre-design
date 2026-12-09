@@ -2100,10 +2100,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           if(sourceOnlyGapRepair&&body.consistencyRevision===true&&!scopedAnswerOnly)
             throw Object.assign(fail(409,'限定答句返修须绑定只有原资料、完整原审核及冻结版本。'),{code:'SECTION_RECOVERY_MISMATCH'})
           const continuedEmptyReview=source?.binding?.sourceOnly===true&&source.binding.variant==='empty-completed'&&prior?.researchEditorialScope===true
-          if(source?.closureSuccessor===true||continuedEmptyReview){
-            if(current.owner_id!==req.user.id||(!continuedEmptyReview&&body.continueUntouchedDependencies!==true)||body.sectionResearchOnly!==true||
+          const continuedEmptyAnswer=scopedAnswerOnly&&source?.authorizedReviewRevision?.emptyReviewAnswer===true
+          if(source?.closureSuccessor===true||continuedEmptyReview||continuedEmptyAnswer){
+            if(current.owner_id!==req.user.id||(!continuedEmptyReview&&!continuedEmptyAnswer&&body.continueUntouchedDependencies!==true)||body.sectionResearchOnly!==true||
                body.projectSourceOnly!==true||body.generatePresentation||body.publicResearch||body.automaticPublicResearch||
-               body.policyResearch||(body.publicEvidence??[]).length||(!continuedEmptyReview&&!source.closureFrontier)||
+               body.policyResearch||(body.publicEvidence??[]).length||(!continuedEmptyReview&&!continuedEmptyAnswer&&!source.closureFrontier)||
                !/^[a-f0-9]{64}$/u.test(prior.reportSkillHash??'')||prior.inputFingerprint!==body.inputFingerprint||
                prior.outlineInputHash!==outline.currentInputHash||prior.sectionContractHash!==sectionContractHash||
                Number(source.revision)!==(await platform.getPolicy()).revision)

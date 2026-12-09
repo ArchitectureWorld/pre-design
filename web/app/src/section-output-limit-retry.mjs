@@ -168,7 +168,7 @@ export function bindOutputReviewAmendment(row, scope) {
  return hits.length===1&&hits[0]===scope.targets[0]
 }
 
-export async function readOutputReviewAmendment(db, projectId, jobId, taskId, maxAttempts) {
+export async function readOutputReviewAmendment(db, projectId, jobId, taskId, maxAttempts, {sourceOnlyEmpty=false}={}) {
  const {rows}=await db.query(`
    SELECT j.id,j.payload,r.policy_revision AS revision,r.resume_from AS "parentId",
     j.payload#>'{sectionRecovery,outputLimitReview}' AS "outputGrant",
@@ -191,12 +191,30 @@ export async function readOutputReviewAmendment(db, projectId, jobId, taskId, ma
     AND v.receipt->>'turnOutcome'='completed' AND v.receipt->>'attemptId'=v.id::text AND v.receipt->>'sessionId'='section-review-'||v.id::text
     AND v.receipt->>'requestedPolicyRevision'=r.policy_revision::text AND v.receipt#>'{parent,requests,0}' IS NOT NULL AND v.receipt#>'{calls,0}' IS NOT NULL
     AND (SELECT count(*) FROM pd_section_agent_attempts x WHERE x.job_id=r.job_id)=1
-    AND NOT EXISTS(SELECT 1 FROM pd_section_agent_tasks x WHERE x.job_id=r.job_id AND x.task_id<>t.task_id AND x.state<>'approved')
- `,[projectId,jobId,taskId,maxAttempts])
+    AND (
+     (NOT $5::boolean AND NOT EXISTS(SELECT 1 FROM pd_section_agent_tasks x WHERE x.job_id=r.job_id AND x.task_id<>t.task_id AND x.state<>'approved'))
+     OR ($5::boolean AND j.payload->>'researchEditorialScope'='true' AND j.payload->>'projectSourceOnly'='true'
+      AND j.payload->>'sectionResearchOnly'='true' AND j.payload->>'policyResearch'='false'
+      AND NOT (j.payload ?| array['generatePresentation','publicResearch','automaticPublicResearch','publicEvidence','publishedReview'])
+      AND j.payload#>>'{sectionRecovery,outputLimitReview,variant}'='empty-completed'
+      AND j.payload#>>'{sectionRecovery,outputLimitReview,sourceOnly}'='true'
+      AND t.revision=0 AND a.finished_at<=v.started_at AND v.receipt#>>'{parent,status}'='recorded'
+      AND nullif(v.receipt#>>'{actualRoute,provider}','') IS NOT NULL AND nullif(v.receipt#>>'{actualRoute,model}','') IS NOT NULL
+      AND EXISTS(SELECT 1 FROM pd_section_agent_runs prev WHERE prev.job_id=prior.id AND prev.project_id=r.project_id
+       AND prev.continuation_id=r.job_id AND prev.owner_id=r.owner_id AND prev.outline_version=r.outline_version
+       AND prev.policy_revision=r.policy_revision AND prev.plan_hash=r.plan_hash AND prev.input_hash=r.input_hash)
+      AND NOT EXISTS(SELECT 1 FROM
+       (SELECT * FROM pd_section_agent_tasks WHERE job_id=r.job_id AND task_id<>t.task_id) current_peer
+       FULL JOIN (SELECT * FROM pd_section_agent_tasks WHERE job_id=prior.id AND task_id<>t.task_id) frozen_peer USING(task_id)
+       WHERE current_peer.state NOT IN ('approved','blocked') OR current_peer.task_id IS NULL OR frozen_peer.task_id IS NULL
+         OR (to_jsonb(current_peer)-'job_id') IS DISTINCT FROM (to_jsonb(frozen_peer)-'job_id'))
+     ))
+ `,[projectId,jobId,taskId,maxAttempts,sourceOnlyEmpty])
  if(rows.length!==1)return null
  const [row]=rows, grant=row.outputGrant
  if(!grant?.authorizedBy||grant.taskId!==row.taskId||grant.candidateId!==row.sourceCandidateId||
-    grant.candidateHash!==row.candidate?.candidateHash||grant.revision!==row.sourceRevision||grant.reviewCount!==1)return null
+    grant.candidateHash!==row.candidate?.candidateHash||grant.revision!==row.sourceRevision||grant.reviewCount!==1||
+    (sourceOnlyEmpty&&(grant.sourceOnly!==true||grant.variant!=='empty-completed'||grant.attemptId===row.reviewAttemptId)))return null
  const old=await readOutputLimitedReview(db,projectId,row.parentId,taskId,maxAttempts,jobId)
  if(!old||Object.keys(old.binding).some(k=>old.binding[k]!==grant[k]))return null
  return row

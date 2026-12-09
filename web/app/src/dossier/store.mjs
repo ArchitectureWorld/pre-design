@@ -1,3 +1,4 @@
+import {checkArchivedResearchLineage} from '../archived-research-lineage.mjs';
 import {proveArchiveCopyTaskInputs,proveArchiveCopySuccessor} from './archived-copy-task-inputs.mjs';
 import {copyEnvelopeReceipt} from '../recovered-copy-preview.mjs';
 import {proveResearchEditorialScope} from './research-editorial-scope.mjs';
@@ -334,7 +335,8 @@ async function currentFrozenWorkflow(c,p,sourceJobId,snapshot,inputs,allowResear
  if(inputHash(currentInputs)===archived.inputHash)return source
  if(allowResearchEditorialScope===true){
   const carried=archived.researchEditorialScope;
-  const exactInherited=carried?.researchJobId&&archived.recoveryOfJobId===carried.researchJobId;
+  const exactInherited=carried?.researchJobId&&(archived.recoveryOfJobId===carried.researchJobId||
+    await checkArchivedResearchLineage(c,p.id,sourceJobId,carried.researchJobId));
   const editorial=await proveResearchEditorialScope(c,p,exactInherited?carried.researchJobId:sourceJobId,snapshot,currentInputs)
   if(editorial&&(!carried||exactInherited&&digest(editorial.binding)===digest(carried))&&inputHash(editorial.projectedInputs)===archived.inputHash)
     return {...source,editorialScope:editorial.binding}
@@ -575,7 +577,9 @@ export async function createDossierStore(db){
     const allowResearchEditorialScope=job.payload.researchEditorialScope===true&&
        job.payload.projectSourceOnly===true&&job.payload.sectionResearchOnly===true&&!job.payload.generatePresentation&&
        (job.payload.continueUntouchedDependencies===true&&!!job.payload.sectionRecovery.closureFrontier||
-        job.payload.sectionRecovery.outputLimitReview?.sourceOnly===true&&job.payload.sectionRecovery.outputLimitReview?.variant==='empty-completed')
+        job.payload.sectionRecovery.outputLimitReview?.sourceOnly===true&&job.payload.sectionRecovery.outputLimitReview?.variant==='empty-completed'||
+        job.payload.sectionRecovery.authorizedReviewRevision?.emptyReviewAnswer===true&&
+        job.payload.sectionRecovery.authorizedReviewRevision?.answerSentences===true&&job.payload.consistencyRevision===true)
     const frozen=await store.assertLayoutSourceCurrent(p,sourceId,c,{allowResearchEditorialScope})
     const [prior]=await rows(c,'SELECT * FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,sourceId])
     if(!prior)return null // Both the original job and current project have no dossier.

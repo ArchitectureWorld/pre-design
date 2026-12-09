@@ -1,3 +1,6 @@
+import {isDeepStrictEqual} from 'node:util'
+import {bindReviewedAnswerSentences} from './answer-spans.mjs'
+
 // Only for the exact built-in independent-review grant, after frozen provenance
 // checks and before the existing, unchanged transactional section validator.
 const sha256=/^[0-9a-f]{64}$/u
@@ -38,6 +41,23 @@ export function allowsMixedFrozenSectionAmendment(prior,grant,currentContract){
 const frozenAnswerFrom='5f8ac5b09c398fbfa267ad0506f02a651e31995dbaffb6291b378ddb7e458172'
 const frozenAnswerTo='8430d409e67c9362251c28c63485583c03698afba56fb0838802e3eba40dab24'
 const answerContractCompatible=(from,to)=>from===to||from===frozenAnswerFrom&&to===frozenAnswerTo
+// A completed, uniquely cited answer-only defect can use the existing
+// sentence decoder. No general revision scope is inferred from free text.
+export function bindEmptyReviewAnswer(candidate,review){
+ if(candidate?.calculations?.length||review?.modelDecision!=='revise'||review.issueDetails?.length!==1||
+    review.issues?.length!==1||!isDeepStrictEqual(review.issues,review.modelIssues))return null
+ const bound=bindReviewedAnswerSentences(candidate,review)
+ if(bound?.spans?.length!==1||bound.evidenceIndexes.length<1||bound.evidenceIndexes.length>6)return null
+ const materials=[...new Set(bound.evidenceIndexes.map(i=>candidate.evidence[i].materialId))]
+ return materials.length===1&&uuid.test(materials[0])?materials:null
+}
+function emptyReviewGrant(prior,grant,currentContract){
+ const proof=prior?.sectionRecovery?.outputLimitReview
+ return prior?.researchEditorialScope===true&&prior.sectionContractHash===currentContract&&
+   prior.retryOutputLimitedReviewTask===grant.taskId&&proof?.sourceOnly===true&&proof.variant==='empty-completed'&&
+   proof.taskId===grant.taskId&&proof.candidateId===grant.sourceCandidateId&&proof.candidateHash===grant.sourceCandidateHash&&
+   proof.reviewCount===1&&grant.sourceReviewCount===2&&grant.sourceRevision===0&&grant.sourceResearchCount===1
+}
 export function allowsFrozenSourceAnswerAmendment(prior,grant,currentContract){
  return !!(prior?.projectSourceOnly===true&&prior.sectionResearchOnly===true&&!prior.generatePresentation&&
    !prior.publicResearch&&!prior.automaticPublicResearch&&prior.policyResearch===false&&
@@ -46,7 +66,7 @@ export function allowsFrozenSourceAnswerAmendment(prior,grant,currentContract){
    grant?.answerSentences===true&&grant.consistency===true&&grant.mode===undefined&&
    typeof grant.taskId==='string'&&grant.taskId.length>0&&uuid.test(grant.reviewAttemptId??'')&&
    uuid.test(grant.sourceCandidateId??'')&&sha256.test(grant.sourceCandidateHash??'')&&
-   Number.isSafeInteger(grant.sourceRevision)&&grant.sourceRevision>=0&&grant.sourceResearchCount===3&&
+   Number.isSafeInteger(grant.sourceRevision)&&grant.sourceRevision>=0&&(grant.emptyReviewAnswer===true?emptyReviewGrant(prior,grant,currentContract):grant.emptyReviewAnswer===undefined&&grant.sourceResearchCount===3)&&
    grant.allowAnswer===true&&Array.isArray(grant.targets)&&grant.targets.length===0&&
    !grant.allowOriginalRead&&!grant.allowAppendGaps&&!grant.gapTargets&&grant.answerLine===undefined&&grant.answerLines===undefined&&
    Array.isArray(grant.sourceMaterialIds)&&grant.sourceMaterialIds.length===1&&uuid.test(grant.sourceMaterialIds[0]??''))

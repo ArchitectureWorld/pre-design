@@ -1,4 +1,4 @@
-import {allowsMixedFrozenSectionAmendment} from './section-source-amendment.mjs'
+import {allowsMixedFrozenSectionAmendment,bindEmptyReviewAnswer} from './section-source-amendment.mjs'
 import {bindReviewedAnswerSentences} from './answer-spans.mjs'
 import {readInheritedNativeRevise} from './inherited-native-revise.mjs'
 import {readOutputReviewAmendment,bindOutputReviewAmendment,readOutputReviewConsistency} from './section-output-limit-retry.mjs'
@@ -412,6 +412,21 @@ async function exhaustedAutomaticReviewAmendment(db,projectId,jobId,taskId){
 
 // This source is deliberately absent from ordinary recovery targets and from automatic suggestions.
 export async function authorizedSectionReviewRevisionSource(db,projectId,jobId,taskId,consistency=false){
+ if(consistency){
+  const one=await readOutputReviewAmendment(db,projectId,jobId,taskId,maxSectionRoleAttempts,{sourceOnlyEmpty:true})
+  if(one){
+   const {candidateHash,...card}=one.candidate
+   const materials=bindEmptyReviewAnswer(one.candidate,one.review)
+   if(!materials||card.finding?.taskId!==taskId||digest(card)!==candidateHash)return null
+   let scope
+   try{scope=sectionReviewRevisionScope(one.candidate,one.review,true)}catch{return null}
+   if(!scope.allowAnswer||scope.targets?.length!==0||scope.gapTargets||scope.answerLine!==undefined||scope.answerLines||
+      scope.allowOriginalRead||scope.allowAppendGaps||!isDeepStrictEqual(scope.sourceMaterialIds,materials))return null
+   return {id:one.id,payload:one.payload,revision:one.revision,authorizedReviewRevision:{
+    taskId,reviewAttemptId:one.reviewAttemptId,sourceCandidateId:one.sourceCandidateId,sourceCandidateHash:candidateHash,
+    sourceRevision:one.sourceRevision,sourceResearchCount:1,sourceReviewCount:2,consistency:true,answerSentences:true,emptyReviewAnswer:true,...scope}}
+  }
+ }
  if(!consistency){
   const archive=await readArchivedIdentityRevision(db,projectId,jobId,taskId)??await readSavedConflictingRevision(db,projectId,jobId,taskId)??await readInheritedNativeRevise(db,projectId,jobId,taskId)
   if(archive)return archive

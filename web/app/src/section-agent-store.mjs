@@ -91,7 +91,7 @@ const runSchema = z.object({
   projectId: z.uuid(), jobId: z.uuid(), ownerId: nonempty, outlineVersion: z.number().int().nonnegative(),
   policyRevision: z.number().int().nonnegative(), inputHash: nonempty, resumeFromJobId: z.uuid().nullish(),sourceInputHash:z.string().regex(/^[a-f0-9]{64}$/).optional(),
   authorizedReviewRevision:z.union([z.object({mode:z.literal(ARCHIVED_IDENTITY_REVISION).optional(),taskId:nonempty,reviewAttemptId:z.uuid(),sourceCandidateId:z.uuid(),sourceCandidateHash:z.string().regex(/^[a-f0-9]{64}$/),
-    sourceRevision:z.number().int().nonnegative(),sourceResearchCount:z.number().int().min(1).optional(),sourceReviewCount:z.literal(2).optional(),consistency:z.literal(true).optional(),answerSentences:z.literal(true).optional(),allowOriginalRead:z.literal(true).optional(),
+    sourceRevision:z.number().int().nonnegative(),sourceResearchCount:z.number().int().min(1).optional(),sourceReviewCount:z.literal(2).optional(),consistency:z.literal(true).optional(),answerSentences:z.literal(true).optional(),emptyReviewAnswer:z.literal(true).optional(),allowOriginalRead:z.literal(true).optional(),
     targets:z.array(z.number().int().nonnegative()),allowAnswer:z.boolean(),answerLine:z.number().int().nonnegative().optional(),
     answerLines:z.array(z.number().int().nonnegative()).optional(),gapTargets:z.array(z.number().int().nonnegative()).optional(),
     sourceMaterialIds:z.array(nonempty).optional(),allowAppendGaps:z.literal(true).optional(),priorFailure:z.object({attemptId:z.uuid(),reason:nonempty}).strict().optional(),authorizedBy:nonempty}).strict(),
@@ -840,6 +840,7 @@ async function verifyAuthorizedRevision(c,run,task,attemptId,value,receipt,faile
   }else if(receipt.scope==='authorized-review-replay')throw mismatch()
   if(!grant||!trace||task.role!=='research'||task.task_id!==grant.taskId||task.review_id!==grant.reviewAttemptId||task.candidate_id!==grant.sourceCandidateId||
      task.revision!==grant.sourceRevision+1||task.research_count!==(grant.sourceResearchCount??MAX_ROLE_ATTEMPTS)+1||
+     (grant.emptyReviewAnswer===true&&task.review_count!==grant.sourceReviewCount)||
      native.scope!=='section-agent'||native.role!=='research'||native.outcome!=='completed'||native.attemptId!==nativeAttemptId||native.sessionId!=='section-research-'+nativeAttemptId||
      native.requestedPolicyRevision!==run.policy_revision||!native.actualRoute?.model||!native.actualRoute?.provider||!native.parent?.requests?.length||
      native.calculations?.length||native.webFetches?.length||trace.reviewAttemptId!==grant.reviewAttemptId||trace.sourceCandidateHash!==grant.sourceCandidateHash||
