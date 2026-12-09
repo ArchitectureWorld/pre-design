@@ -1,5 +1,6 @@
 import {proveArchiveCopyTaskInputs,proveArchiveCopySuccessor} from './archived-copy-task-inputs.mjs';
 import {copyEnvelopeReceipt} from '../recovered-copy-preview.mjs';
+import {omitRejectedCopyInstruction} from './failed-copy-dossier.mjs';
 /** PostgreSQL adapter. All new tables are additive. Sources remain in existing materials/jobs. */
 import {randomUUID} from 'node:crypto';
 import {proveScopedWriter,scopedWriterInstructionIds} from './scoped-writing-continuation.mjs';
@@ -67,6 +68,7 @@ export function dossierHistory(history){
  const archivedReports=new Set(),byId=new Map(history.map(job=>[job.id,job]))
  return history.filter(job=>{
   const payload=job.payload
+  if(omitRejectedCopyInstruction(job))return false;
   // An authorized recovery replays its original instruction. An already adopted input keeps its identity in older snapshots.
   if(payload?.sectionRecovery)return job.archived||!repeatsSectionInstruction(job,byId.get(payload.sectionRecovery.jobId))
   if(job.kind!=='workflow'||payload?.deepReport!==true||payload.blockId||!payload.outlineInputHash||typeof payload.text!=='string')return true
@@ -81,8 +83,21 @@ export async function readInputs(c,p,internalPreviews=previewAttestations){
  const materials=await rows(c,'SELECT id,filename,path,sha256,bytes,image,relative_path FROM materials WHERE project_id=$1 ORDER BY id',[p.id]);
  const interactions=await rows(c,'SELECT * FROM pd_dossier_interactions WHERE project_id=$1 ORDER BY created_at,id',[p.id]);
  const history=await rows(c,`SELECT j.id,j.kind,(j.payload - 'scopedResearch' #- '{sectionRecovery,previousScopes}') AS payload,j.created_at,j.status,
-  EXISTS(SELECT 1 FROM pd_dossier_sources s WHERE s.project_id=j.project_id AND s.source_id='job:'||CAST(j.id AS text)) AS archived
+  EXISTS(SELECT 1 FROM pd_dossier_sources s WHERE s.project_id=j.project_id AND s.source_id='job:'||CAST(j.id AS text)) AS archived,
+  j.error
   FROM jobs j WHERE project_id=$1 AND kind IN ('chat','outline','workflow') ORDER BY created_at,id`,[p.id]);
+ // Resolve the additional saved/archived state only for actual copy failures.
+ // Most dossier readers do not need these workflow-specific relations.
+ for(const job of history){
+  if(!omitRejectedCopyInstruction({...job,saved_draft:false,frozen:true}))continue;
+  const [meta]=await rows(c,`SELECT
+   EXISTS(SELECT 1 FROM workflow_drafts d WHERE d.project_id=$1 AND d.job_id=$2) AS saved_draft,
+   EXISTS(SELECT 1 FROM pd_dossier_tasks t WHERE t.project_id=$1 AND t.job_id=$2) AS frozen,
+   EXISTS(SELECT 1 FROM pd_dossier_versions v WHERE v.project_id=$1 AND
+    (v.payload->>'sources') LIKE '%"job:'||CAST($2 AS text)||'"%') AS adopted`,[p.id,job.id]);
+  if(meta?.adopted!==false)continue;
+  job.saved_draft=meta.saved_draft;job.frozen=meta.frozen;
+ }
  const notes=await rows(c,"SELECT id,text,anchor,status,created_at,reference FROM annotations WHERE project_id=$1 AND status <> 'deleted' ORDER BY created_at,id",[p.id]);
  const metadataText=JSON.stringify({name:project.name,...project.metadata},null,2);
  const sources=[source(`metadata:${p.id}`,'metadata','创建项目时的用户填写',metadataText,{intent:'statement'})];
