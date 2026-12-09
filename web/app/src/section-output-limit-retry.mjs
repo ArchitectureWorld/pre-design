@@ -8,14 +8,35 @@ export async function readOutputLimitedReview(db, projectId, jobId, taskId, maxA
     )
     SELECT j.id,j.payload,j.policy_snapshot AS "policySnapshot",r.policy_revision AS revision,
       jsonb_build_object('taskId',t.task_id,'attemptId',a.id,'candidateId',b.id,'candidateHash',b.result->>'candidateHash',
-        'reviewCount',t.review_count,'revision',t.revision) || CASE WHEN j.payload->>'projectSourceOnly'='true' AND j.payload->>'sectionResearchOnly'='true' THEN '{"sourceOnly":true}'::jsonb ELSE '{}'::jsonb END || CASE WHEN a.failure->>'code'='SECTION_MODEL_EMPTY_RESPONSE' THEN '{"variant":"empty-completed"}'::jsonb ELSE '{}'::jsonb END AS binding
+        'reviewCount',t.review_count,'revision',t.revision) || CASE WHEN j.payload->>'projectSourceOnly'='true' AND j.payload->>'sectionResearchOnly'='true' THEN '{"sourceOnly":true}'::jsonb ELSE '{}'::jsonb END || CASE WHEN a.failure->>'code'='SECTION_MODEL_EMPTY_RESPONSE' THEN '{"variant":"empty-completed"}'::jsonb ELSE '{}'::jsonb END || CASE WHEN r.status='blocked' THEN jsonb_build_object('publishedSingle',jsonb_build_object(
+        'taskId',t.task_id,'ownerId',r.owner_id,'draftId',visible.draft_id,'visualId',visible.id))
+        ELSE '{}'::jsonb END AS binding
     FROM pd_section_agent_runs r JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id
     JOIN pd_section_agent_tasks t ON t.job_id=r.job_id AND t.task_id=$3
     JOIN pd_section_agent_attempts b ON b.id=t.candidate_id AND b.task_id=t.task_id AND b.revision=t.revision
     JOIN pd_section_agent_runs br ON br.job_id=b.job_id AND br.project_id=r.project_id
     JOIN pd_section_agent_attempts a ON a.job_id=r.job_id AND a.task_id=t.task_id AND a.revision=t.revision
+    LEFT JOIN LATERAL (
+      SELECT v.id,v.draft_id,v.created_at FROM workflow_visuals v
+      WHERE r.status='blocked' AND v.project_id=r.project_id ORDER BY v.version DESC LIMIT 1
+    ) visible ON true
     WHERE r.project_id=$1 AND r.job_id=$2 AND r.continuation_id IS NOT DISTINCT FROM $5::uuid
-      AND r.status='partial' AND j.status='partial' AND j.kind='workflow'
+      AND j.kind='workflow' AND ((r.status='partial' AND j.status='partial') OR (
+        r.status='blocked' AND j.status='failed' AND j.payload->>'sectionAgents'='true'
+        AND j.payload->>'projectSourceOnly'='true' AND j.payload->>'sectionResearchOnly'='true'
+        AND j.payload->>'policyResearch'='false' AND t.research_count=2 AND t.review_count=2 AND t.revision=1
+        AND j.payload#>'{publishedReview,blockIds}'=jsonb_build_array(t.task_id)
+        AND j.payload#>>'{publishedReview,draftId}'=visible.draft_id::text
+        AND j.payload->>'baseDraftId'=visible.draft_id::text
+        AND j.payload#>>'{researchPlan,publicationReview,draftId}'=visible.draft_id::text
+        AND j.payload#>>'{researchPlan,publicationReview,round}'=j.request_id
+        AND j.payload->>'requestId'=j.request_id
+        AND visible.created_at<=j.created_at
+        AND EXISTS(SELECT 1 FROM workflow_drafts d WHERE d.id=visible.draft_id AND d.project_id=r.project_id
+          AND d.outline_version=r.outline_version AND d.input_hash=j.payload->>'outlineInputHash'
+          AND d.document#>>'{research,reviewStatus}'='approved')
+        AND NOT EXISTS(SELECT 1 FROM pd_section_agent_tasks x WHERE x.job_id=r.job_id AND x.task_id<>t.task_id)
+      ))
       AND (j.payload->>'generatePresentation'='true' OR (
         j.payload->>'projectSourceOnly'='true' AND j.payload->>'sectionResearchOnly'='true'
         AND NOT (j.payload ?| array['generatePresentation','publicResearch','automaticPublicResearch','publicEvidence'])
@@ -229,4 +250,21 @@ export function normalizeEchoedOriginalMetadata(raw, originals, decode) {
   materials.push(rest)
  }
  return changed?JSON.stringify({...body,materials}):raw
+}
+
+// Only trusted persisted selection may freeze the original round when preparing
+// a one-section retry. The enclosing queue still uses its new request ID.
+export function bindSinglePublishedRetryPreparation(prior, proof, request, ownerId) {
+ const selected=prior?.publishedReview, plan=prior?.researchPlan, task=proof?.taskId
+ if(!task||proof.ownerId!==ownerId||!ownerId||!proof.visualId||!proof.draftId||
+   !request||Object.hasOwn(request,'publishedReview')||request.retryOutputLimitedReviewTask!==task||
+   request.projectSourceOnly!==true||request.sectionResearchOnly!==true||
+   prior.sectionAgents!==true||prior.sectionResearchOnly!==true||prior.projectSourceOnly!==true||prior.policyResearch!==false||
+   ['generatePresentation','publicResearch','automaticPublicResearch','publicEvidence'].some(k=>Object.hasOwn(prior,k))||
+   !Array.isArray(selected?.blockIds)||selected.blockIds.length!==1||selected.blockIds[0]!==task||
+   selected.draftId!==proof.draftId||prior.baseDraftId!==proof.draftId||
+   plan?.publicationReview?.draftId!==proof.draftId||typeof prior.requestId!=='string'||!prior.requestId||
+   plan.publicationReview.round!==prior.requestId||!Array.isArray(plan.tasks)||plan.tasks.length!==1||
+   plan.tasks[0]?.id!==task||plan.tasks[0]?.publishedSection?.draftId!==proof.draftId)return null
+ return {...request,publishedReview:{draftId:proof.draftId,blockIds:[task]},requestId:prior.requestId}
 }

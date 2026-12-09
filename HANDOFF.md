@@ -656,3 +656,9 @@ An explicit administrator-only route may continue one unattempted registered dir
 - Flag clear claims that a permit, approval or filing is unnecessary, with exact candidate wording and bound local evidence. When the answer repeats one uniquely matched conclusion, use that conclusion's evidence; if ambiguous, do not invent a citation.
 - The reviewer still makes the decision. Comparable, effective evidence may support the claim. Do not suppress creative options merely because applicability or approvals are unknown; describe the non-operating alternative and keep the unanswered condition. No reinterpretation of already published documents.
 - Host regression: 32 tests passed. The previously missed line in a saved real candidate was surfaced in both the answer and proposal once, without modifying either.
+
+### 2026-12-09: Retry the independent review of one published section after an output limit
+
+Preserve the original selected-section plan, reader-visible fields, source fingerprint, approved base draft, visual version and policy. The new queue request has its own idempotency identity; it does not become the original selection round. Restrict the recovery to an exact signed two-research/two-review chain ending in a confirmed output limit, the same project owner, and the single retained revised candidate. Existing partial-run recovery is unchanged. This operation does not rerun research, publish a new deck or certify the proposal.
+
+Verification: exact frozen real selector, original plan and source fingerprints match; eight isolated PostgreSQL negative fixtures plus cross-project/section checks; prior partial eligibility unchanged. 41 existing focused tests passed, 24 environment-dependent tests skipped; PostgreSQL selector tests were run separately. Native model re-review and actual updated pages remain separate acceptance gates.

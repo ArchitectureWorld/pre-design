@@ -33,7 +33,7 @@ import {recoverCarriedSectionFormatting} from './archived-carry-revision.mjs'
 import {focusArchiveFailure,proveFocusArchive} from './archive-focus-proof.mjs'
 import {deriveSourceOnlyPreview} from './derived-source-preview.mjs'
 import {citationRepairMode} from './inline-citation-authority.mjs'
-import {readOutputLimitedReview} from './section-output-limit-retry.mjs'
+import {readOutputLimitedReview,bindSinglePublishedRetryPreparation} from './section-output-limit-retry.mjs'
 import {maxSectionRoleAttempts} from './section-research-lineage.mjs'
 import {provePublicEvidenceRetry} from './public-evidence-retry-source.mjs'
 import {readRestoredIndependentReview} from './restored-independent-review.mjs'
@@ -964,8 +964,9 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                   throw Object.assign(fail(409,'研究期间项目资料或确认章节已改变，请按当前版本继续。'),{code:'SECTION_BASE_CHANGED'})
                 }
                 if(job.payload.publishedReview){
-                  const [current]=await query('SELECT draft_id FROM workflow_visuals WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id])
-                  if(current?.draft_id!==job.payload.publishedReview.draftId)throw fail(409,'研究期间汇报换版，本次核查已停止。')
+                  const [current]=await query('SELECT id,draft_id FROM workflow_visuals WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id])
+                  const fixed=job.payload.sectionRecovery?.outputLimitReview?.publishedSingle
+                  if(current?.draft_id!==job.payload.publishedReview.draftId||(fixed&&current.id!==fixed.visualId))throw fail(409,'研究期间汇报换版，本次核查已停止。')
                 }
                 await dossierIntegration.store.assertJobCurrent(p,job.dossierTask)
               }
@@ -1867,6 +1868,13 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       }else if(kind==='workflow'){
         const outline=await outlines.current(current)
         if(outline.status!=='confirmed')throw Object.assign(fail(409,'请先确认最新章节流程，再生成本轮初稿。'),{code:'WORKFLOW_OUTLINE_REQUIRED'})
+        const outputLimitedSource=body.retryOutputLimitedReviewTask&&body.recoverSectionRunJobId?
+          await readOutputLimitedReview(db,p.id,body.recoverSectionRunJobId,body.retryOutputLimitedReviewTask,maxSectionRoleAttempts):null
+        const publishedRetryProof=outputLimitedSource?.binding?.publishedSingle
+        if(publishedRetryProof)requireAdmin(req)
+        const frozenPublishedRetry=publishedRetryProof&&bindSinglePublishedRetryPreparation(outputLimitedSource.payload,publishedRetryProof,body,req.user.id)
+        if(publishedRetryProof&&(!frozenPublishedRetry||current.owner_id!==req.user.id))
+          throw fail(409,'补审须由原项目所有者提交，并绑定冻结的唯一一节与已发布稿。')
         if(body.archivedCarry){
           requireAdmin(req)
           const source=await carriedArchiveSource(current,body.archivedCarry), orig=source.payload
@@ -1881,7 +1889,9 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           await readCarriedArchiveResponse(current,body.archivedCarry,source)
           body={...body,...prepared,blockId:orig.blockId,outlineVersion:orig.outlineVersion,...(focus?{itemId:orig.itemId,...(copy?{copyOnlyRevision:true}:{})}:{carryConfirmedOutline:true})}
           sourcePolicy=source.policy_snapshot
-        }else body={...body,...await workflows.prepare(current,outline,literalRecovery||scopedSourceRevision?{...body,recoverSectionRunJobId:(literalRecovery??scopedSourceRevision).grant.headJobId}:body),...(outline.planning?.source?{planningSource:outline.planning.source}:{})}
+        }else body={...body,...await workflows.prepare(current,outline,frozenPublishedRetry||
+          (literalRecovery||scopedSourceRevision?{...body,recoverSectionRunJobId:(literalRecovery??scopedSourceRevision).grant.headJobId}:body)),
+          ...(frozenPublishedRetry?{publishedReview:frozenPublishedRetry.publishedReview}:{}),...(outline.planning?.source?{planningSource:outline.planning.source}:{})}
         if(body.sectionAgents)body.sectionContractHash=sectionContractHash
         if(scopedSourceRevision){
           const {row,grant}=scopedSourceRevision,prior=row.payload
@@ -1950,7 +1960,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                 sectionReviewEcho(row.candidate,[],input.feedback??[],row.originalPayload.researchContinuationVersion))})):null
           if(body.repairGapConsistency&&!gapProjected)throw Object.assign(fail(409,'单节待核清单修正须有同一原生独立审核和唯一原候选。'),{code:'SECTION_RECOVERY_MISMATCH'})
           const source=body.conditionalOptionsTask?await (body.retryConditionalOptionsV2===true?readConditionalOptionsRetry:readConditionalOptionsSource)(db,p.id,body.recoverSectionRunJobId,body.conditionalOptionsTask):gapProjected?{...gapProjected,binding:undefined,authorizedReviewRevision:gapProjected.binding}:scopeFormat?{...scopeFormat,binding:undefined}:body.retryOutputLimitedReviewTask?
-            await readOutputLimitedReview(db,p.id,body.recoverSectionRunJobId,body.retryOutputLimitedReviewTask,maxSectionRoleAttempts):body.retryPublicEvidenceTask?
+            outputLimitedSource:body.retryPublicEvidenceTask?
             await provePublicEvidenceRetry(db,workers,p,body.recoverSectionRunJobId,body.retryPublicEvidenceTask):body.continueUntouchedDependencies?
             await sectionRecoverySource(db,p.id,body.recoverSectionRunJobId,{untouchedOnly:true}):body.repairInlineCitations?
             await frozenCitationAmendment(db,p.id,body.recoverSectionRunJobId,body.authorizeReviewRevision).then(frame=>frame&&(({id,payload,revision,policySnapshot,binding})=>({id,payload,revision,policySnapshot,authorizedReviewRevision:binding}))(frame)):body.reviewRestoredResearchTask?

@@ -1003,6 +1003,10 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       const grant=params.authorizedReviewRevision,stored=parent.payload?.sectionRecovery?.authorizedReviewRevision
       const archivedReview=parent.payload?.sectionRecovery?.archivedReviewEnvelope
       const outputLimit=parent.payload?.sectionRecovery?.outputLimitReview
+      if(outputLimit?.publishedSingle&&(outputLimit.authorizedBy!==ownerId||outputLimit.publishedSingle.ownerId!==ownerId||
+        outputLimit.publishedSingle.taskId!==outputLimit.taskId||parent.payload.publishedReview?.draftId!==outputLimit.publishedSingle.draftId||
+        !isDeepStrictEqual(parent.payload.publishedReview?.blockIds,[outputLimit.taskId])))
+        throw error('RESUME_MISMATCH','单节已发布稿补审的所有者或选节已变化。')
       const archiveIdentityReplay=parent.payload?.sectionRecovery?.archiveIdentityReplay
       const closureFrontier=parent.payload?.sectionRecovery?.closureFrontier
       const conditional=parent.payload?.sectionRecovery?.conditionalOptions
