@@ -580,6 +580,10 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     signal?.throwIfAborted()
    }
 
+   if(!job&&projectSourcePreview&&body.reviewedStagePreview===true){
+    if(typeof assertCurrent!=='function')throw workflowError('阶段预览缺少提交前的原资料复核。')
+    await assertCurrent(conn)
+   }
    const id=randomUUID(),version=(previous?.version??0)+1,createdAt=new Date().toISOString(),document={id,version,publicCopyVersion:PUBLIC_COPY_VERSION,projectName:draft.projectName,...(eligiblePreview?{reviewPreview:true}:{}),draftId:draft.id,draftVersion:draft.version,theme:source?.theme??VISUAL_THEME,pages,evidence:draft.evidence,...(draft.clientReport?.editorial?{editorial:{...draft.clientReport.editorial,title:draft.clientReport.title}}:{}),createdAt,sourceVisualId:source?.id??null,...(draft.generationMode==='one-pass'?{generationMode:draft.generationMode}:{})}
    const researchScope=workflowResearchScope(draft.research)
    if(researchScope)document.researchScope=researchScope

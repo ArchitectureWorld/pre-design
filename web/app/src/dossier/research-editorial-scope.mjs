@@ -4,7 +4,7 @@ const rows=async(c,sql,args)=>(await c.query(sql,args)).rows;
 const digest=s=>createHash('sha256').update(s).digest('hex');
 // The only candidate is the single, published, therefore inspectable exact
 // strict-copy rewrite of a draft based on this exact research lineage.
-export async function proveResearchEditorialScope(c,p,researchJobId,snapshot,inputs){
+export async function proveResearchEditorialScope(c,p,researchJobId,snapshot,inputs,verifiedStageDraft=null){
  if(!snapshot?.snapshotHash||!Array.isArray(snapshot.sources)||!Array.isArray(inputs?.sources))return null;
  const [visual]=await rows(c,`SELECT id,draft_id,document->>'reviewPreview' AS preview FROM workflow_visuals
   WHERE project_id=$1 ORDER BY version DESC LIMIT 1`,[p.id]);
@@ -17,7 +17,7 @@ export async function proveResearchEditorialScope(c,p,researchJobId,snapshot,inp
  const current=await one(visual.draft_id);
  if(current?.payload?.copyOnlyRevision!==true||current.document?.sourceOnlyResearchJobId!==researchJobId)return null;
  const [latest]=await rows(c,'SELECT id FROM workflow_drafts WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id]);
- if(latest?.id!==current.id)return null;
+ if(latest?.id!==current.id&&latest?.id!==verifiedStageDraft)return null;
  const prior=await one(current.document.sourceDraftId);
  if(prior?.document?.sourceOnlyResearchJobId!==researchJobId)return null;
  const [research]=await rows(c,'SELECT id,project_id AS "projectId",kind,status,payload FROM jobs WHERE project_id=$1 AND id=$2',[p.id,researchJobId]);

@@ -1,3 +1,4 @@
+import {checkedStagePreview} from './reviewed-stage-preview.mjs';
 import {bindReviewedStageInput,isFirstReviewedStageWriter} from './reviewed-stage-input.mjs';
 import {checkArchivedResearchLineage} from '../archived-research-lineage.mjs';
 import {proveArchiveCopyTaskInputs,proveArchiveCopySuccessor} from './archived-copy-task-inputs.mjs';
@@ -325,7 +326,7 @@ async function taskDossier(c,p,job){
  return {snapshot,inputs,discussionJobId,annotationIds,publishedImageSource,publishedWritingSource,archivedWritingSource,
   stale:!normalCurrent&&!archivedWritingSource}
 }
-async function currentFrozenWorkflow(c,p,sourceJobId,snapshot,inputs,allowResearchEditorialScope=false){
+async function currentFrozenWorkflow(c,p,sourceJobId,snapshot,inputs,allowResearchEditorialScope=false,verifiedStageDraft=null){
  const [source]=await rows(c,'SELECT id,payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,sourceJobId])
  if(!snapshot&&!source)return
  const archived=source?.payload
@@ -338,7 +339,7 @@ async function currentFrozenWorkflow(c,p,sourceJobId,snapshot,inputs,allowResear
   const carried=archived.researchEditorialScope;
   const exactInherited=carried?.researchJobId&&(archived.recoveryOfJobId===carried.researchJobId||
     await checkArchivedResearchLineage(c,p.id,sourceJobId,carried.researchJobId));
-  const editorial=await proveResearchEditorialScope(c,p,exactInherited?carried.researchJobId:sourceJobId,snapshot,currentInputs)
+  const editorial=await proveResearchEditorialScope(c,p,exactInherited?carried.researchJobId:sourceJobId,snapshot,currentInputs,verifiedStageDraft)
   if(editorial&&(!carried||exactInherited&&digest(editorial.binding)===digest(carried))&&inputHash(editorial.projectedInputs)===archived.inputHash)
     return {...source,editorialScope:editorial.binding}
  }
@@ -346,7 +347,7 @@ async function currentFrozenWorkflow(c,p,sourceJobId,snapshot,inputs,allowResear
 }
 // Opt-in first stage writing uses the exact latest independently reviewed
 // source-only head. Do not authorize any other unmerged dossier entries.
-async function reviewedStageContext(c,p,body,snapshot,inputs){
+async function reviewedStageContext(c,p,body,snapshot,inputs,verifiedStageDraft=null){
  if(!isFirstReviewedStageWriter(body))return null;
  const [headRun]=await rows(c,`SELECT r.job_id AS id FROM pd_section_agent_runs r JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id
   JOIN projects pr ON pr.id=r.project_id AND pr.owner_id=r.owner_id
@@ -363,10 +364,10 @@ async function reviewedStageContext(c,p,body,snapshot,inputs){
    AND EXISTS(SELECT 1 FROM pd_section_agent_tasks t WHERE t.job_id=r.job_id AND t.state='blocked')`,
   [p.id,body.approvedSourceJobId,body.outlineVersion,body.inputFingerprint,body.outlineInputHash]);
  if(!headRun)return null;
- const live=await currentFrozenWorkflow(c,p,headRun.id,snapshot,inputs,true);
+ const live=await currentFrozenWorkflow(c,p,headRun.id,snapshot,inputs,true,verifiedStageDraft);
  const binding=bindReviewedStageInput(body,live?.payload,live?.editorialScope);
  if(!binding)return null;
- const proof=await proveResearchEditorialScope(c,p,binding.scope.researchJobId,snapshot,inputs)
+ const proof=await proveResearchEditorialScope(c,p,binding.scope.researchJobId,snapshot,inputs,verifiedStageDraft)
  if(!proof||digest(proof.binding)!==digest(binding.scope)||inputFingerprint(proof.projectedInputs)!==snapshot.inputHash)
   return null;
  return {binding,projectedInputs:proof.projectedInputs};
@@ -603,6 +604,25 @@ export async function createDossierStore(db){
     return
    }
    return currentFrozenWorkflow(c,p,sourceJobId,snapshot,null,allowResearchEditorialScope)
+  },
+  async verifyReviewedStagePreview(p,draftId,c=db,{lock=false}={}){
+   if(lock)await lockDossier(c,p.id);
+   const [row]=await rows(c,`SELECT d.id,d.version,d.input_hash AS "inputHash",d.outline_version AS "outlineVersion",d.document,
+     d.project_id AS "projectId",j.id AS "jobId",j.status AS "jobStatus",j.payload,j.result,t.payload AS frozen,origin.version AS "baseVersion"
+    FROM workflow_drafts d JOIN jobs j ON j.id=d.job_id AND j.project_id=d.project_id AND j.kind='workflow'
+    JOIN pd_dossier_tasks t ON t.job_id=j.id AND t.project_id=d.project_id
+    JOIN workflow_drafts origin ON origin.id::text=j.payload->>'baseDraftId' AND origin.project_id=d.project_id
+    WHERE d.project_id=$1 AND d.id=$2 AND NOT EXISTS
+      (SELECT 1 FROM workflow_drafts newer WHERE newer.project_id=d.project_id AND newer.version>d.version)`,[p.id,draftId]);
+   const body=row?.payload;
+   requireThat(isFirstReviewedStageWriter(body),'TASK_STALE','未能核实当前阶段稿的原任务与资料。');
+   const tasks=await rows(c,`SELECT t.task_id AS "taskId",t.state FROM pd_section_agent_tasks t JOIN pd_section_agent_runs r ON r.job_id=t.job_id
+    WHERE r.job_id=$2 AND r.project_id=$1 ORDER BY t.position`,[p.id,body.approvedSourceJobId]);
+   requireThat(checkedStagePreview({projectId:p.id,draftId,row,tasks}),'TASK_STALE','阶段稿包含未审或与原研究不一致的内容，旧预览保留。');
+   const snapshot=await head(c,p.id),inputs=snapshot&&await readInputs(c,p);
+   const ctx=inputs&&await reviewedStageContext(c,p,body,snapshot,inputs,draftId);
+   requireThat(ctx&&digest(ctx.binding)===digest(body.reviewedStageInput),'TASK_STALE','阶段稿绑定的原始资料或刚发布的原预览已变化。');
+   return digest({draftId,writerId:row.jobId,document:row.document,binding:ctx.binding,tasks});
   },
   async verifyReviewedStageInput(p,body,c=db){
    const snapshot=await head(c,p.id),inputs=snapshot&&await readInputs(c,p);

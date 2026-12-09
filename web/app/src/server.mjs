@@ -3004,7 +3004,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     const archivedPhotoCompanion=z.object({sourceVisualId:idSchema,archiveVisualId:idSchema,
       sourcePageId:z.string().min(1).max(150),materialId:idSchema,layoutMode:z.literal('inline-spatial').optional(),evidencePhrase:z.string().regex(/^[\p{L}·]{4,18}$/u)}).strict()
     const wrappedChain=z.object({sourceVisualId:idSchema,pageId:z.string().min(1).max(150),bindingRevision:z.number().int().nonnegative(),expectedAssetHash:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
-    const body=base.extend({draftId:idSchema,wrappedChain:wrappedChain.optional(),balanceOriginalPhoto:balanceOriginalPhoto.optional(),archivedPhotoCompanion:archivedPhotoCompanion.optional(),photoReview:photoReview.optional(),pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional(),chronology:formalPair.extend({kind:z.literal('decision-roadmap').optional()}).optional(),copyRefresh:formalPair.extend({fitMeasuredClaim:z.literal(true).optional()}).optional(),qualifiedRefresh:formalPair.optional()}).strict().refine(value=>[value.balanceOriginalPhoto,value.archivedPhotoCompanion,value.photoReview,value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair,value.chronology,value.copyRefresh,value.qualifiedRefresh,value.wrappedChain].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
+    const body=base.extend({draftId:idSchema,reviewedStagePreview:z.literal(true).optional(),wrappedChain:wrappedChain.optional(),balanceOriginalPhoto:balanceOriginalPhoto.optional(),archivedPhotoCompanion:archivedPhotoCompanion.optional(),photoReview:photoReview.optional(),pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional(),chronology:formalPair.extend({kind:z.literal('decision-roadmap').optional()}).optional(),copyRefresh:formalPair.extend({fitMeasuredClaim:z.literal(true).optional()}).optional(),qualifiedRefresh:formalPair.optional()}).strict().refine(value=>[value.reviewedStagePreview,value.balanceOriginalPhoto,value.archivedPhotoCompanion,value.photoReview,value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair,value.chronology,value.copyRefresh,value.qualifiedRefresh,value.wrappedChain].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
     return serial(`enqueue:${p.id}`,async()=>{
       if((await query("SELECT id FROM jobs WHERE project_id=$1 AND status IN ('queued','running','cancelling') LIMIT 1",[p.id])).length)
         throw Object.assign(fail(409,'项目任务正在执行，请结束后预览。'),{code:'WORKFLOW_BUSY'})
@@ -3066,7 +3066,16 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const [archiveJob]=await query('SELECT id,project_id AS "projectId",kind,status,payload FROM jobs WHERE id=$1 AND project_id=$2',[draft.payload.archivedCarry.sourceJobId,p.id])
           derivedSource=deriveSourceOnlyPreview({projectId:p.id,current:draft,prior,base,archiveJob})
         }
-        if(derivedSource?.copyEnvelopeProof){
+        let assertPreviewCurrent
+        if(body.reviewedStagePreview){
+          requireAdmin(req)
+          if(fresh.owner_id!==req.user.id)throw fail(403,'仅项目所有者可生成限定阶段预览。')
+          const expected=await dossierIntegration.store.verifyReviewedStagePreview(fresh,body.draftId)
+          assertPreviewCurrent=async conn=>{
+            if(await dossierIntegration.store.verifyReviewedStagePreview(fresh,body.draftId,conn,{lock:true})!==expected)
+              throw fail(409,'排版期间原资料或阶段稿发生变化，旧预览保留。')
+          }
+        }else if(derivedSource?.copyEnvelopeProof){
           const {sourceJobId,draftId}=derivedSource.copyEnvelopeProof
           await dossierIntegration.store.assertLayoutSourceCurrent(fresh,sourceJobId,db,{copyEnvelope:true,copyEnvelopeHeadId:draftId})
         }else await dossierIntegration.store.assertLayoutSourceCurrent(fresh,derivedSource?.archiveJobId??draft.jobId)
@@ -3086,7 +3095,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const change=applyPhotoOnlyPreview(prepared.plan,receipt)
           return change?{change,bindingProof:prepared.plan.bindingProof}:null
         }:undefined
-        const result=await workflows.generateProjectSourcePreview(fresh,{...body,...(revisionSource?{baseVisualId:revisionSource.sourceVisualId}:{})},derivedSource,providePhoto)
+        const result=await workflows.generateProjectSourcePreview(fresh,{...body,...(revisionSource?{baseVisualId:revisionSource.sourceVisualId}:{})},derivedSource,providePhoto,assertPreviewCurrent)
         await event(p.id,{type:'workflow-visuals',draftId:body.draftId})
         return result
       })
