@@ -1,4 +1,5 @@
 import {isDeepStrictEqual as same} from 'node:util'
+import {isDraftingAgendaHeading} from './workflow-public-copy.mjs'
 const prose=new Set(['title','paragraphs','points'])
 const immutable=item=>Object.fromEntries(Object.entries(item).filter(([k])=>!prose.has(k)))
 export function preservesCopyOnlyPage(previous,updated,blockId,itemId){
@@ -15,7 +16,7 @@ export function preservesCopyOnlyPage(previous,updated,blockId,itemId){
 // A copy edit must preserve the association of number, unit, subject, time and
 // qualification. Treat entire quantitative claims as immutable, not just their
 // number tokens. Text outside those claims may still be edited normally.
-const quantity=/\p{Nd}|[零〇一二两三四五六七八九十百千万亿]+(?:亿?万元|亿元|元|人民币|美元|年|月|日|天|小时|分钟|公里|千米|米|平方|立方|吨|亩|公顷|人|户|个|倍|成|%|％)|百分之/u
+const quantity=/\p{Nd}|[零〇一二两三四五六七八九十百千万亿]+(?:亿?万元|亿元|元|人民币|美元|年|月|日|天|小时|分钟|公里|千米|米|平方|立方|吨|亩|公顷|人|户|个|项|种|类|处|座|套|倍|成|%|％)|百分之/u
 const joinedNumbers=/(\d),(?=\d{3}(?:\D|$))/gu
 const withinRange=/(\d)\s*[-–—~～至]\s*(?=\d)/gu
 const format=text=>text.normalize('NFKC')
@@ -40,7 +41,12 @@ const claims=text=>{
 }
 const sortedClaims=value=>value.flatMap(claims).sort()
 export function preservesCopyOnlyQuantities(before,after){
- return same(sortedClaims([before.title]),sortedClaims([after.title]))&&
+ const newTitleClaims=sortedClaims([after.title])
+ // Only a heading consisting entirely of the internal drafting agenda has
+ // a non-business count. Permit removing it, never adding a new count.
+ const sameTitleClaims=same(sortedClaims([before.title]),newTitleClaims)
+  ||isDraftingAgendaHeading(before.title)&&!newTitleClaims.length
+ return sameTitleClaims&&
   same(sortedClaims([...(before.paragraphs??[]),...(before.points??[])]),sortedClaims([...(after.paragraphs??[]),...(after.points??[])]))
 }
 

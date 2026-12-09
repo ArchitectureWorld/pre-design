@@ -647,3 +647,7 @@ An explicit administrator-only route may continue one unattempted registered dir
 ## Client-facing title review
 - On newly generated report and slide titles, report editorial issues for two clear production-only patterns: a current drafting agenda framed as the questions the document will answer, or an internal test commission described as the slide’s topic.
 - Do not alter ordinary body or archive checks, project choices, legitimate tests, or concept disclaimers. Existing visuals remain unchanged. Focused validation: 68 tests passed; read-only comparison on a saved synthetic preview identified just the two affected slide titles, with body checks unchanged.
+
+## Avoid treating draft agenda count as a project quantity
+- A copy-only title edit may remove the count in an entire recognized drafting-agenda title, such as a count of the questions a document will answer. The replacement must add no quantity. Real counts, qualifications, body claims, figures, table cells and evidence remain protected.
+- Explicit Chinese counts of items, types, locations, structures and sets retain the ordinary quantity safeguards. Verified against 97 regression tests and the previously rejected synthetic single-page archive. The archived check itself does not save or publish a report.

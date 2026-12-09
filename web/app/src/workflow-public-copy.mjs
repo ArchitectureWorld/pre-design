@@ -195,6 +195,7 @@ const requestIssue={
 
 // Reject an agenda label, not substantive questions or honest concept qualifiers.
 const draftingAgendaHeading=/^本(?:次|轮|阶段)(?:策划|设计|研究|汇报)(?:工作)?(?:要|需(?:要)?|拟)(?:回答|解决|讨论)的(?:[一二三四五六七八九十两几0-9]+(?:个|项|类)|主要|核心|重点)?(?:问题|议题|事项)$/u
+export const isDraftingAgendaHeading=value=>typeof value==='string'&&draftingAgendaHeading.test(value.trim())
 const testBriefHeading=/^(?:合成|模拟|演示)(?:测试|验收)(?:委托|任务|用例)(?:的)?(?:由来|背景|目的|要求)(?:[与和及、](?:业主|委托方|编制|编写|测试)?(?:要求|说明|目的))?$/u
 /** Findings from the editorial check are fed into the existing model revision. */
 export function publicCopyIssue(text,{strict=true,transition=false,heading=false}={}){
@@ -204,7 +205,7 @@ export function publicCopyIssue(text,{strict=true,transition=false,heading=false
  if(producerOnly.test(text)||producerRationale.test(text))return producerOnlyIssue
  if(!strict)return null
  const value=text.trim()
- const outlineLabel=heading&&!transition&&(draftingAgendaHeading.test(value)||testBriefHeading.test(value))
+ const outlineLabel=heading&&!transition&&(isDraftingAgendaHeading(value)||testBriefHeading.test(value))
  const matched=editorialRules.find(rule=>outlineLabel&&rule.category==='汇报说明'||rule.patterns.some(pattern=>pattern.test(value)))
  return matched?{category:matched.category,direction:matched.direction}:null
 }
