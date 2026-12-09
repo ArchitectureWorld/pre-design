@@ -674,3 +674,9 @@ Verification: 57 focused tests passed, 1 environment-dependent skipped. Checked 
 The first exact zero-model restore reached normal save but lost the original source-only case scope. Consequently it treated the unchanged inventory-method section as a named-case report. Restore the source-only mode only for this archive flow if the persisted successful base writer and its draft prove the same original source, with no web reads. Reapply the same case gate under that verified mode. A separate request may retry once only for the preceding exact classification rejection, same archived hash, failed terminal state, and no saved draft. No formal approval or publish operation is added.
 
 59 focused tests passed, 1 environment-dependent skipped. Read-only actual proof: original audited source-only classification emits no case issues; applying ordinary scope produced the unrelated chapter 05 classification error. The previous failed zero-model attempt has no draft and exact scope/response match.
+
+### 2026-12-09: Guard false missing-reference diagnoses in independent review
+
+Reclassify a wholly negative review as a technical conflict only when each stated missing index exists in the exact sent packet and the normalized evidence, with uniquely anchored original wording and the same candidate and source identity. The distinction is between whether a citation exists and whether it supports the text; this never grants approval, removes content, or silently retries paid calls. Mixed defects, conditional allegations, wrong citations and ambiguous references stay with the ordinary review.
+
+Read-only acceptance against a completed native review archive: both negative findings named missing reference 30, and the exact 31-entry packet had the matching original quotation at index 30. Removing that packet entry disables the guard. Existing review decisions and the prior visual stay unchanged.

@@ -16,6 +16,7 @@ import {projectConditionalCitation} from './conditional-reviewed-citation.mjs'
 import {conditionalOptionsCardIsScoped,conditionalOptionsInstruction,conditionalOptionsResearchPrompt} from './conditional-option-frontier.mjs'
 import {directoryFollowupKind} from './directory-gap-followup-proof.mjs'
 import {clarifyDirectoryGap,literalWhitespaceReviewConflict} from './section-review-literal-check.mjs'
+import {presentReferenceReviewConflict} from './section-review-reference-presence.mjs'
 import {omitUnsupportedDeferredExample} from './scope-aside.mjs'
 import {gapEvidenceLabels,gapReferentKind} from './gap-referent-recovery-source.mjs'
 import {omitUnboundGapReferent} from './gap-referent-projection.mjs'
@@ -2161,8 +2162,15 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
    attemptSignal.throwIfAborted()
    await stillCurrent()
    if(role==='review'&&called&&result&&isOriginalMaterialsLane(job.payload)){
-    const conflict=literalWhitespaceReviewConflict(claim.candidate,accepted,sectionReviewEvidence(claim.candidate,claim.dependencies))
+    const reviewEvidence=sectionReviewEvidence(claim.candidate,claim.dependencies)
+    const conflict=literalWhitespaceReviewConflict(claim.candidate,accepted,reviewEvidence)
     if(conflict)throw failure('审核所称错误没有出现在指定字段，候选与已绑定原文的词间分隔一致；该审核不能用于返修或批准。',conflict.code)
+    // Use the actual sent packet rather than reconstructing what the model could see.
+    let sentReview
+    try{if(typeof prompt==='string')sentReview=promptData(prompt)}catch{}
+    const referenceConflict=presentReferenceReviewConflict(claim.candidate,accepted,reviewEvidence,sentReview)
+    if(referenceConflict)
+     throw failure('审核称引文编号不存在，但实发任务与候选均含该编号。此回执需要重新核证，不作为返修或批准依据。',referenceConflict.code)
    }
    if(role==='review')await store.saveReview(job.id,attemptId,accepted,execution,{canReplayReview:typeof workers.replaySectionAttempt==='function'})
    else await store.saveResearch(job.id,attemptId,accepted,execution)
