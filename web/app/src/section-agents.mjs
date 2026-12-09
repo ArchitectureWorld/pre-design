@@ -1,3 +1,4 @@
+import {compactSectionResearch} from './compact-section-research.mjs'
 import {thresholdRoleHints} from './threshold-role-hints.mjs'
 import {evidenceBoundaryHints} from './evidence-boundary.mjs'
 import {scopeRoleHints} from './scope-role-hints.mjs'
@@ -2095,6 +2096,11 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
      originalResponseHash:scoped.originalResponseHash,promptHash:digest(scopedPrompt),responseHash:digest(result.response)}}
    }else{
     prompt=ordinarySectionOutputProtocol(prompt,role,!!scoped,job.payload.projectSourceOnly===true&&job.payload.sectionResearchOnly===true&&!claim.outputLimitReview&&!claim.verifiedQuoteReview&&!job.payload.sectionRecovery?.authorizedReviewRevision)
+    if(claim.compactOutputResearch){
+      if(claim.compactOutputResearch.taskId!==claim.taskId||!isOriginalMaterialsLane(job.payload))
+        throw failure('精简重试只能使用同一节的冻结项目资料。','SECTION_RESEARCH_REPLAY_SOURCE')
+      prompt=role==='research'?compactSectionResearch(prompt):compactOutputLimitedReview(prompt)
+    }
     const restart=job.payload.sectionRecovery?.stoppedReview
     if(restart){
       if(role!=='review'||restart.taskId!==claim.spec.id||restart.candidateHash!==claim.candidate?.candidateHash)
@@ -2147,8 +2153,8 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
     const scopedPaths=conditional&&role==='research'?materials.filter(file=>conditional.materialIds.includes(file.sourceId)).map(file=>file.path):undefined
     if(scopedPaths&&scopedPaths.length!==conditional.materialIds.length)
       throw failure('条件设想所用的原件范围发生变化。','SECTION_BASE_CHANGED')
-    result=await invoke(prompt,answerReview||conditional?false:allowWebRead,role==='research'&&!conditional?calculationContext(claim.spec,materials,context.baseEvidence):null,
-      conditional?role==='research':!claim.outputLimitReview&&!answerReview,scopedPaths)
+    result=await invoke(prompt,answerReview||conditional||claim.compactOutputResearch?false:allowWebRead,role==='research'&&!conditional?calculationContext(claim.spec,materials,context.baseEvidence):null,
+      conditional?role==='research':!claim.outputLimitReview&&!answerReview&&(!claim.compactOutputResearch||role==='research'),scopedPaths)
      if(claim.gapContinuation)execution={...execution,gapContinuation:claim.gapContinuation}
     accepted=role==='review'?sectionReview(result.response,claim.spec,claim.candidate,sectionReviewEvidence(claim.candidate,claim.dependencies),sectionReviewEcho(claim.candidate,claim.dependencies,claim.feedback,job.payload.researchContinuationVersion)):candidate(scoped?JSON.stringify(checkedScopeFinding(decodeSectionResearchResponse(result.response),scoped)):result.response,result,execution.calculations)
    }
