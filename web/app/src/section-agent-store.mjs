@@ -1,3 +1,4 @@
+import {readInheritedOutputReview} from './inherited-output-review-source.mjs'
 import {verifiedFallbackTransport} from './native-transport.mjs'
 import {readScopedRevisionSource,openScopedRevisionCandidate,assertScopedRevisionReview} from './scoped-revision-checkpoint.mjs'
 import {configuredVisionTransport} from './configured-review-transport.mjs'
@@ -553,7 +554,8 @@ async function lockedRestoredIndependentReview(c,projectId,from,grant,continuati
 
 async function lockedOutputLimitReview(c, projectId, jobId, grant, continuationId=null){
  const {authorizedBy,...binding}=grant
- const source=await readOutputLimitedReview(c,projectId,jobId,binding.taskId,MAX_ROLE_ATTEMPTS,continuationId)
+ const read=binding.originJobId?readInheritedOutputReview:readOutputLimitedReview
+ const source=await read(c,projectId,jobId,binding.taskId,MAX_ROLE_ATTEMPTS,continuationId)
  return typeof authorizedBy==='string'&&authorizedBy.length&&source&&isDeepStrictEqual(binding,source.binding)
 }
 

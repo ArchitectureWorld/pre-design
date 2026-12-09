@@ -1,3 +1,4 @@
+import {readInheritedOutputReview} from './inherited-output-review-source.mjs'
 import {historicalQualification,spatialQualification,thresholdQualification,qualificationPreflightEligible,isZeroCallSourceHandoffFailure,isSpatialArchiveSurfaceFailure} from './scope-handoff-pin.mjs'
 import {archivedLayoutDefault,missingRestoredPageLayoutError} from './archived-layout-default.mjs'
 import {restoredSectionPrompt} from './restored-section-prompt.mjs'
@@ -1980,7 +1981,9 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         const outline=await outlines.current(current)
         if(outline.status!=='confirmed')throw Object.assign(fail(409,'请先确认最新章节流程，再生成本轮初稿。'),{code:'WORKFLOW_OUTLINE_REQUIRED'})
         const outputLimitedSource=body.retryOutputLimitedReviewTask&&body.recoverSectionRunJobId?
-          await readOutputLimitedReview(db,p.id,body.recoverSectionRunJobId,body.retryOutputLimitedReviewTask,maxSectionRoleAttempts):null
+          (await readOutputLimitedReview(db,p.id,body.recoverSectionRunJobId,body.retryOutputLimitedReviewTask,maxSectionRoleAttempts)??
+           (body.projectSourceOnly===true&&body.sectionResearchOnly===true&&!body.generatePresentation?
+             await readInheritedOutputReview(db,p.id,body.recoverSectionRunJobId,body.retryOutputLimitedReviewTask,maxSectionRoleAttempts):null)):null
         const publishedRetryProof=outputLimitedSource?.binding?.publishedSingle
         if(publishedRetryProof)requireAdmin(req)
         const frozenPublishedRetry=publishedRetryProof&&bindSinglePublishedRetryPreparation(outputLimitedSource.payload,publishedRetryProof,body,req.user.id)
@@ -2099,7 +2102,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const scopedAnswerOnly=sourceOnlyGapRepair&&(exactGapRepair||body.consistencyRevision===true&&allowsFrozenSourceAnswerAmendment(prior,source?.authorizedReviewRevision,sectionContractHash))
           if(sourceOnlyGapRepair&&body.consistencyRevision===true&&!scopedAnswerOnly)
             throw Object.assign(fail(409,'限定答句返修须绑定只有原资料、完整原审核及冻结版本。'),{code:'SECTION_RECOVERY_MISMATCH'})
-          const continuedEmptyReview=source?.binding?.sourceOnly===true&&source.binding.variant==='empty-completed'&&prior?.researchEditorialScope===true
+          const continuedEmptyReview=source?.binding?.sourceOnly===true&&
+           (source.binding.variant==='empty-completed'||typeof source.binding.originJobId==='string')&&prior?.researchEditorialScope===true
           const continuedEmptyAnswer=scopedAnswerOnly&&source?.authorizedReviewRevision?.emptyReviewAnswer===true
           if(source?.closureSuccessor===true||continuedEmptyReview||continuedEmptyAnswer){
             if(current.owner_id!==req.user.id||(!continuedEmptyReview&&!continuedEmptyAnswer&&body.continueUntouchedDependencies!==true)||body.sectionResearchOnly!==true||

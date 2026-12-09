@@ -656,7 +656,8 @@ export async function createDossierStore(db){
     const allowResearchEditorialScope=job.payload.researchEditorialScope===true&&
        job.payload.projectSourceOnly===true&&job.payload.sectionResearchOnly===true&&!job.payload.generatePresentation&&
        (job.payload.continueUntouchedDependencies===true&&!!job.payload.sectionRecovery.closureFrontier||
-        job.payload.sectionRecovery.outputLimitReview?.sourceOnly===true&&job.payload.sectionRecovery.outputLimitReview?.variant==='empty-completed'||
+        job.payload.sectionRecovery.outputLimitReview?.sourceOnly===true&&
+        (job.payload.sectionRecovery.outputLimitReview?.variant==='empty-completed'||typeof job.payload.sectionRecovery.outputLimitReview?.originJobId==='string')||
         job.payload.sectionRecovery.authorizedReviewRevision?.emptyReviewAnswer===true&&
         job.payload.sectionRecovery.authorizedReviewRevision?.answerSentences===true&&job.payload.consistencyRevision===true)
     const frozen=await store.assertLayoutSourceCurrent(p,sourceId,c,{allowResearchEditorialScope})
