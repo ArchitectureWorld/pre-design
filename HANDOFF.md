@@ -680,3 +680,9 @@ The first exact zero-model restore reached normal save but lost the original sou
 Reclassify a wholly negative review as a technical conflict only when each stated missing index exists in the exact sent packet and the normalized evidence, with uniquely anchored original wording and the same candidate and source identity. The distinction is between whether a citation exists and whether it supports the text; this never grants approval, removes content, or silently retries paid calls. Mixed defects, conditional allegations, wrong citations and ambiguous references stay with the ordinary review.
 
 Read-only acceptance against a completed native review archive: both negative findings named missing reference 30, and the exact 31-entry packet had the matching original quotation at index 30. Removing that packet entry disables the guard. Existing review decisions and the prior visual stay unchanged.
+
+### 2026-12-09: Recover an archived single-page headline correction without rerunning the writer
+
+Owner/admin recovery is limited to a known native copy-only rejection on the unchanged published source. Verify the exact saved reply hash, original assigned page, approved research, frozen dossier and no web reads. The original title must be a production agenda; the new title must pass reader-facing wording, quantity/qualification, and complete non-title content checks. Run the ordinary current writing checks before saving. The action only saves a draft and never approves or publishes it.
+
+55 focused tests passed. A read-only native archive check proved that the prior synthetic scenario's page has one changed title and that this previously rejected response now clears the current checks. Original PDF/visual is an independent preserved artifact.

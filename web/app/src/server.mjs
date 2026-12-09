@@ -25,6 +25,7 @@ import {renderDraftGraphs} from './workflow-draft-graph-render.mjs'
 import {DRAFT_GRAPH_ARCHIVE_RECEIPT_SQL,frozenDraftGraphJob} from './workflow-draft-graph-receipt.mjs'
 import {createLogicGraphic} from './workflow-visual-vector.mjs'
 import {recoverBareTableRows} from './workflow-table-envelope.mjs'
+import {proveArchivedAgendaTitle} from './archive-agenda-title.mjs'
 import {canRecoverTableAfterScopeFix} from './workflow-table-archive-scope.mjs'
 import {registerRelationReviewRoute} from './workflow-relation-review-route.mjs'
 import {buildLogicRelationPreview} from './workflow-visual-relation-preview.mjs'
@@ -717,13 +718,13 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     review:'review',
   }
   async function carriedArchiveSource(p,selector,c=db){
-    const copy=selector.mode==='copy-only-envelope',focus=selector.mode==='formal-focus'||copy, table=selector.mode==='table-rows-envelope'
+    const copy=selector.mode==='copy-only-envelope',title=selector.mode==='agenda-title-envelope',focus=selector.mode==='formal-focus'||copy||title, table=selector.mode==='table-rows-envelope'
     const [old]=await query(`SELECT j.id,j.payload,j.policy_snapshot,base.document base_draft
       FROM jobs j JOIN workflow_drafts base ON base.project_id=j.project_id AND base.id::text=j.payload->>'baseDraftId'
       WHERE j.project_id=$1 AND j.id=$2 AND j.kind='workflow' AND j.status='failed'
        AND j.error=$3
        AND NOT EXISTS(SELECT 1 FROM workflow_drafts d WHERE d.project_id=j.project_id AND d.job_id=j.id)
-       AND (NOT $4::boolean OR base.version=(SELECT max(current.version) FROM workflow_drafts current WHERE current.project_id=j.project_id))`,[p.id,selector.sourceJobId,focus&&!copy?focusArchiveFailure:'模型未返回有效的阶段稿结构；原稿保留，请重试。',focus||table],c)
+       AND (NOT $4::boolean OR base.version=(SELECT max(current.version) FROM workflow_drafts current WHERE current.project_id=j.project_id))`,[p.id,selector.sourceJobId,title?'正文校订改变了原有表格、图件、版式、来源、数值或备注；本轮不保存。':focus&&!copy?focusArchiveFailure:'模型未返回有效的阶段稿结构；原稿保留，请重试。',focus||table],c)
     const x=old?.payload
     if(table){
       if(!x?.blockId||!x.baseDraftId||x.sectionPages!==true||x.deepReport!==true||
@@ -741,7 +742,12 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     if(!x||(focus?(!x.itemId||!x.deepReport||!x.sectionPages||x.carryConfirmedOutline||x.noteTargets||x.imageEdits||x.allowAssumptions||x.policyResearch||x.approvedSourceJobId):(!x.carryConfirmedOutline||!x.carryOutlineEvidence||x.itemId))||!x.blockId||!x.baseDraftId||x.sectionAgents||
       x.researchMatrix||x.publicResearch||x.generatePresentation||x.archivedCarry||typeof x.text!=='string'||!x.text.trim())
       throw Object.assign(fail(409,'未找到可无损恢复的原节修订。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
-    if(copy&&x.copyOnlyRevision!==true)throw fail(409,'原回执不是仅正文校订。')
+    if((copy||title)&&x.copyOnlyRevision!==true)throw fail(409,'原回执不是仅正文校订。')
+    if(title){
+      const [visual]=await query('SELECT draft_id FROM workflow_visuals WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id],c)
+      if(visual?.draft_id!==x.baseDraftId||old.base_draft.research?.reviewStatus!=='approved')
+        throw Object.assign(fail(409,'原页及已审依据已变化，未恢复原标题。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
+    }
     await dossierIntegration.store.assertLayoutSourceCurrent(p,old.id,c,{copyEnvelope:copy})
     return old
   }
@@ -756,6 +762,12 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         blockId:old.payload.blockId,itemIds:(block?.items??[]).map(item=>item.id)})
       if(!repaired)throw Object.assign(fail(409,'原回执无法无损恢复整张表格，已保留现有稿件。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
       return repaired
+    }
+    if(selector.mode==='agenda-title-envelope'){
+      const recovered=proveArchivedAgendaTitle({response:archived.response,expectedHash:selector.responseHash,webReads:archived.webReads,
+        source:old.base_draft,blockId:old.payload.blockId,itemId:old.payload.itemId})
+      if(!recovered)throw Object.assign(fail(409,'归档校订未能逐字段证明只改一页标题。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
+      return recovered
     }
     if(selector.mode==='copy-only-envelope')return extractCopyOnlyEnvelope({response:archived.response,expectedHash:selector.responseHash,blockId:old.payload.blockId,itemId:old.payload.itemId})
     if(selector.mode==='formal-focus')return proveFocusArchive({readResult:archived,expectedHash:selector.responseHash,originalBlock:block,blockId:old.payload.blockId,itemId:old.payload.itemId})
@@ -837,14 +849,14 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         }
         if(job.kind==='workflow'&&job.payload.archivedCarry){
           const selector=job.payload.archivedCarry,old=await carriedArchiveSource(p,selector)
-          const copy=selector.mode==='copy-only-envelope',table=selector.mode==='table-rows-envelope'
+          const copy=selector.mode==='copy-only-envelope',table=selector.mode==='table-rows-envelope',title=selector.mode==='agenda-title-envelope'
           revision(p,job.payload.baseRevision)
           if(old.payload.inputFingerprint!==job.payload.inputFingerprint||
              !isDeepStrictEqual(old.payload.carryOutlineEvidence,job.payload.carryOutlineEvidence)||
-             (copy||table||selector.mode==='formal-focus')&&(job.payload.itemId!==old.payload.itemId||job.payload.blockId!==old.payload.blockId||job.payload.baseDraftId!==old.payload.baseDraftId))
+             (copy||table||title||selector.mode==='formal-focus')&&(job.payload.itemId!==old.payload.itemId||job.payload.blockId!==old.payload.blockId||job.payload.baseDraftId!==old.payload.baseDraftId))
             throw Object.assign(fail(409,'原节修订或当前大纲已变化。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
           const receipt=await readCarriedArchiveResponse(p,selector,old,controller.signal)
-          const response=copy||table?receipt.response:receipt
+          const response=copy||table||title?receipt.response:receipt
           await event(p.id,{type:'task-running',id:job.id})
           activity.report({stage:'finalizing'})
           await activity.close()
@@ -852,14 +864,14 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             controller.signal.throwIfAborted()
             await dossierIntegration.store.assertLayoutSourceCurrent(p,old.id,db,{copyEnvelope:copy})
             const outline=await outlines.current(p)
-            if(copy||table||selector.mode==='formal-focus'){
+            if(copy||table||title||selector.mode==='formal-focus'){
               if(outline.status!=='confirmed'||workflowFingerprint(outline)!==old.payload.inputFingerprint||
                  (await workflows.checkWriting(p,outline,job,response,[],{signal:controller.signal}))?.length)
                 throw Object.assign(fail(409,'回读样页仍未达到普通写稿检查。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
             }
             const saved=await workflows.save(p,outline,job,response,[])
             const delivery=workflowDeliveryResult(saved)
-            const result={...delivery,response:delivery.status==='partial'?delivery.response:'已无损承接原节修订，当前稿仍待审阅。',workflowDraftId:saved.id,workflowVersion:saved.version,archivedCarrySourceJobId:old.id,archiveResponseHash:selector.responseHash,modelCalls:0,...(copy?{archiveEditorialEdits:receipt.edits}:{}),...(table?{archiveTableShapeRepairs:receipt.repairedTables}:{})}
+            const result={...delivery,response:delivery.status==='partial'?delivery.response:'已无损承接原节修订，当前稿仍待审阅。',workflowDraftId:saved.id,workflowVersion:saved.version,archivedCarrySourceJobId:old.id,archiveResponseHash:selector.responseHash,modelCalls:0,...(copy?{archiveEditorialEdits:receipt.edits}:{}),...(table?{archiveTableShapeRepairs:receipt.repairedTables}:{}),...(title?{archiveHeadlineOnly:true}:{})}
             await query("UPDATE jobs SET status=$4,result=$2,finished_at=now(),progress=$3 WHERE id=$1 AND status='running'",
              [job.id,result,taskProgress(delivery.status),delivery.status])
             return delivery.status
@@ -1898,19 +1910,19 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           throw fail(409,'补审须由原项目所有者提交，并绑定冻结的唯一一节与已发布稿。')
         if(body.archivedCarry){
           requireAdmin(req)
-          const table=body.archivedCarry.mode==='table-rows-envelope'
-          if(table&&current.owner_id!==req.user.id)throw fail(403,'仅项目所有者可恢复原表格草稿。')
+          const table=body.archivedCarry.mode==='table-rows-envelope',title=body.archivedCarry.mode==='agenda-title-envelope'
+          if((table||title)&&current.owner_id!==req.user.id)throw fail(403,'仅项目所有者可恢复原草稿。')
           const source=await carriedArchiveSource(current,body.archivedCarry), orig=source.payload
           if(orig.baseRevision!==body.baseRevision||orig.outlineVersion!==outline.version||orig.inputFingerprint!==workflowFingerprint(outline))
             throw Object.assign(fail(409,'原节回执不属于当前确认范围。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
-          const copy=body.archivedCarry.mode==='copy-only-envelope',focus=body.archivedCarry.mode==='formal-focus'||copy
-          const scoped={baseDraftId:orig.baseDraftId,blockId:orig.blockId,text:orig.text,outlineVersion:orig.outlineVersion,...(focus?{itemId:orig.itemId,...(copy?{copyOnlyRevision:true}:{})}:table?{}:{carryConfirmedOutline:true})}
+          const copy=body.archivedCarry.mode==='copy-only-envelope',focus=body.archivedCarry.mode==='formal-focus'||copy||title
+          const scoped={baseDraftId:orig.baseDraftId,blockId:orig.blockId,text:orig.text,outlineVersion:orig.outlineVersion,...(focus?{itemId:orig.itemId,...(copy||title?{copyOnlyRevision:true}:{})}:table?{}:{carryConfirmedOutline:true})}
           const prepared=await workflows.prepare(current,outline,scoped)
           if(!isDeepStrictEqual(prepared.carryOutlineEvidence,orig.carryOutlineEvidence)||
              prepared.reportSkillHash!==orig.reportSkillHash||!isDeepStrictEqual(prepared.publicEvidence,orig.publicEvidence))
             throw Object.assign(fail(409,'原节回执与当前证据或写稿要求不一致。'),{code:'WORKFLOW_ARCHIVE_FORMAT'})
           await readCarriedArchiveResponse(current,body.archivedCarry,source)
-          body={...body,...prepared,blockId:orig.blockId,outlineVersion:orig.outlineVersion,...(focus?{itemId:orig.itemId,...(copy?{copyOnlyRevision:true}:{})}:table?{}:{carryConfirmedOutline:true})}
+          body={...body,...prepared,blockId:orig.blockId,outlineVersion:orig.outlineVersion,...(focus?{itemId:orig.itemId,...(copy||title?{copyOnlyRevision:true}:{})}:table?{}:{carryConfirmedOutline:true})}
           sourcePolicy=source.policy_snapshot
         }else body={...body,...await workflows.prepare(current,outline,frozenPublishedRetry||
           (literalRecovery||scopedSourceRevision?{...body,recoverSectionRunJobId:(literalRecovery??scopedSourceRevision).grant.headJobId}:body)),
@@ -2432,6 +2444,13 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             [current.id,body.archivedCarry.sourceJobId],conn)
           if(!canRecoverTableAfterScopeFix(prior,body.archivedCarry.responseHash))throw fail(409,'原表格回执已有恢复记录。')
         }
+        else if(body.archivedCarry?.mode==='agenda-title-envelope'){
+          await carriedArchiveSource(current,body.archivedCarry,conn)
+          const prior=await query(`SELECT 1 FROM jobs WHERE project_id=$1 AND kind='workflow'
+            AND payload#>>'{archivedCarry,sourceJobId}'=$2 AND payload#>>'{archivedCarry,mode}'='agenda-title-envelope' LIMIT 1`,
+            [current.id,body.archivedCarry.sourceJobId],conn)
+          if(prior.length)throw fail(409,'原标题回执已有一次恢复记录。')
+        }
         else if(body.archivedCarry||body.resumeLayoutJobId||body.sectionRecovery)await dossierIntegration.store.assertLayoutSourceCurrent(current,body.archivedCarry?.sourceJobId??body.resumeLayoutJobId??body.sectionRecovery.jobId,conn,{copyEnvelope:body.archivedCarry?.mode==='copy-only-envelope'})
         else if(kind==='workflow'){
           const retry=await dossierIntegration.store.assertWorkflowInputsCurrent(current,body,conn,
@@ -2529,7 +2548,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
   })
   app.post('/api/projects/:id/workflow/draft/recover-carry',req=>{
     requireAdmin(req)
-    const {sourceJobId,responseHash,mode,...body}=base.extend({sourceJobId:idSchema,mode:z.enum(['formal-focus','copy-only-envelope','table-rows-envelope']).optional(),responseHash:z.string().regex(/^[0-9a-f]{64}$/u)}).strict().parse(req.body)
+    const {sourceJobId,responseHash,mode,...body}=base.extend({sourceJobId:idSchema,mode:z.enum(['formal-focus','copy-only-envelope','table-rows-envelope','agenda-title-envelope']).optional(),responseHash:z.string().regex(/^[0-9a-f]{64}$/u)}).strict().parse(req.body)
     return enqueue(req,'workflow',{...body,archivedCarry:{sourceJobId,responseHash,...(mode?{mode}:{})}})
   })
   app.post('/api/projects/:id/workflow/source-only-retained-chronology',req=>{
