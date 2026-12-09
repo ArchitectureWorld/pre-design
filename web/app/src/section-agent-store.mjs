@@ -1,3 +1,4 @@
+import {readDatedConclusionAmendment} from './section-recovery-source.mjs'
 import {readInheritedOutputReview} from './inherited-output-review-source.mjs'
 import {verifiedFallbackTransport} from './native-transport.mjs'
 import {readScopedRevisionSource,openScopedRevisionCandidate,assertScopedRevisionReview} from './scoped-revision-checkpoint.mjs'
@@ -1171,7 +1172,9 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
             (await lockedDirectoryGapFollowup(c,projectId,resumeFromJobId,grant.taskId,jobId,grant))?.binding:grant.projectionKind===gapReferentKind?
             (await lockedGapReferentRecovery(c,projectId,resumeFromJobId,grant.taskId,jobId,grant))?.binding:
             (await frozenGapProjection(c,projectId,resumeFromJobId,grant.taskId,jobId))?.binding):inline?(await frozenCitationAmendment(c,projectId,resumeFromJobId,grant.taskId))?.binding:
-            (await authorizedSectionReviewRevisionSource(c,projectId,resumeFromJobId,grant.taskId,!!grant.consistency))?.authorizedReviewRevision
+            (await (parent.payload.repairDatedConclusion===true?
+             readDatedConclusionAmendment(c,projectId,resumeFromJobId,grant.taskId):
+             authorizedSectionReviewRevisionSource(c,projectId,resumeFromJobId,grant.taskId,!!grant.consistency)))?.authorizedReviewRevision
           if(!verified||!isDeepStrictEqual(binding,verified))throw error('REVIEW_REVISION_SOURCE','限定返修对应的原研究、审核或剩余次数已变化。')
         }
         if(scopeFormat){

@@ -659,7 +659,9 @@ export async function createDossierStore(db){
         job.payload.sectionRecovery.outputLimitReview?.sourceOnly===true&&
         (job.payload.sectionRecovery.outputLimitReview?.variant==='empty-completed'||typeof job.payload.sectionRecovery.outputLimitReview?.originJobId==='string')||
         job.payload.sectionRecovery.authorizedReviewRevision?.emptyReviewAnswer===true&&
-        job.payload.sectionRecovery.authorizedReviewRevision?.answerSentences===true&&job.payload.consistencyRevision===true)
+        job.payload.sectionRecovery.authorizedReviewRevision?.answerSentences===true&&job.payload.consistencyRevision===true||
+        job.payload.repairDatedConclusion===true&&job.payload.sectionRecovery.authorizedReviewRevision?.mode==='archived-identity-revision-v1'&&
+        job.payload.sectionRecovery.authorizedReviewRevision?.sourceResearchCount===3&&job.payload.sectionRecovery.authorizedReviewRevision?.sourceReviewCount===2)
     const frozen=await store.assertLayoutSourceCurrent(p,sourceId,c,{allowResearchEditorialScope})
     const [prior]=await rows(c,'SELECT * FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,sourceId])
     if(!prior)return null // Both the original job and current project have no dossier.

@@ -1,3 +1,4 @@
+import {readDatedConclusionAmendment} from './section-recovery-source.mjs'
 import {readInheritedOutputReview} from './inherited-output-review-source.mjs'
 import {historicalQualification,spatialQualification,thresholdQualification,qualificationPreflightEligible,isZeroCallSourceHandoffFailure,isSpatialArchiveSurfaceFailure} from './scope-handoff-pin.mjs'
 import {archivedLayoutDefault,missingRestoredPageLayoutError} from './archived-layout-default.mjs'
@@ -2090,7 +2091,9 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             await sectionAgents.proveSavedTechnicalReviewRequest(workers,p,body.recoverSectionRunJobId,body.recoverSavedTechnicalReviewTask):body.recoverArchivedResearchTask?
             await proveRequestedArchivedResearch(db,workers,p,body.recoverSectionRunJobId,body.recoverArchivedResearchTask):body.retryTechnicalReviewTask?
             await sectionAgents.proveTechnicalReviewRequest(workers,p,body.recoverSectionRunJobId,body.retryTechnicalReviewTask):body.recoverArchivedReviewTask?
-            await sectionAgents.proveArchivedReviewRequest(workers,p,body.recoverSectionRunJobId,body.recoverArchivedReviewTask):body.resumeStoppedAttempt?await stoppedResearchSource(db,p.id,body.recoverSectionRunJobId,body.resumeStoppedAttempt):body.recheckScope?await scopeRecheckSource(db,p.id,body.recoverSectionRunJobId,body.recheckScope.taskId):body.authorizeReviewRevision?await authorizedSectionReviewRevisionSource(db,p.id,body.recoverSectionRunJobId,body.authorizeReviewRevision,!!body.consistencyRevision):
+            await sectionAgents.proveArchivedReviewRequest(workers,p,body.recoverSectionRunJobId,body.recoverArchivedReviewTask):body.resumeStoppedAttempt?await stoppedResearchSource(db,p.id,body.recoverSectionRunJobId,body.resumeStoppedAttempt):body.recheckScope?await scopeRecheckSource(db,p.id,body.recoverSectionRunJobId,body.recheckScope.taskId):body.authorizeReviewRevision?await (body.repairDatedConclusion===true?
+            readDatedConclusionAmendment(db,p.id,body.recoverSectionRunJobId,body.authorizeReviewRevision):
+            authorizedSectionReviewRevisionSource(db,p.id,body.recoverSectionRunJobId,body.authorizeReviewRevision,!!body.consistencyRevision)):
             abortedReview??await sectionRecoverySource(db,p.id,body.recoverSectionRunJobId)
           const prior=source?.payload
           if(prior?.researchContinuationVersion!==undefined)body.researchContinuationVersion=prior.researchContinuationVersion
@@ -2099,16 +2102,20 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             throw fail(409,'输出限额补审与原任务来源范围不同。')
           const exactInlineRepair=body.repairInlineCitations===true&&source?.authorizedReviewRevision?.mode===citationRepairMode
           const exactGapRepair=sourceOnlyGapRepair&&!!gapProjected&&source.authorizedReviewRevision?.mode===gapProjectionMode
-          const scopedAnswerOnly=sourceOnlyGapRepair&&(exactGapRepair||body.consistencyRevision===true&&allowsFrozenSourceAnswerAmendment(prior,source?.authorizedReviewRevision,sectionContractHash))
+          const exactDatedRepair=sourceOnlyGapRepair&&body.repairDatedConclusion===true&&source?.authorizedReviewRevision?.mode===ARCHIVED_IDENTITY_REVISION&&
+            prior?.researchEditorialScope===true
+          if(body.repairDatedConclusion&&!exactDatedRepair)
+            throw Object.assign(fail(409,'返修须绑定唯一原件日期、对应已存审核和冻结原结论。'),{code:'SECTION_RECOVERY_MISMATCH'})
+          const scopedAnswerOnly=sourceOnlyGapRepair&&(exactGapRepair||exactDatedRepair||body.consistencyRevision===true&&allowsFrozenSourceAnswerAmendment(prior,source?.authorizedReviewRevision,sectionContractHash))
           if(sourceOnlyGapRepair&&body.consistencyRevision===true&&!scopedAnswerOnly)
             throw Object.assign(fail(409,'限定答句返修须绑定只有原资料、完整原审核及冻结版本。'),{code:'SECTION_RECOVERY_MISMATCH'})
           const continuedEmptyReview=source?.binding?.sourceOnly===true&&
            (source.binding.variant==='empty-completed'||typeof source.binding.originJobId==='string')&&prior?.researchEditorialScope===true
           const continuedEmptyAnswer=scopedAnswerOnly&&source?.authorizedReviewRevision?.emptyReviewAnswer===true
-          if(source?.closureSuccessor===true||continuedEmptyReview||continuedEmptyAnswer){
-            if(current.owner_id!==req.user.id||(!continuedEmptyReview&&!continuedEmptyAnswer&&body.continueUntouchedDependencies!==true)||body.sectionResearchOnly!==true||
+          if(source?.closureSuccessor===true||continuedEmptyReview||continuedEmptyAnswer||exactDatedRepair){
+            if(current.owner_id!==req.user.id||(!continuedEmptyReview&&!continuedEmptyAnswer&&!exactDatedRepair&&body.continueUntouchedDependencies!==true)||body.sectionResearchOnly!==true||
                body.projectSourceOnly!==true||body.generatePresentation||body.publicResearch||body.automaticPublicResearch||
-               body.policyResearch||(body.publicEvidence??[]).length||(!continuedEmptyReview&&!continuedEmptyAnswer&&!source.closureFrontier)||
+               body.policyResearch||(body.publicEvidence??[]).length||(!continuedEmptyReview&&!continuedEmptyAnswer&&!exactDatedRepair&&!source.closureFrontier)||
                !/^[a-f0-9]{64}$/u.test(prior.reportSkillHash??'')||prior.inputFingerprint!==body.inputFingerprint||
                prior.outlineInputHash!==outline.currentInputHash||prior.sectionContractHash!==sectionContractHash||
                Number(source.revision)!==(await platform.getPolicy()).revision)
@@ -2131,7 +2138,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           }
           if(body.repairInlineCitations&&!exactInlineRepair)
             throw Object.assign(fail(409,'正文编号返修须绑定已留档的原审核和同一资料。'),{code:'SECTION_RECOVERY_MISMATCH'})
-          if(sourceOnlyGapRepair&&!exactInlineRepair&&!exactGapRepair&&!allowsFrozenSourceAnswerAmendment(prior,source?.authorizedReviewRevision,sectionContractHash)&&!allowsMixedFrozenSectionAmendment(prior,source?.authorizedReviewRevision,sectionContractHash)&&(!prior?.projectSourceOnly||prior.publicResearch||prior.automaticPublicResearch||prior.policyResearch!==false||
+          if(sourceOnlyGapRepair&&!exactInlineRepair&&!exactGapRepair&&!exactDatedRepair&&!allowsFrozenSourceAnswerAmendment(prior,source?.authorizedReviewRevision,sectionContractHash)&&!allowsMixedFrozenSectionAmendment(prior,source?.authorizedReviewRevision,sectionContractHash)&&(!prior?.projectSourceOnly||prior.publicResearch||prior.automaticPublicResearch||prior.policyResearch!==false||
             prior.publicEvidence?.length||!source?.authorizedReviewRevision?.gapTargets?.length||source.authorizedReviewRevision.targets.length||
             source.authorizedReviewRevision.allowAnswer||source.authorizedReviewRevision.allowOriginalRead||source.authorizedReviewRevision.allowAppendGaps||
             ![sectionContractHash,previousGapOnlyReviewContractHash].includes(prior.sectionContractHash))){
@@ -2840,9 +2847,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/section-research',req=>enqueue(req,'workflow',{
-    ...base.extend({outlineVersion:z.number().int().positive(),projectSourceOnly:z.literal(true).optional(),continueUntouchedDependencies:z.literal(true).optional(),authorizeReviewRevision:workflowBlockId.optional(),consistencyRevision:z.literal(true).optional(),repairGapConsistency:z.literal(true).optional(),closeDirectoryGap:z.literal(true).optional(),repairConditionalCitation:z.literal(true).optional(),repairInlineCitations:z.literal(true).optional(),retryOutputLimitedReviewTask:workflowBlockId.optional(),resumeSectionRunJobId:idSchema.optional(),recoverSectionRunJobId:idSchema.optional(),recoverArchivedReviewTask:z.string().trim().min(1).max(100).optional(),recoverSavedTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),recoverArchivedResearchTask:workflowBlockId.optional(),reviewRestoredResearchTask:workflowBlockId.optional(),retryTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),
+    ...base.extend({outlineVersion:z.number().int().positive(),projectSourceOnly:z.literal(true).optional(),continueUntouchedDependencies:z.literal(true).optional(),authorizeReviewRevision:workflowBlockId.optional(),repairDatedConclusion:z.literal(true).optional(),consistencyRevision:z.literal(true).optional(),repairGapConsistency:z.literal(true).optional(),closeDirectoryGap:z.literal(true).optional(),repairConditionalCitation:z.literal(true).optional(),repairInlineCitations:z.literal(true).optional(),retryOutputLimitedReviewTask:workflowBlockId.optional(),resumeSectionRunJobId:idSchema.optional(),recoverSectionRunJobId:idSchema.optional(),recoverArchivedReviewTask:z.string().trim().min(1).max(100).optional(),recoverSavedTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),recoverArchivedResearchTask:workflowBlockId.optional(),reviewRestoredResearchTask:workflowBlockId.optional(),retryTechnicalReviewTask:z.string().trim().min(1).max(100).optional(),
       publishedReview:z.object({draftId:idSchema,blockIds:z.array(workflowBlockId).min(1).max(12)}).strict().optional()
-     }).refine(b=>!b.repairConditionalCitation||b.repairGapConsistency===true&&!b.closeDirectoryGap&&
+     }).refine(b=>!b.repairDatedConclusion||(b.projectSourceOnly===true&&!!b.authorizeReviewRevision&&!!b.recoverSectionRunJobId&&
+      !b.consistencyRevision&&!b.repairInlineCitations&&!b.repairGapConsistency&&!b.retryOutputLimitedReviewTask&&!b.publishedReview&&!b.continueUntouchedDependencies),
+      '时点返修仅可选择已审的单一历史结论。').refine(b=>!b.repairConditionalCitation||b.repairGapConsistency===true&&!b.closeDirectoryGap&&
       !b.resumeSectionRunJobId&&!b.publishedReview&&!b.reviewRestoredResearchTask&&!b.recoverSavedTechnicalReviewTask&&
       !b.recoverArchivedReviewTask&&!b.recoverArchivedResearchTask&&!b.retryTechnicalReviewTask,
       '补引只允许绑定同一审核的单节原件引用。').refine(b=>!b.closeDirectoryGap||b.repairGapConsistency===true,'待核名录收束须使用同一限定返修。').refine(b=>!b.repairGapConsistency||b.projectSourceOnly===true&&!!b.authorizeReviewRevision&&!!b.recoverSectionRunJobId&&

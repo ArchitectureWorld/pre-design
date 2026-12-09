@@ -1,3 +1,5 @@
+import {bindDatedConclusion} from './dated-conclusion-scope.mjs'
+import {checkArchivedResearchLineage} from './archived-research-lineage.mjs'
 import {allowsMixedFrozenSectionAmendment,bindEmptyReviewAnswer} from './section-source-amendment.mjs'
 import {bindReviewedAnswerSentences} from './answer-spans.mjs'
 import {readInheritedNativeRevise} from './inherited-native-revise.mjs'
@@ -579,4 +581,40 @@ export async function matchingSectionInstructionRetry(db,projectId,body,policy){
  const clean=body=>JSON.parse(JSON.stringify(frozen.map(key=>body[key]??null)))
  if(flags.some(key=>!!body[key]!==!!prior?.[key])||!isDeepStrictEqual(clean(body),clean(prior)))return null
  return sectionRecoverySource(db,projectId,latest.id)
+}
+
+export async function readDatedConclusionAmendment(db,projectId,head,taskId){
+ const baseline=await authorizedSectionReviewRevisionSource(db,projectId,head,taskId)
+ if(!baseline?.authorizedReviewRevision||baseline.authorizedReviewRevision.mode||baseline.authorizedReviewRevision.targets?.length!==1||
+   baseline.authorizedReviewRevision.allowAnswer||baseline.authorizedReviewRevision.gapTargets)return null
+ const {rows}=await db.query(`SELECT a.result AS candidate,v.result AS review,a.job_id AS "issuedJobId",
+  j.policy_snapshot AS "policySnapshot",r.policy_revision AS "policyRevision",t.candidate_id AS "candidateId",t.review_id AS "reviewId",t.revision
+ FROM jobs j JOIN pd_section_agent_runs r ON r.job_id=j.id AND r.project_id=j.project_id
+ JOIN pd_section_agent_tasks t ON t.job_id=r.job_id AND t.task_id=$3
+ JOIN pd_section_agent_attempts a ON a.id=t.candidate_id AND a.task_id=t.task_id AND a.revision=t.revision AND a.role='research' AND a.state='saved'
+ JOIN pd_section_agent_attempts v ON v.id=t.review_id AND v.task_id=t.task_id AND v.revision=t.revision AND v.role='review' AND v.state='saved'
+  AND v.job_id=a.job_id AND a.finished_at<=v.started_at
+ WHERE j.project_id=$1 AND j.id=$2 AND j.kind='workflow' AND j.status='partial' AND r.status='partial' AND r.continuation_id IS NULL
+  AND j.payload->>'sectionResearchOnly'='true' AND j.payload->>'projectSourceOnly'='true' AND j.payload->>'researchEditorialScope'='true'
+  AND j.payload->>'policyResearch'='false' AND NOT (j.payload ?| array['generatePresentation','publicResearch','publicEvidence','automaticPublicResearch','publishedReview'])
+  AND t.state='blocked' AND t.block_reason='retry_limit' AND t.research_count=3 AND t.review_count=2
+  AND t.authorized_review_revision IS NULL AND t.authorized_revision_replay_attempt_id IS NULL
+  AND a.job_id<>r.job_id AND v.receipt->>'scope'='section-agent' AND v.receipt->>'role'='review' AND v.receipt->>'outcome'='completed'
+  AND v.receipt->>'turnOutcome'='completed' AND v.receipt->>'attemptId'=v.id::text AND v.receipt#>>'{parent,status}'='recorded'
+  AND v.receipt#>'{parent,requests,0}' IS NOT NULL AND v.receipt#>'{calls,0}' IS NOT NULL
+  AND nullif(v.receipt#>>'{actualRoute,provider}','') IS NOT NULL AND nullif(v.receipt#>>'{actualRoute,model}','') IS NOT NULL
+  AND v.receipt->>'requestedPolicyRevision'=r.policy_revision::text AND to_jsonb(t.feedback)=v.result->'issues'
+  AND NOT EXISTS (SELECT 1 FROM pd_section_agent_tasks active WHERE active.job_id=r.job_id AND active.state NOT IN ('approved','blocked'))
+  AND j.id=(SELECT latest.job_id FROM pd_section_agent_runs latest JOIN jobs w ON w.id=latest.job_id AND w.project_id=latest.project_id
+   WHERE latest.project_id=$1 ORDER BY w.created_at DESC,w.id DESC LIMIT 1)`,[projectId,head,taskId])
+ if(rows.length!==1)return null
+ const x=rows[0],g=baseline.authorizedReviewRevision,{candidateHash,...card}=x.candidate
+ if(x.policySnapshot?.revision!==x.policyRevision||candidateHash!==g.sourceCandidateHash||digest(card)!==candidateHash||
+   x.candidateId!==g.sourceCandidateId||x.reviewId!==g.reviewAttemptId||x.revision!==g.sourceRevision||
+   !await checkArchivedResearchLineage(db,projectId,head,x.issuedJobId))return null
+ const scope=bindDatedConclusion(x.candidate,x.review)
+ if(!scope||!isDeepStrictEqual(scope.targets,g.targets)||scope.allowAnswer)return null
+ return {...baseline,policySnapshot:x.policySnapshot,authorizedReviewRevision:{mode:ARCHIVED_IDENTITY_REVISION,taskId,
+  reviewAttemptId:x.reviewId,sourceCandidateId:x.candidateId,sourceCandidateHash:candidateHash,sourceRevision:x.revision,
+  sourceResearchCount:3,sourceReviewCount:2,...scope}}
 }
