@@ -103,6 +103,7 @@ import {openQualifiedWriter} from './qualified-inputs.mjs'
 import {applyQualifiedFields,splitOneRejectedField,recoverQualifiedArchive,recoverSpatialScopeArchive,recoverHistoricalCarry,applyThresholdQualification} from './repair-writer.mjs'
 import {proveQualifiedRefresh} from './qualified-refresh.mjs'
 import {approvedReportConclusionCatalog,resolveReportResearchRefs} from './report-research-refs.mjs'
+import {readCoveragePreviewSpec,verifyCoveragePreview} from './coverage-preview-gate.mjs'
 import {repairProjectStage} from './stage-batched-editorial/project-stage.mjs'
 import {grantsBatchedStage,grantsResidualStage,grantsClientReframe,grantsEvidenceSeam,grantsArchiveOnlyStage} from './stage-batched-editorial/retry-grant.mjs'
 import {reframeArchivedClientPage} from './stage-batched-editorial/client-reframe.mjs'
@@ -2791,6 +2792,22 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         const getReviewedDraft=id=>reviewedDraftRow(p.id,id)
         const draft=await getReviewedDraft(body.draftId)
         if(!draft)throw fail(404,'找不到此项目的初稿。')
+        await verifyCoveragePreview({project:fresh,row:draft,loadSpec:id=>readCoveragePreviewSpec(root,id),loadSource:async (scoped,pin)=>{
+          await dossierIntegration.store.assertLayoutSourceCurrent(scoped,pin.sourceJobId)
+          const [approved]=await query(`SELECT research.result AS research,review.result AS independent
+            FROM pd_section_agent_runs run
+            JOIN pd_section_agent_tasks task ON task.job_id=run.job_id AND task.task_id=$3 AND task.state='approved'
+            JOIN pd_section_agent_attempts research ON research.id=task.candidate_id AND research.job_id=run.job_id
+              AND research.task_id=task.task_id AND research.role='research' AND research.state='saved'
+            JOIN pd_section_agent_attempts review ON review.id=task.review_id AND review.job_id=run.job_id
+              AND review.task_id=task.task_id AND review.role='review' AND review.state='saved' AND review.revision=research.revision
+            WHERE run.project_id=$1 AND run.job_id=$2 AND run.owner_id=$4`,[scoped.id,pin.sourceJobId,pin.sourceTaskId,scoped.owner_id])
+          const a=approved?.research,b=approved?.independent, c=a?.finding?.conclusions?.[pin.sourceConclusionIndex]
+          if(a?.candidateHash!==pin.sourceCandidateHash||b?.decision!=='pass'||b?.modelDecision!=='pass'||
+             !Number.isInteger(pin.sourceConclusionIndex)||pin.sourceConclusionIndex<0||typeof c?.text!=='string'||
+             !Array.isArray(pin.sourceRows)||!pin.sourceRows.every(x=>Array.isArray(x)&&x.length===1&&typeof x[0]==='string'&&x[0]&&c.text.includes(x[0])))return null
+          return {taskId:pin.sourceTaskId,candidateHash:a.candidateHash,reviewStatus:'approved',rows:pin.sourceRows}
+        }})
         const revisionSource=body.balanceOriginalPhoto??body.archivedPhotoCompanion??body.photoReview??body.pairMedia??body.compareCharts??body.focusFigures??body.formalPair??body.chronology
         if(body.balanceOriginalPhoto||body.archivedPhotoCompanion||body.photoReview||body.chronology)requireAdmin(req)
         let derivedSource
