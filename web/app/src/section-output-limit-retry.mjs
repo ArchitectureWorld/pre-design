@@ -109,7 +109,13 @@ export async function readOutputLimitedReview(db, projectId, jobId, taskId, maxA
       AND a.receipt#>>'{parent,status}'='recorded'
       AND jsonb_array_length(CASE WHEN jsonb_typeof(a.receipt#>'{parent,requests}')='array' THEN a.receipt#>'{parent,requests}' ELSE '[]'::jsonb END)>0
       AND NOT EXISTS(SELECT 1 FROM pd_section_agent_tasks other WHERE other.job_id=r.job_id AND other.task_id<>t.task_id AND other.state<>'approved'
-        AND NOT (((j.payload->>'projectSourceOnly' IS NOT DISTINCT FROM 'true' AND j.payload->>'sectionResearchOnly' IS NOT DISTINCT FROM 'true')
+        -- In a terminal, project-only batch the store copies every other task
+        -- as-is and admits one review only. A frozen sibling can stay blocked.
+        AND NOT ((r.status='partial' AND j.status='partial'
+          AND j.payload->>'projectSourceOnly' IS NOT DISTINCT FROM 'true' AND j.payload->>'sectionResearchOnly' IS NOT DISTINCT FROM 'true'
+          AND NOT (j.payload ? 'publishedReview') AND other.state='blocked'
+          AND (other.block_reason IN ('research_failed','review_failed','retry_limit','review','scope_conflict','dependency')) IS TRUE)
+          OR (((j.payload->>'projectSourceOnly' IS NOT DISTINCT FROM 'true' AND j.payload->>'sectionResearchOnly' IS NOT DISTINCT FROM 'true')
            OR (j.payload->>'generatePresentation' IS NOT DISTINCT FROM 'true' AND a.failure->>'code'='SECTION_MODEL_OUTPUT_LIMIT'
                AND a.receipt->>'turnOutcome'='max-tokens' AND other.revision=0
                AND cardinality(other.feedback)=0 AND cardinality(other.feedback_hashes)=0
@@ -120,7 +126,7 @@ export async function readOutputLimitedReview(db, projectId, jobId, taskId, maxA
                AND NOT EXISTS(SELECT 1 FROM pd_section_agent_attempts touch WHERE touch.job_id=r.job_id AND touch.task_id=other.task_id)))
           AND other.state='blocked' AND other.block_reason IS NOT DISTINCT FROM 'dependency'
           AND other.research_count=0 AND other.review_count=0 AND other.candidate_id IS NULL AND other.review_id IS NULL
-          AND EXISTS(SELECT 1 FROM descendants d WHERE d.task_id=other.task_id)))
+          AND EXISTS(SELECT 1 FROM descendants d WHERE d.task_id=other.task_id))))
       AND NOT EXISTS(SELECT 1 FROM pd_section_agent_attempts newer WHERE newer.job_id=r.job_id AND newer.task_id=t.task_id AND newer.started_at>a.started_at)
   `,[projectId,jobId,taskId,maxAttempts,continuationId])
   return rows.length===1?rows[0]:null
