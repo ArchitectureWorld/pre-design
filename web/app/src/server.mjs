@@ -104,6 +104,7 @@ import {applyQualifiedFields,splitOneRejectedField,recoverQualifiedArchive,recov
 import {proveQualifiedRefresh} from './qualified-refresh.mjs'
 import {approvedReportConclusionCatalog,resolveReportResearchRefs} from './report-research-refs.mjs'
 import {readCoveragePreviewSpec,verifyCoveragePreview} from './coverage-preview-gate.mjs'
+import {relocateSourcePhrase} from './final-editorial-replay.mjs'
 import {repairProjectStage} from './stage-batched-editorial/project-stage.mjs'
 import {grantsBatchedStage,grantsResidualStage,grantsClientReframe,grantsEvidenceSeam,grantsArchiveOnlyStage} from './stage-batched-editorial/retry-grant.mjs'
 import {reframeArchivedClientPage} from './stage-batched-editorial/client-reframe.mjs'
@@ -807,7 +808,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     const runText = (role,project,prompt,options) =>
       withAgent(role,reportInstance=>workers.run(project,prompt,instanceProgress(reportInstance),job.policy_snapshot,controller.signal,options))
     async function recordExecution(p) {
-      if (!job.policy_snapshot || job.payload.replayConditionArchiveJobId || job.payload.stageBatchArchiveAfterJobId || job.payload.resumeLayoutJobId || job.payload.resumeDossierJobId || !workers.executionTrace || closing) return
+      if (!job.policy_snapshot || job.payload.replayConditionArchiveJobId || job.payload.stageBatchArchiveAfterJobId || job.payload.finalEditorialReplayJobId || job.payload.resumeLayoutJobId || job.payload.resumeDossierJobId || !workers.executionTrace || closing) return
       let trace
       try { trace = await workers.executionTrace(p, { since: startedAt }) }
       catch { trace = { parent: { status: 'not_recorded', requests: [] }, executions: [], usage: null } }
@@ -1328,6 +1329,18 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               const remaining=await check(response)
               if(remaining?.length)throw Object.assign(fail(409,'恢复后仍需公开文案审核，未保存。'),{code:'SOURCE_ONLY_EDITORIAL',editorialFeedback:remaining})
               result={response,eventCount:0,modelCalls:0}
+            }else if(job.payload.finalEditorialReplayJobId){
+              if(!Array.isArray(archived.webReads)||archived.webReads.length||feedback?.length!==1||
+                 feedback[0]?.field!=='已审成果'||feedback[0]?.category!=='report-structure')
+                throw fail(409,'仅可接续同一已审节的唯一正文恢复项。')
+              const final=await workers.replayWorkflow(p,job.payload.finalEditorialReplayJobId,controller.signal)
+              if(!Array.isArray(final.webReads)||final.webReads.length)throw fail(409,'末次返修归档范围无法核验。')
+              const merged=applyScopedEditorial(scopedEditorialPlan(incumbent,feedback),final.response)
+              const issue=await check(merged)
+              if(issue?.[0]?.target!==feedback[0].target)throw fail(409,'末次归档不再符合原修订范围。')
+              const response=relocateSourcePhrase(merged,issue)
+              if(!response)throw fail(409,'末次归档仍需人工校订，原稿保留。')
+              result={response,eventCount:0,modelCalls:0}
             }else if(!feedback?.length)result={...archived,response:incumbent,eventCount:0}
             else{
               const plan=scopedEditorialPlan(incumbent,feedback)
@@ -1655,7 +1668,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           }
           if(job.kind==='workflow'){
             workflowResponse=result.response
-            result={eventCount:result.eventCount,...(job.pinnedArchivePhoto?{pinnedArchivePhoto:job.pinnedArchivePhoto,publicationCopyReceipt:result.publicationCopyReceipt}:{}),...(originalPhotoMatch?{originalPhotoMatch}:{}),...(job.payload.retainedChronologyRepairJobId?{modelCalls:0,replayedFromJobId:job.payload.retainedChronologyRepairJobId}:{}),...(job.payload.restoreEditorialMediaJobId?{modelCalls:0,replayedFromJobId:job.payload.restoreEditorialMediaJobId}:{}),...(job.payload.resumeReportJobId?{replayedFromJobId:job.payload.resumeReportJobId}:{}),...(job.payload.replayConditionArchiveJobId?{modelCalls:0,replayedFromJobId:job.payload.replayConditionArchiveJobId}:{})}
+            result={eventCount:result.eventCount,...(job.pinnedArchivePhoto?{pinnedArchivePhoto:job.pinnedArchivePhoto,publicationCopyReceipt:result.publicationCopyReceipt}:{}),...(originalPhotoMatch?{originalPhotoMatch}:{}),...(job.payload.retainedChronologyRepairJobId?{modelCalls:0,replayedFromJobId:job.payload.retainedChronologyRepairJobId}:{}),...(job.payload.finalEditorialReplayJobId?{modelCalls:0,replayedFromJobId:job.payload.finalEditorialReplayJobId}:{}),...(job.payload.restoreEditorialMediaJobId?{modelCalls:0,replayedFromJobId:job.payload.restoreEditorialMediaJobId}:{}),...(job.payload.resumeReportJobId?{replayedFromJobId:job.payload.resumeReportJobId}:{}),...(job.payload.replayConditionArchiveJobId?{modelCalls:0,replayedFromJobId:job.payload.replayConditionArchiveJobId}:{})}
           }
           delete result.materialReads
           delete result.webReads
@@ -2132,11 +2145,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           throw fail(409,'原稿或当前模型策略版本不同，不能恢复。')
         sourcePolicy=source.policy_snapshot
       }
-      if(body.replayConditionArchiveJobId||body.stageBatchArchiveAfterJobId){
+      if(body.replayConditionArchiveJobId||body.stageBatchArchiveAfterJobId||body.finalEditorialReplayJobId){
         requireAdmin(req)
         sourcePolicy=await platform.snapshotPolicy(['parent','text','vision'])
       }
-      const paid = kind !== 'confirm' && !thresholdQualification(body) && !body.qualificationHistoryCarryOf && !body.qualificationRecovery && !body.qualificationScopeArchiveOf && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
+      const paid = kind !== 'confirm' && !thresholdQualification(body) && !body.qualificationHistoryCarryOf && !body.qualificationRecovery && !body.qualificationScopeArchiveOf && !body.finalEditorialReplayJobId && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
       const required = kind===SOURCE_PHOTO_JOB ? ['vision'] : kind==='workflow'&&body.sectionAgents ? (body.sectionResearchOnly?['text','vision']:['parent','text','vision']) : kind === 'page-image-design'||kind==='workflow'&&body.sitePlan?.some(point=>point.references?.length&&!point.observation) ? ['parent','vision'] : kind === 'research' ? ['parent', 'text', 'web'] : kind === 'report' ? reportModelRoles(reportSelection) : ['parent']
       // A zero-model qualification replay still verifies the same configured policy identity.
       const policy = paid||thresholdQualification(body)||body.qualificationHistoryCarryOf||body.qualificationRecovery||body.qualificationScopeArchiveOf ? await platform.snapshotPolicy(required) : sourcePolicy??null
@@ -2309,6 +2322,22 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               }else if(priorAttempts.length)throw fail(409,'该审核回执已有一轮修订，不重复执行。')
               await dossierIntegration.store.assertLayoutSourceCurrent(current,target.reviewJobId,conn)
             }
+          }
+          if(body.finalEditorialReplayJobId){
+            const [terminal]=await query(`SELECT COALESCE(j.owner_id,pr.owner_id) AS owner_id,j.payload,j.error,j.policy_snapshot
+              FROM jobs j JOIN projects pr ON pr.id=j.project_id WHERE j.project_id=$1 AND j.id=$2 AND j.kind='workflow' AND j.status='failed'
+              AND NOT EXISTS(SELECT 1 FROM workflow_drafts d WHERE d.job_id=j.id)`,
+              [current.id,body.finalEditorialReplayJobId],conn)
+            const t=terminal?.payload
+            if(!t||terminal.owner_id!==current.owner_id||terminal.error!=='原稿局部修订仍需逐项核验，未保存。'||
+               !isDeepStrictEqual(terminal.policy_snapshot,policy)||t.projectSourceOnly!==true||
+               t.allowStageDraft||t.generatePresentation||t.finalEditorialReplayJobId||t.publicResearch||t.automaticPublicResearch||t.policyResearch||
+               !['approvedSourceJobId','repairSourceDraftJobId','resumeEditorialJobId','inputFingerprint','outlineVersion','outlineInputHash','baseRevision','baseDraftId']
+                 .every(k=>t[k]===body[k]))throw fail(409,'末次归档不是当前已审资料的限范围续稿。')
+            await dossierIntegration.store.assertLayoutSourceCurrent(current,body.finalEditorialReplayJobId,conn)
+            const existing=await query("SELECT id FROM jobs WHERE project_id=$1 AND payload->>'finalEditorialReplayJobId'=$2 LIMIT 1",
+              [current.id,body.finalEditorialReplayJobId],conn)
+            if(existing.length)throw fail(409,'同一末次归档只允许无损承接一次。')
           }
           if(body.repairSourceDraftJobId){
             const [prior]=await query(`SELECT j.payload,j.error,j.policy_snapshot,j.policy_snapshot->>'revision' AS revision FROM jobs j
@@ -2615,6 +2644,14 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     requireAdmin(req)
     const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,qualification:qualificationSelector,qualificationRepairOf:idSchema.optional(),qualificationPreflightRetryOf:idSchema.optional(),qualificationScopeArchiveOf:idSchema.optional(),qualificationScopeSurfaceRetryOf:idSchema.optional(),qualificationHistoryCarryOf:idSchema.optional(),qualificationRecovery:z.object({originalJobId:idSchema,correctionJobId:idSchema}).strict().optional()}).strict().refine(x=>!(x.qualificationRecovery&&x.qualificationRepairOf)&&(!x.qualification.targets.some(t=>t.separateSpatialRoles)||!x.qualificationRecovery&&!x.qualificationRepairOf)&&(!x.qualificationPreflightRetryOf||qualificationPreflightEligible(x)&&!x.qualificationRecovery&&!x.qualificationRepairOf)&&(!x.qualificationScopeArchiveOf||spatialQualification(x)&&!x.qualificationPreflightRetryOf)&&(!x.qualificationScopeSurfaceRetryOf||!!x.qualificationScopeArchiveOf)&&(!x.qualificationHistoryCarryOf||historicalQualification(x)&&!(x.qualificationScopeArchiveOf||x.qualificationPreflightRetryOf||x.qualificationRepairOf||x.qualificationRecovery))&&(!thresholdQualification(x)||!(x.qualificationScopeArchiveOf||x.qualificationHistoryCarryOf||x.qualificationPreflightRetryOf||x.qualificationRepairOf||x.qualificationRecovery)),'限定修订不得混用归档').parse(req.body)
     return enqueue(req,'workflow',{...body,proofreadDraftId:body.qualification.draftId,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
+  })
+  app.post('/api/projects/:id/workflow/source-only-final-editorial-replay',req=>{
+    requireAdmin(req)
+    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,
+      repairSourceDraftJobId:idSchema,resumeEditorialJobId:idSchema,finalEditorialReplayJobId:idSchema}).strict().parse(req.body)
+    if(new Set([body.approvedSourceJobId,body.repairSourceDraftJobId,body.resumeEditorialJobId,body.finalEditorialReplayJobId]).size!==4)
+      throw fail(409,'源研究和每一轮校对必须有各自的归档。')
+    return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/source-only-draft',req=>{
     const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,allowStageDraft:z.literal(true).optional(),repairSourceDraftJobId:idSchema.optional(),resumeEditorialJobId:idSchema.optional(),proofreadDraftId:idSchema.optional(),decisionLanguage:z.literal(true).optional(),internalReferenceCodes:z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{2,48}$/u)).max(16).optional(),writingBrief:z.string().trim().max(16000).optional()}).strict().refine(b=>!b.resumeEditorialJobId||!!b.repairSourceDraftJobId,'阶段续稿必须指定首次返修的原稿。').refine(b=>!b.allowStageDraft||!(b.resumeEditorialJobId||b.proofreadDraftId),'阶段稿仅支持初次写稿或有界原稿返修。').refine(b=>!(b.proofreadDraftId&&b.repairSourceDraftJobId)&&(!b.internalReferenceCodes?.length||!!b.proofreadDraftId)&&(!b.decisionLanguage||!!b.proofreadDraftId),'只能选择一个写稿来源，条件表述检查须从当前稿校对。').parse(req.body)
