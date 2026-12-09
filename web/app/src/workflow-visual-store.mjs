@@ -1,4 +1,4 @@
-import {fitReviewedStageTableCompanions} from './reviewed-stage-table-companions.mjs'
+import {fitReviewedStageOverflow} from './reviewed-stage-narrative.mjs'
 import {qualitativeChoiceMatrix,preservesChoiceMatrix} from './qualitative-choice-matrix.mjs'
 import {fitArchivedSpatialPhoto} from './archived-standalone-photo.mjs'
 import {balanceContinuationPhoto,onlyPhotoLayoutChanged,photoBalanceTarget} from './balance-source-photo-preview.mjs'
@@ -548,11 +548,11 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
         return internal
        }:undefined
        const separated=body.reviewedStagePreview===true&&!isRevision?
-        fitReviewedStageTableCompanions(pages,error,config,layoutLibrary.compilePages):null
+        await fitReviewedStageOverflow(pages,error,config,layoutLibrary.compilePages,verify):null
        if(separated){
         // Browser QA still checks every page. No truncation/degraded export.
-        qa=await verify(separated)
-        pages=separated
+        qa=separated.qa
+        pages=separated.pages
         return
        }
        const updated=await fitMixedSourcePreview(pages,error,config,layoutLibrary.compilePages,verify,splitMeasuredPreviewTables,{verifyMatrix})

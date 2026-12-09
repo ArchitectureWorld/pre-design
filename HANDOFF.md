@@ -11,3 +11,7 @@
 A later independently reviewed source-only run may write a new stage from the latest verified published stage if it strictly adds approved sections without dropping any previously approved section. The original frozen dossier and initial editorial-copy proof remain immutable. Every intervening preview must have an exact writer, archived run, parent and publication receipt. Old or mismatched previews, non-improving rosters, new materials, unrelated discussion, and uncovered sections still fail closed. A staged refresh does not publish or claim final acceptance.
 
 Validation: 73 focused regressions plus a read-only service-database proof for the current and stale base choices. Render and human-facing visual quality must be validated separately.
+
+### Reviewed-stage dense page fitting
+
+Measured text overflow in a verified stage can allocate the existing native text bands or split an untouched section into adjacent leaves. Keeps each whole authored paragraph, bullet, table cell, evidence list, and logical section number. Ordinary previews, custom layouts, protected media, and anomalous widths are unchanged. Browser fit still must pass; on failure the prior preview remains current.
