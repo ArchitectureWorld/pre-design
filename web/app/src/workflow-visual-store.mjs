@@ -13,6 +13,8 @@ import {compilePreviewTables,splitMeasuredPreviewTables} from './preview-table-p
 import {fitMixedSourcePreview} from './preview-measured-claims.mjs'
 import {assertProjectSourceMedia,sourceOnlyPreviewOk,sourceProjectPhotoIds} from './media-gate.mjs'
 import {applyDerivedPreview} from './derived-source-preview.mjs'
+import {prepareWrappedChainPage} from './wrapped-chain-preview.mjs'
+import {mediaTheme} from './workflow-visual-theme.mjs'
 import {fitExistingLogicPages} from './workflow-visual-fit-revision.mjs'
 import {repairMeasuredPresentation} from './workflow-mixed-table-fit.mjs'
 import {reflowVisualWeights,requiredVisualsForWeightRevision} from './structured-weight.mjs'
@@ -125,7 +127,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
    signal?.throwIfAborted()
    const previous=(await conn.query('SELECT * FROM workflow_visuals WHERE project_id=$1 ORDER BY version DESC LIMIT 1',[p.id])).rows[0]
    const source=hydrate(previous),isRevision=!!body.baseVisualId
-   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures&&!body.formalPair&&!body.balanceOriginalPhoto&&!body.photoReview&&!body.archivedPhotoCompanion&&!body.chronology)throw workflowError('此稿已有排版，未创建重复预览。')
+   if(eligiblePreview&&source?.draftId===draft.id&&!body.pairMedia&&!body.compareCharts&&!body.focusFigures&&!body.formalPair&&!body.balanceOriginalPhoto&&!body.photoReview&&!body.archivedPhotoCompanion&&!body.chronology&&!body.wrappedChain)throw workflowError('此稿已有排版，未创建重复预览。')
    if(job?.payload.sourceVisualId&&source?.id!==job.payload.sourceVisualId)throw workflowError('批注对应的汇报版本已更新，请重新定位。')
    const noteTargets=new Map(job?.payload.noteTargets?.map(target=>[target.blockId,target]))
    const untouched=new Map(),edited=new Map(),changedMasters=new Set(),oldDays=new Map()
@@ -237,6 +239,23 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     pages=revised
     bindingRevision=cfg.revision
     requiredVisualPageIds=opts.pageIds
+    keepExistingMedia=true
+   }else if(body.wrappedChain){
+    const opt=body.wrappedChain
+    if(job||!eligiblePreview||!isRevision||source?.reviewPreview!==true||source.id!==opt.sourceVisualId||
+       source.draftId!==draft.id||!layoutLibrary||!source.pages?.length)throw workflowError('只可调整当前待审稿已通过审核的关系图。')
+    const cfg=await layoutLibrary.bindings(p,conn)
+    if(cfg.revision!==opt.bindingRevision||cfg.revision!==source.layoutBindingRevision||
+       cfg.draftId!==null&&cfg.draftId!==draft.id||cfg.global||Object.keys(cfg.globalOverrides??{}).length||
+       Object.keys(cfg.local??{}).length||Object.keys(cfg.manual??{}).length||Object.keys(cfg.contentMappings??{}).length)
+       throw workflowError('版式配置已变化，原预览保留。')
+    const values=source.pages.filter(page=>page.id===opt.pageId)
+    const target=values[0],candidate=values.length===1&&prepareWrappedChainPage(target,opt.expectedAssetHash,mediaTheme(target.nativeLayout))
+    if(!candidate)throw workflowError('未能确认流程图完整且字号有足够提升，原预览保留。')
+    assertProjectSourceMedia([candidate.page],projectPhotos)
+    pages=source.pages.map(page=>page===target?candidate.page:page)
+    bindingRevision=cfg.revision
+    requiredVisualPageIds=[target.id]
     keepExistingMedia=true
    }else if(body.compareCharts){
     if(!eligiblePreview||!isRevision||source?.reviewPreview!==true||!layoutLibrary||!source.pages?.length||body.pairMedia)
@@ -447,7 +466,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
     pages=pages.map(page=>untouched.get(page.id)??mediaPages.get(page.id))
    }
    }
-   const numberedPages=(photoProof?.change.companion||photoProof?.change.spatialInline||body.balanceOriginalPhoto||matrixProof)?pages:bindReportNumbers(draft,pages)
+   const numberedPages=(photoProof?.change.companion||photoProof?.change.spatialInline||body.balanceOriginalPhoto||matrixProof||body.wrappedChain)?pages:bindReportNumbers(draft,pages)
    if(body.applyHierarchyNumbering&&numberedPages.every((page,i)=>page.hierarchyNumber===pages[i].hierarchyNumber&&page.hierarchyChapterNumber===pages[i].hierarchyChapterNumber))
     throw workflowError('当前成果已经采用统一编号。')
    pages=numberedPages
@@ -518,7 +537,7 @@ export async function createWorkflowVisualStore(db,{currentDraft,layoutLibrary,v
        pages=fitted
        return
       }
-      if(body.formalPair||body.chronology||body.balanceOriginalPhoto||body.photoReview||body.archivedPhotoCompanion||job?.payload.publishPinned&&!atomicStage)throw error
+      if(body.formalPair||body.chronology||body.balanceOriginalPhoto||body.photoReview||body.archivedPhotoCompanion||body.wrappedChain||job?.payload.publishPinned&&!atomicStage)throw error
       if(eligiblePreview){
        const config=await layoutLibrary.bindings(p,conn)
        const verify=next=>verifyLayoutPages(next,qaOptions)

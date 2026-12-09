@@ -513,7 +513,7 @@ function generatedImageMarkup(asset,title,finalVisual,media){
 }
 export function hasLogicGraphic(page){
  const asset=page.nativeAssets?.generated?.diagram
- return asset?.presentation==='elk-logic-diagram-v1'&&asset.engine==='elkjs'
+ return asset?.presentation==='elk-logic-diagram-v1'&&['elkjs','wrapped-chain'].includes(asset.engine)
   &&/^data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+$/.test(asset.dataUrl??'')
 }
 export function hasFullGraphic(page,kind){

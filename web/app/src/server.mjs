@@ -2980,7 +2980,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     const photoReview=z.object({sourceVisualId:idSchema,reviewJobId:idSchema,scopeHash:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
     const archivedPhotoCompanion=z.object({sourceVisualId:idSchema,archiveVisualId:idSchema,
       sourcePageId:z.string().min(1).max(150),materialId:idSchema,layoutMode:z.literal('inline-spatial').optional(),evidencePhrase:z.string().regex(/^[\p{L}·]{4,18}$/u)}).strict()
-    const body=base.extend({draftId:idSchema,balanceOriginalPhoto:balanceOriginalPhoto.optional(),archivedPhotoCompanion:archivedPhotoCompanion.optional(),photoReview:photoReview.optional(),pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional(),chronology:formalPair.extend({kind:z.literal('decision-roadmap').optional()}).optional(),copyRefresh:formalPair.extend({fitMeasuredClaim:z.literal(true).optional()}).optional(),qualifiedRefresh:formalPair.optional()}).strict().refine(value=>[value.balanceOriginalPhoto,value.archivedPhotoCompanion,value.photoReview,value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair,value.chronology,value.copyRefresh,value.qualifiedRefresh].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
+    const wrappedChain=z.object({sourceVisualId:idSchema,pageId:z.string().min(1).max(150),bindingRevision:z.number().int().nonnegative(),expectedAssetHash:z.string().regex(/^[a-f0-9]{64}$/u)}).strict()
+    const body=base.extend({draftId:idSchema,wrappedChain:wrappedChain.optional(),balanceOriginalPhoto:balanceOriginalPhoto.optional(),archivedPhotoCompanion:archivedPhotoCompanion.optional(),photoReview:photoReview.optional(),pairMedia:pairMedia.optional(),compareCharts:compareCharts.optional(),focusFigures:focusFigures.optional(),formalPair:formalPair.optional(),chronology:formalPair.extend({kind:z.literal('decision-roadmap').optional()}).optional(),copyRefresh:formalPair.extend({fitMeasuredClaim:z.literal(true).optional()}).optional(),qualifiedRefresh:formalPair.optional()}).strict().refine(value=>[value.balanceOriginalPhoto,value.archivedPhotoCompanion,value.photoReview,value.pairMedia,value.compareCharts,value.focusFigures,value.formalPair,value.chronology,value.copyRefresh,value.qualifiedRefresh,value.wrappedChain].filter(Boolean).length<=1,'每次只执行一种版式修订。').parse(req.body),p=await project(req)
     return serial(`enqueue:${p.id}`,async()=>{
       if((await query("SELECT id FROM jobs WHERE project_id=$1 AND status IN ('queued','running','cancelling') LIMIT 1",[p.id])).length)
         throw Object.assign(fail(409,'项目任务正在执行，请结束后预览。'),{code:'WORKFLOW_BUSY'})
@@ -3005,7 +3006,8 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
              !Array.isArray(pin.sourceRows)||!pin.sourceRows.every(x=>Array.isArray(x)&&x.length===1&&typeof x[0]==='string'&&x[0]&&c.text.includes(x[0])))return null
           return {taskId:pin.sourceTaskId,candidateHash:a.candidateHash,reviewStatus:'approved',rows:pin.sourceRows}
         }})
-        const revisionSource=body.balanceOriginalPhoto??body.archivedPhotoCompanion??body.photoReview??body.pairMedia??body.compareCharts??body.focusFigures??body.formalPair??body.chronology
+        const revisionSource=body.balanceOriginalPhoto??body.archivedPhotoCompanion??body.photoReview??body.pairMedia??body.compareCharts??body.focusFigures??body.formalPair??body.chronology??body.wrappedChain
+        if(body.wrappedChain){requireAdmin(req);if(fresh.owner_id!==req.user.id)throw fail(403,'仅项目所有者可调整待审关系图。')}
         if(body.balanceOriginalPhoto||body.archivedPhotoCompanion||body.photoReview||body.chronology)requireAdmin(req)
         let derivedSource
         if(body.qualifiedRefresh){
