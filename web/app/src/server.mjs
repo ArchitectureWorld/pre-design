@@ -2301,7 +2301,15 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             throw Object.assign(fail(409,'请选用同一确认大纲下已完成的项目原资料研究。'),{code:'SOURCE_ONLY_HANDOFF'})
           if(r.payload.researchContinuationVersion!==undefined)body.researchContinuationVersion=r.payload.researchContinuationVersion
           else delete body.researchContinuationVersion
-          await dossierIntegration.store.assertLayoutSourceCurrent(current,body.approvedSourceJobId,conn)
+          if(body.scopeReviewedStage===true){
+            requireAdmin(req)
+            if(current.owner_id!==req.user.id)throw fail(403,'只有项目所有者可接续已审阶段稿。')
+            const binding=await dossierIntegration.store.verifyReviewedStageInput(current,body,conn)
+            const previous=await query(`SELECT id FROM jobs WHERE project_id=$1 AND kind='workflow'
+              AND payload->>'scopeReviewedStage'='true' AND payload->>'approvedSourceJobId'=$2 LIMIT 1`,[current.id,body.approvedSourceJobId],conn)
+            if(previous.length)throw fail(409,'同一已审研究已有阶段稿任务，不重复执行。')
+            body={...body,reviewedStageInput:binding}
+          }else await dossierIntegration.store.assertLayoutSourceCurrent(current,body.approvedSourceJobId,conn)
           if(body.replayConditionArchiveJobId){
             const grant=await stageConditionInputs(current,body,policy,conn)
             if(!grant)throw fail(409,'该归档不是同资料、原模型配置下的单一实施前提误退。')
@@ -2824,7 +2832,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/source-only-draft',req=>{
-    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,allowStageDraft:z.literal(true).optional(),repairSourceDraftJobId:idSchema.optional(),resumeEditorialJobId:idSchema.optional(),proofreadDraftId:idSchema.optional(),decisionLanguage:z.literal(true).optional(),internalReferenceCodes:z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{2,48}$/u)).max(16).optional(),writingBrief:z.string().trim().max(16000).optional()}).strict().refine(b=>!b.resumeEditorialJobId||!!b.repairSourceDraftJobId,'阶段续稿必须指定首次返修的原稿。').refine(b=>!b.allowStageDraft||!(b.resumeEditorialJobId||b.proofreadDraftId),'阶段稿仅支持初次写稿或有界原稿返修。').refine(b=>!(b.proofreadDraftId&&b.repairSourceDraftJobId)&&(!b.internalReferenceCodes?.length||!!b.proofreadDraftId)&&(!b.decisionLanguage||!!b.proofreadDraftId),'只能选择一个写稿来源，条件表述检查须从当前稿校对。').parse(req.body)
+    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,allowStageDraft:z.literal(true).optional(),scopeReviewedStage:z.literal(true).optional(),repairSourceDraftJobId:idSchema.optional(),resumeEditorialJobId:idSchema.optional(),proofreadDraftId:idSchema.optional(),decisionLanguage:z.literal(true).optional(),internalReferenceCodes:z.array(z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.-]{2,48}$/u)).max(16).optional(),writingBrief:z.string().trim().max(16000).optional()}).strict().refine(b=>!b.resumeEditorialJobId||!!b.repairSourceDraftJobId,'阶段续稿必须指定首次返修的原稿。').refine(b=>!b.allowStageDraft||!(b.resumeEditorialJobId||b.proofreadDraftId),'阶段稿仅支持初次写稿或有界原稿返修。').refine(b=>!(b.proofreadDraftId&&b.repairSourceDraftJobId)&&(!b.internalReferenceCodes?.length||!!b.proofreadDraftId)&&(!b.decisionLanguage||!!b.proofreadDraftId),'只能选择一个写稿来源，条件表述检查须从当前稿校对。').refine(b=>!b.scopeReviewedStage||b.allowStageDraft===true&&!b.repairSourceDraftJobId&&!b.resumeEditorialJobId&&!b.proofreadDraftId,'限首轮阶段稿，不接既有修订。').parse(req.body)
     return enqueue(req,'workflow',{...body,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/section-research',req=>enqueue(req,'workflow',{

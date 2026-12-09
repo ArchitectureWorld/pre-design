@@ -1,3 +1,4 @@
+import {bindReviewedStageInput,isFirstReviewedStageWriter} from './reviewed-stage-input.mjs';
 import {checkArchivedResearchLineage} from '../archived-research-lineage.mjs';
 import {proveArchiveCopyTaskInputs,proveArchiveCopySuccessor} from './archived-copy-task-inputs.mjs';
 import {copyEnvelopeReceipt} from '../recovered-copy-preview.mjs';
@@ -343,6 +344,33 @@ async function currentFrozenWorkflow(c,p,sourceJobId,snapshot,inputs,allowResear
  }
  throw problem('TASK_STALE','出现新的资料或用户决定，请按当前资料重新生成汇报。')
 }
+// Opt-in first stage writing uses the exact latest independently reviewed
+// source-only head. Do not authorize any other unmerged dossier entries.
+async function reviewedStageContext(c,p,body,snapshot,inputs){
+ if(!isFirstReviewedStageWriter(body))return null;
+ const [headRun]=await rows(c,`SELECT r.job_id AS id FROM pd_section_agent_runs r JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id
+  JOIN projects pr ON pr.id=r.project_id AND pr.owner_id=r.owner_id
+  WHERE r.project_id=$1 AND r.job_id=$2 AND r.status='partial' AND r.continuation_id IS NULL AND j.kind='workflow' AND j.status='partial'
+   AND r.outline_version=$3 AND r.policy_revision::text=j.policy_snapshot->>'revision'
+   AND j.payload->>'inputFingerprint'=$4 AND j.payload->>'outlineInputHash'=$5
+   AND j.payload->>'sectionResearchOnly'='true' AND j.payload->>'projectSourceOnly'='true'
+   AND j.payload->>'researchEditorialScope'='true' AND j.payload->>'researchContinuationVersion'='1'
+   AND COALESCE(j.payload->>'publicResearch','false')='false' AND COALESCE(j.payload->>'policyResearch','false')='false'
+   AND r.job_id=(SELECT src.job_id FROM pd_section_agent_runs src JOIN jobs ordered ON ordered.id=src.job_id
+    WHERE src.project_id=r.project_id ORDER BY ordered.created_at DESC,ordered.id DESC LIMIT 1)
+   AND NOT EXISTS(SELECT 1 FROM pd_section_agent_tasks t WHERE t.job_id=r.job_id AND t.state NOT IN('approved','blocked'))
+   AND EXISTS(SELECT 1 FROM pd_section_agent_tasks t WHERE t.job_id=r.job_id AND t.state='approved')
+   AND EXISTS(SELECT 1 FROM pd_section_agent_tasks t WHERE t.job_id=r.job_id AND t.state='blocked')`,
+  [p.id,body.approvedSourceJobId,body.outlineVersion,body.inputFingerprint,body.outlineInputHash]);
+ if(!headRun)return null;
+ const live=await currentFrozenWorkflow(c,p,headRun.id,snapshot,inputs,true);
+ const binding=bindReviewedStageInput(body,live?.payload,live?.editorialScope);
+ if(!binding)return null;
+ const proof=await proveResearchEditorialScope(c,p,binding.scope.researchJobId,snapshot,inputs)
+ if(!proof||digest(proof.binding)!==digest(binding.scope)||inputFingerprint(proof.projectedInputs)!==snapshot.inputHash)
+  return null;
+ return {binding,projectedInputs:proof.projectedInputs};
+}
 export const workflowPendingMessage='资料或对话有新变化，请先更新项目总档，再生成正式阶段稿。'
 async function archiveSources(c,pid,sources){for(const s of sources)await c.query('INSERT INTO pd_dossier_sources(project_id,source_id,source_hash,payload) VALUES($1,$2,$3,$4) ON CONFLICT(project_id,source_id,source_hash) DO NOTHING',[pid,s.sourceId,s.sha256,s]);}
 async function saveVersion(c,s){await c.query('INSERT INTO pd_dossier_versions(project_id,revision,job_id,input_hash,snapshot_hash,payload) VALUES($1,$2,$3,$4,$5,$6)',[s.projectId,s.revision,s.jobId,s.inputHash,s.snapshotHash,s]);}
@@ -519,6 +547,14 @@ export async function createDossierStore(db){
     return {payload:task.payload,status:valid?'current':'stale',
       ...(valid?{}:{reason:'归档正文校订的原任务或资料边界已变化。'}),currentRevision:snapshot?.revision??0}
    }
+   if(task.payload.reviewedStageInput){
+    const [j]=await rows(c,"SELECT payload FROM jobs WHERE project_id=$1 AND id=$2 AND kind='workflow' AND status='running'",[p.id,task.job_id]);
+    const ctx=j?.payload&&await reviewedStageContext(c,p,j.payload,snapshot,inputs);
+    if(!ctx||task.payload.snapshotHash!==snapshot.snapshotHash||
+       digest(ctx.binding)!==digest(task.payload.reviewedStageInput)||digest(ctx.binding)!==digest(j.payload.reviewedStageInput))
+      return {payload:task.payload,status:'stale',reason:'阶段稿的已审研究、原资料或引用的旧预览已变化。'};
+    return {payload:task.payload,...storedTaskState(task,snapshot,ctx.projectedInputs)};
+   }
    if(task.payload.researchEditorialScope){
     const proof=await proveResearchEditorialScope(c,p,task.payload.researchEditorialScope.researchJobId,snapshot,inputs)
     if(!proof||digest(proof.binding)!==digest(task.payload.researchEditorialScope))
@@ -568,8 +604,31 @@ export async function createDossierStore(db){
    }
    return currentFrozenWorkflow(c,p,sourceJobId,snapshot,null,allowResearchEditorialScope)
   },
+  async verifyReviewedStageInput(p,body,c=db){
+   const snapshot=await head(c,p.id),inputs=snapshot&&await readInputs(c,p);
+   const ctx=inputs&&await reviewedStageContext(c,p,body,snapshot,inputs);
+   requireThat(ctx,'TASK_STALE','只可从同一冻结资料的最新已审研究形成阶段稿。');
+   return ctx.binding;
+  },
   async freezeForJob(p,job){
    if(!['chat','outline','workflow'].includes(job.kind))return null;
+   if(job.payload?.scopeReviewedStage===true)return transaction(p,async c=>{
+    const [saved]=await rows(c,"SELECT payload FROM jobs WHERE project_id=$1 AND id=$2 AND kind='workflow' AND status='running'",[p.id,job.id]);
+    const snapshot=await head(c,p.id),inputs=snapshot&&await readInputs(c,p);
+    const ctx=saved&&inputs&&await reviewedStageContext(c,p,saved.payload,snapshot,inputs)
+    requireThat(ctx&&digest(ctx.binding)===digest(job.payload.reviewedStageInput)&&digest(ctx.binding)===digest(saved.payload.reviewedStageInput),
+      'TASK_STALE','阶段稿绑定的资料、研究或预览已变化。');
+    const fingerprint=digest({jobId:job.id,reviewedStageInput:ctx.binding,outlineInputHash:job.payload.outlineInputHash,
+      writingBrief:job.payload.writingBrief??''});
+    const [old]=await rows(c,'SELECT fingerprint,payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,job.id])
+    if(old){requireThat(old.fingerprint===fingerprint,'TASK_STALE','阶段稿输入已经变化。');return old.payload;}
+    const query=validateQuery({all:true}),selected=selectRecords(snapshot,query),taskId=randomUUID()
+    const payload={schemaVersion:'pre-design.dossier-task.web.v1',taskId,projectId:p.id,dossierRevision:snapshot.revision,
+      snapshotHash:snapshot.snapshotHash,inputHash:snapshot.inputHash,query,...selected,pendingSources:[],coverage:snapshot.coverage,
+      limitations:snapshot.limitations,reviewedStageInput:ctx.binding,taskInstructionSourceId:'job:'+job.id,createdAt:new Date().toISOString()};
+    await c.query('INSERT INTO pd_dossier_tasks(id,project_id,request_id,fingerprint,job_id,query,payload) VALUES($1,$2,$3,$4,$5,$6,$7)',
+      [taskId,p.id,'job-'+job.id,fingerprint,job.id,query,payload]);return payload;
+   })
    if(job.payload?.sectionRecovery)return transaction(p,async c=>{
     const sourceId=job.payload.sectionRecovery.jobId
     const {source}=await recoveryPair(c,p.id,job.id,sourceId)
