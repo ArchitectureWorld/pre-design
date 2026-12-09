@@ -333,8 +333,11 @@ async function currentFrozenWorkflow(c,p,sourceJobId,snapshot,inputs,allowResear
  const inputHash=data=>taskInputHash(data,snapshot,archived.sourceJobId??sourceJobId,archived.discussionJobId,archived.annotationIds,archived.publishedWritingSource)
  if(inputHash(currentInputs)===archived.inputHash)return source
  if(allowResearchEditorialScope===true){
-  const editorial=await proveResearchEditorialScope(c,p,sourceJobId,snapshot,currentInputs)
-  if(editorial&&inputHash(editorial.projectedInputs)===archived.inputHash)return {...source,editorialScope:editorial.binding}
+  const carried=archived.researchEditorialScope;
+  const exactInherited=carried?.researchJobId&&archived.recoveryOfJobId===carried.researchJobId;
+  const editorial=await proveResearchEditorialScope(c,p,exactInherited?carried.researchJobId:sourceJobId,snapshot,currentInputs)
+  if(editorial&&(!carried||exactInherited&&digest(editorial.binding)===digest(carried))&&inputHash(editorial.projectedInputs)===archived.inputHash)
+    return {...source,editorialScope:editorial.binding}
  }
  throw problem('TASK_STALE','出现新的资料或用户决定，请按当前资料重新生成汇报。')
 }
@@ -515,7 +518,7 @@ export async function createDossierStore(db){
       ...(valid?{}:{reason:'归档正文校订的原任务或资料边界已变化。'}),currentRevision:snapshot?.revision??0}
    }
    if(task.payload.researchEditorialScope){
-    const proof=await proveResearchEditorialScope(c,p,task.payload.recoveryOfJobId,snapshot,inputs)
+    const proof=await proveResearchEditorialScope(c,p,task.payload.researchEditorialScope.researchJobId,snapshot,inputs)
     if(!proof||digest(proof.binding)!==digest(task.payload.researchEditorialScope))
      return {payload:task.payload,status:'stale',reason:'原资料或待审排版已变化，研究接续停止。'}
     return {payload:task.payload,...storedTaskState(task,snapshot,proof.projectedInputs)}
@@ -569,8 +572,10 @@ export async function createDossierStore(db){
     const sourceId=job.payload.sectionRecovery.jobId
     const {source}=await recoveryPair(c,p.id,job.id,sourceId)
     requireThat(repeatsSectionInstruction(job,source),'TASK_STALE','运行中的恢复请求与已保存指令不符。')
-    const allowResearchEditorialScope=job.payload.researchEditorialScope===true&&job.payload.continueUntouchedDependencies===true&&
-       job.payload.projectSourceOnly===true&&job.payload.sectionResearchOnly===true&&!job.payload.generatePresentation&&!!job.payload.sectionRecovery.closureFrontier
+    const allowResearchEditorialScope=job.payload.researchEditorialScope===true&&
+       job.payload.projectSourceOnly===true&&job.payload.sectionResearchOnly===true&&!job.payload.generatePresentation&&
+       (job.payload.continueUntouchedDependencies===true&&!!job.payload.sectionRecovery.closureFrontier||
+        job.payload.sectionRecovery.outputLimitReview?.sourceOnly===true&&job.payload.sectionRecovery.outputLimitReview?.variant==='empty-completed')
     const frozen=await store.assertLayoutSourceCurrent(p,sourceId,c,{allowResearchEditorialScope})
     const [prior]=await rows(c,'SELECT * FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,sourceId])
     if(!prior)return null // Both the original job and current project have no dossier.

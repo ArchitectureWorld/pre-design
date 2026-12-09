@@ -96,6 +96,24 @@ export async function readOutputLimitedReview(db, projectId, jobId, taskId, maxA
       AND a.receipt->>'scope'='section-agent' AND a.receipt->>'role'='review' AND a.receipt->>'attemptId'=a.id::text
       AND a.receipt->>'outcome'='failed' AND (
         a.failure->>'code'='SECTION_MODEL_OUTPUT_LIMIT' AND a.receipt->>'turnOutcome'='max-tokens'
+        OR (a.failure->>'code'='SECTION_MODEL_EMPTY_RESPONSE' AND a.receipt->>'turnOutcome'='completed'
+          AND j.payload->>'projectSourceOnly'='true' AND j.payload->>'sectionResearchOnly'='true'
+          AND j.payload->>'researchEditorialScope'='true' AND j.payload->>'continueUntouchedDependencies'='true'
+          AND j.payload#>'{sectionRecovery,closureFrontier,taskIds}' @> jsonb_build_array(t.task_id)
+          AND j.payload#>>'{sectionRecovery,jobId}'=r.resume_from::text
+          AND r.status='partial' AND j.status='partial' AND b.finished_at<=a.started_at AND t.research_count=1 AND t.review_count=1 AND t.revision=0
+          AND b.job_id=r.job_id AND b.receipt->>'scope'='section-agent' AND b.receipt->>'role'='research'
+          AND b.receipt->>'outcome'='completed' AND b.receipt->>'turnOutcome'='completed'
+          AND b.receipt->>'attemptId'=b.id::text AND b.receipt->>'sessionId'='section-research-'||b.id::text
+          AND b.receipt->>'requestedPolicyRevision'=r.policy_revision::text
+          AND b.receipt#>>'{parent,status}'='recorded' AND b.receipt#>'{parent,requests,0}' IS NOT NULL AND b.receipt#>'{calls,0}' IS NOT NULL
+          AND a.receipt->>'sessionId'='section-review-'||a.id::text AND a.receipt#>'{calls,0}' IS NOT NULL
+          AND EXISTS (SELECT 1 FROM pd_dossier_tasks f WHERE f.project_id=r.project_id AND f.job_id=r.job_id
+             AND f.payload->>'recoveryOfJobId'=r.resume_from::text AND f.payload#>>'{researchEditorialScope,researchJobId}'=r.resume_from::text)
+          AND NOT EXISTS (SELECT 1 FROM pd_section_agent_attempts prior WHERE prior.job_id=r.job_id AND prior.task_id=t.task_id AND prior.id NOT IN (a.id,b.id))
+          AND r.job_id=(SELECT other.job_id FROM pd_section_agent_runs other JOIN jobs ordered ON ordered.id=other.job_id AND ordered.project_id=other.project_id
+            WHERE other.project_id=r.project_id AND other.job_id IS DISTINCT FROM $5::uuid ORDER BY ordered.created_at DESC,ordered.id DESC LIMIT 1)
+        )
         OR a.failure->>'code'='SECTION_MODEL_EMPTY_RESPONSE' AND a.receipt->>'turnOutcome'='completed'
          AND j.payload->>'generatePresentation'='true' AND j.payload->>'continueUntouchedDependencies'='true'
          AND b.job_id=r.job_id AND b.finished_at<=a.started_at AND t.research_count BETWEEN 1 AND 3 AND t.review_count=$4-1

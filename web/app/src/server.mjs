@@ -2099,10 +2099,11 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const scopedAnswerOnly=sourceOnlyGapRepair&&(exactGapRepair||body.consistencyRevision===true&&allowsFrozenSourceAnswerAmendment(prior,source?.authorizedReviewRevision,sectionContractHash))
           if(sourceOnlyGapRepair&&body.consistencyRevision===true&&!scopedAnswerOnly)
             throw Object.assign(fail(409,'限定答句返修须绑定只有原资料、完整原审核及冻结版本。'),{code:'SECTION_RECOVERY_MISMATCH'})
-          if(source?.closureSuccessor===true){
-            if(current.owner_id!==req.user.id||body.continueUntouchedDependencies!==true||body.sectionResearchOnly!==true||
+          const continuedEmptyReview=source?.binding?.sourceOnly===true&&source.binding.variant==='empty-completed'&&prior?.researchEditorialScope===true
+          if(source?.closureSuccessor===true||continuedEmptyReview){
+            if(current.owner_id!==req.user.id||(!continuedEmptyReview&&body.continueUntouchedDependencies!==true)||body.sectionResearchOnly!==true||
                body.projectSourceOnly!==true||body.generatePresentation||body.publicResearch||body.automaticPublicResearch||
-               body.policyResearch||(body.publicEvidence??[]).length||!source.closureFrontier||
+               body.policyResearch||(body.publicEvidence??[]).length||(!continuedEmptyReview&&!source.closureFrontier)||
                !/^[a-f0-9]{64}$/u.test(prior.reportSkillHash??'')||prior.inputFingerprint!==body.inputFingerprint||
                prior.outlineInputHash!==outline.currentInputHash||prior.sectionContractHash!==sectionContractHash||
                Number(source.revision)!==(await platform.getPolicy()).revision)
@@ -2112,7 +2113,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             body.reportSkillHash=prior.reportSkillHash
             body.researchEditorialScope=true
           }
-          if((scopedAnswerOnly||source?.closureFrontier||source?.conditionalOptions)&&prior.baseDraftId!==body.baseDraftId){
+          if((scopedAnswerOnly||source?.closureFrontier||source?.conditionalOptions||continuedEmptyReview)&&prior.baseDraftId!==body.baseDraftId){
             // The section-only continuation does not publish. Keep an already
             // rendered newer preview intact, but validate the old draft as part
             // of the exact original research inputs.
