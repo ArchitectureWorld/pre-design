@@ -1,3 +1,4 @@
+import {proveEmptyAnswerFrontierAnchor} from './empty-answer-frontier-anchor.mjs'
 import {readCompactResearchGrant} from './compact-research-grant.mjs'
 import {proveCompactFrontierAnchor} from './compact-frontier-anchor.mjs'
 import {checkArchivedResearchLineage} from './archived-research-lineage.mjs'
@@ -11,7 +12,9 @@ export async function readPristineClosurePlan(db,projectId,headId,successorId=nu
  const {rows}=await db.query(`WITH RECURSIVE lineage AS (
   SELECT r.*,0 depth,ARRAY[r.job_id] seen FROM pd_section_agent_runs r JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id
    WHERE r.job_id=$2 AND r.project_id=$1 AND r.continuation_id IS NULL AND r.status='partial' AND j.status='partial' AND j.kind='workflow'
-   AND (j.payload#>>'{sectionRecovery,authorizedReviewRevision,projectionKind}'='deferred-aside' OR j.payload#>'{sectionRecovery,compactOutputResearch}' IS NOT NULL)
+   AND (j.payload#>>'{sectionRecovery,authorizedReviewRevision,projectionKind}'='deferred-aside' OR j.payload#>'{sectionRecovery,compactOutputResearch}' IS NOT NULL
+     OR (j.payload#>>'{sectionRecovery,authorizedReviewRevision,emptyReviewAnswer}'='true' AND j.payload->>'consistencyRevision'='true'
+      AND j.payload->>'researchEditorialScope'='true'))
    AND j.id=(SELECT x.id FROM jobs x WHERE x.project_id=$1 AND x.kind='workflow' AND x.id IS DISTINCT FROM $3::uuid
      AND (j.payload#>'{sectionRecovery,compactOutputResearch}' IS NULL OR EXISTS(SELECT 1 FROM pd_section_agent_runs rx WHERE rx.job_id=x.id AND rx.project_id=x.project_id))
      ORDER BY x.created_at DESC,x.id DESC LIMIT 1)
@@ -40,6 +43,7 @@ export async function readPristineClosurePlan(db,projectId,headId,successorId=nu
   LEFT JOIN attempts ca ON ca.id=t.candidate_id LEFT JOIN attempts va ON va.id=t.review_id
  )
  SELECT h.job_id AS "headId",h.resume_from AS "parentId",h.policy_revision AS policy,h.owner_id AS "ownerId",h.payload,h."grant",l.continuation_id AS "parentContinuation",
+  (SELECT k.payload FROM jobs k WHERE k.project_id=$1 AND k.id=h.resume_from) AS "parentPayload",
   (SELECT job_id FROM lineage WHERE resume_from IS NULL) AS "originId",
   (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.position) FROM manifest m) AS manifest,
   (SELECT jsonb_agg(DISTINCT a.task_id) FROM attempts a) AS "priorAttemptTaskIds",
@@ -64,6 +68,14 @@ export async function readPristineClosurePlan(db,projectId,headId,successorId=nu
   return anchor?planPristineAfterApproval({rows:r.manifest,anchor,priorAttemptTaskIds:r.priorAttemptTaskIds}):null
  }
  if(r.anchorAttempts.length!==4)return null
+ if(r.grant.emptyReviewAnswer===true){
+  const anchor=proveEmptyAnswerFrontierAnchor({verifiedLineage:true,sourceOnly:true,policy:r.policy,ownerId:r.ownerId,grant:r.grant,
+   task:t,headId:r.headId,parentId:r.parentId,parentContinuation:r.parentContinuation,parentPayload:r.parentPayload,
+   candidate:get(t.candidateId),review:get(t.reviewId),priorCandidate:get(r.grant.sourceCandidateId),priorReview:get(r.grant.reviewAttemptId),
+   localAttemptIds:r.localAttemptIds,digest})
+  const plan=anchor?planPristineAfterApproval({rows:r.manifest,anchor,priorAttemptTaskIds:r.priorAttemptTaskIds}):null
+  return plan?{...plan,taskIds:plan.taskIds.slice(0,5)}:null
+ }
  const anchor=proveClosureAnchor({verifiedLineage:true,sourceOnly:true,policy:r.policy,task:{...t,blockReason:t.reason},grant:r.grant,
   current:{jobId:r.headId,resumeFrom:r.parentId},prior:{jobId:r.parentId,continuationId:r.parentContinuation},
   candidate:get(t.candidateId),review:get(t.reviewId),priorCandidate:get(r.grant.sourceCandidateId),priorReview:get(r.grant.reviewAttemptId),

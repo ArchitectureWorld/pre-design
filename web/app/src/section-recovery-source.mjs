@@ -140,7 +140,9 @@ export async function sectionRecoverySource(db,projectId,jobId,{untouchedOnly=fa
      AND r.status IN ('partial','blocked') AND r.continuation_id IS NULL`,[projectId,jobId])
  if(untouchedOnly){
   if(rows.length!==1)return null
-  const closureSuccessor=rows[0].payload?.sectionRecovery?.closureFrontier?.kind==='independently-approved-pristine-frontier-v1'
+  const closureSuccessor=rows[0].payload?.sectionRecovery?.closureFrontier?.kind==='independently-approved-pristine-frontier-v1'||
+   (rows[0].payload?.sectionRecovery?.authorizedReviewRevision?.emptyReviewAnswer===true&&
+    rows[0].payload?.consistencyRevision===true&&rows[0].payload?.researchEditorialScope===true)
   const isClosure=closureSuccessor||rows[0].payload?.sectionRecovery?.authorizedReviewRevision?.projectionKind==='deferred-aside'||!!rows[0].payload?.sectionRecovery?.compactOutputResearch
   const closureFrontier=isClosure?await readPristineClosurePlan(db,projectId,jobId):null
   if(isClosure?!closureFrontier:!(await readyUntouchedDependencies(db,projectId,jobId)).length)return null
