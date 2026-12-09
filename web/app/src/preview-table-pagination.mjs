@@ -2,8 +2,8 @@ const capacity=error=>error?.code==='LAYOUT_PAGE_UNFIT'&&error.message.startsWit
 const standalone=item=>item?.table?.rows?.length>1&&!item.table.merges?.length&&!item.figure&&!item.figures?.length&&!item.chart&&!item.diagram&&!item.timeline&&!item.illustration&&!item.illustrations?.length&&!item.caseStudy
 const bound=(page,config)=>config.global||Object.keys(config.globalOverrides??{}).length||
  config.local?.[page.id]||config.manual?.[page.id]||config.contentMappings?.[page.id]||page.protectedLayout||page.contentMappingSource||page.illustrationPlan
-function splitTable(page,allPages,error){
- const table=page.item.table,mid=Math.ceil(table.rows.length/2),trailingId=page.id+'-table-2'
+function splitTable(page,allPages,error,mid=Math.ceil(page.item.table.rows.length/2)){
+ const table=page.item.table,trailingId=page.id+'-table-2'
  const sourcePageId=page.tablePart?.sourcePageId??page.id,offset=page.tablePart?.rowStart??0
  if(allPages.some(p=>p.id===trailingId))throw error
  return [table.rows.slice(0,mid),table.rows.slice(mid)].map((rows,i)=>{
@@ -20,9 +20,17 @@ export function compilePreviewTables(pages,config,compile){
  for(const page of pages){
   try{out.push(...compile([page],config));continue}catch(error){
    if(!capacity(error)||!standalone(page.item)||bound(page,config))throw error
-   try{
-    out.push(...compile(splitTable(page,[...pages,...out],error),config));didSplit=true
-   }catch(splitError){if(!capacity(splitError))throw splitError;throw error}
+   // Keep the established midpoint when it fits. A dense introduction
+   // stays on the first leaf, so try moving more rows to the continuation.
+   const allPages=[...pages,...out]
+   if(allPages.some(candidate=>candidate.id===page.id+'-table-2'))throw error
+   let fitted
+   for(let cut=Math.ceil(page.item.table.rows.length/2);cut>=1;cut--){
+    try{fitted=compile(splitTable(page,allPages,error,cut),config);break}
+    catch(splitError){if(!capacity(splitError))throw splitError}
+   }
+   if(!fitted)throw error
+   out.push(...fitted);didSplit=true
   }
  }
  return didSplit?out.map((page,index)=>({...page,number:index+1})):out
@@ -83,4 +91,26 @@ export async function verifySplitPreviewTables(initial,measuredError,config,comp
   try{return {pages,qa:await verify(pages)}}catch(nextError){error=nextError}
  }
  throw error
+}
+
+// A newly split lead may use its own measured empty gap without moving the
+// table or reducing reading size. This never edits authored content.
+export function fitMeasuredSplitLeadGap(page,issue,config){
+ const l=page.nativeLayout,part=page.tablePart
+ if(l?.renderer!=='pre-design-native-html-v2.0'||l.platformStructuredDefault!==true||l.layout?.kind!=='composition'||
+    !part||part.part!==1||part.parts<2||part.sourcePageId!==page.id||part.rowStart!==0||part.rowEnd!==page.item?.table?.rows?.length||
+    !standalone(page.item)||page.item.table.headerMerges?.length||bound(page,config)||config.mediaStyle||
+    l.resourceRefs?.length||Object.keys(l.manual??{}).some(k=>k!=='theme')||Object.keys(l.manual?.theme??{}).length||
+    Object.keys(page.nativeAssets??{}).length||issue.pageId!==page.id||issue.code!=='overflow'||issue.slot!=='claim'||issue.slotId||issue.binding||
+    ![issue.clientHeight,issue.scrollHeight,issue.clientWidth,issue.scrollWidth].every(Number.isFinite)||
+    issue.clientHeight<=0||issue.clientWidth<=0||issue.scrollHeight<=issue.clientHeight+2||issue.scrollWidth>issue.clientWidth+2)return null
+ const slots=l.layout.slots,height=l.canvas?.height
+ if(!Array.isArray(slots)||!Number.isFinite(height)||height<=0||slots.filter(s=>s.role==='claim').length!==1)return null
+ const i=slots.findIndex(s=>s.role==='claim'),slot=slots[i],next=slots[i+1]
+ if(!next||slot.binding||!['table','text','body'].includes(next.role)||
+    ![slot.rect?.y,slot.rect?.h,next.rect?.y].every(Number.isFinite)||
+    Math.abs(slot.rect.h*height-issue.clientHeight)>3)return null
+ const h=(issue.scrollHeight+2)/height
+ if(h<=slot.rect.h||h-slot.rect.h>.06||slot.rect.y+h+2/height>next.rect.y+1e-6)return null
+ return {...page,nativeLayout:{...l,layout:{...l.layout,slots:slots.map((s,k)=>k===i?{...s,rect:{...s.rect,h}}:s)}}}
 }

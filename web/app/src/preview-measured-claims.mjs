@@ -1,3 +1,4 @@
+import {fitMeasuredSplitLeadGap} from './preview-table-pagination.mjs'
 import {fitMeasuredPreviewMatrix} from './preview-table-matrix.mjs'
 import {resolvePage} from './layout-library/contract.mjs'
 const LEGACY='pre-design-native-html-v1.0';
@@ -130,7 +131,8 @@ export async function fitMixedSourcePreview(initial,error,config,compile,verify,
    if(page){replacements.set(i.pageId,page);fitted.add(i.pageId);remeasure.add(i.pageId)}
   }
   for(const i of issues.filter(i=>i.slot==='claim'&&!splitIds.has(i.pageId))){
-   const page=measuredPreviewClaimFit(index.get(i.pageId),i,config)??measuredCompactClaimFit(index.get(i.pageId),i,config,splitLeads.has(i.pageId));
+   const page=measuredPreviewClaimFit(index.get(i.pageId),i,config)??measuredCompactClaimFit(index.get(i.pageId),i,config,splitLeads.has(i.pageId))??
+     (splitLeads.has(i.pageId)?fitMeasuredSplitLeadGap(index.get(i.pageId),i,config):null);
    if(!page)throw error;
    replacements.set(i.pageId,page);fitted.add(i.pageId);
   }
