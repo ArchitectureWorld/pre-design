@@ -25,6 +25,7 @@ import {renderDraftGraphs} from './workflow-draft-graph-render.mjs'
 import {DRAFT_GRAPH_ARCHIVE_RECEIPT_SQL,frozenDraftGraphJob} from './workflow-draft-graph-receipt.mjs'
 import {createLogicGraphic} from './workflow-visual-vector.mjs'
 import {recoverBareTableRows} from './workflow-table-envelope.mjs'
+import {canRecoverTableAfterScopeFix} from './workflow-table-archive-scope.mjs'
 import {registerRelationReviewRoute} from './workflow-relation-review-route.mjs'
 import {buildLogicRelationPreview} from './workflow-visual-relation-preview.mjs'
 import {renderVisualDeck} from './workflow-visual-view.mjs'
@@ -2424,10 +2425,12 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
         }
         else if(body.archivedCarry?.mode==='table-rows-envelope'){
           await carriedArchiveSource(current,body.archivedCarry,conn)
-          const duplicate=await query(`SELECT 1 FROM jobs WHERE project_id=$1 AND kind='workflow'
-            AND payload#>>'{archivedCarry,sourceJobId}'=$2 AND payload#>>'{archivedCarry,mode}'='table-rows-envelope' LIMIT 1`,
+          const prior=await query(`SELECT j.status,j.error,j.payload#>>'{archivedCarry,responseHash}' AS "responseHash",
+            EXISTS(SELECT 1 FROM workflow_drafts d WHERE d.project_id=j.project_id AND d.job_id=j.id) AS "hasDraft"
+            FROM jobs j WHERE j.project_id=$1 AND j.kind='workflow'
+            AND j.payload#>>'{archivedCarry,sourceJobId}'=$2 AND j.payload#>>'{archivedCarry,mode}'='table-rows-envelope' LIMIT 2`,
             [current.id,body.archivedCarry.sourceJobId],conn)
-          if(duplicate.length)throw fail(409,'原表格回执已有一次恢复记录。')
+          if(!canRecoverTableAfterScopeFix(prior,body.archivedCarry.responseHash))throw fail(409,'原表格回执已有恢复记录。')
         }
         else if(body.archivedCarry||body.resumeLayoutJobId||body.sectionRecovery)await dossierIntegration.store.assertLayoutSourceCurrent(current,body.archivedCarry?.sourceJobId??body.resumeLayoutJobId??body.sectionRecovery.jobId,conn,{copyEnvelope:body.archivedCarry?.mode==='copy-only-envelope'})
         else if(kind==='workflow'){

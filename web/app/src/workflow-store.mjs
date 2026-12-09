@@ -4,6 +4,7 @@ import {imageEditTargets,imageRevisionPrompt,applyImageEdits} from './workflow-i
 import {acquirePresentationWebFigure} from './layout-library/presentation-image-sources.mjs'
 import {acceptEmbeddedFigure,figureAssetKey} from './layout-library/figure-source.mjs'
 import {caseStudyIssues} from './report-editorial.mjs'
+import {tableRestoreInheritsSourceMode} from './workflow-table-archive-scope.mjs'
 import {freezeSiteDesign,siteDesignPrompt,readSiteDesign,compileSiteSections,reuseSiteScript,SITE_DESIGN_SKILLS} from './workflow-site-design.mjs'
 import {bindExistingVisualAnchors} from './presentation-page-policy.mjs'
 import {compileResearchPlan,researchSkillHash} from './research-matrix.mjs'
@@ -400,7 +401,13 @@ export async function createWorkflowStore(db,{layoutLibrary,verifyLayoutPages,re
     const inherited=previous.document.research,adoptedIds=new Set(inherited?.findings?.map(finding=>finding.taskId))
     const plan=inherited?.reviewStatus==='approved'?inherited.plan:undefined
     const publicPlan=plan&&inherited.researchContinuationVersion===1?{...plan,tasks:plan.tasks.filter(task=>adoptedIds.has(task.id))}:plan
-    const issues=caseStudyIssues(blocks,evidence,undefined,{researchPlan:publicPlan})
+    let inheritedSourceOnly=false
+    if(job.payload.archivedCarry?.mode==='table-rows-envelope'&&previous.document.sourceOnlyResearchJobId){
+     const [baseWriter]=await query('SELECT id,kind,status,payload,result FROM jobs WHERE project_id=$1 AND id=$2',[p.id,previous.job_id],conn)
+     inheritedSourceOnly=tableRestoreInheritsSourceMode(previous,baseWriter,job.payload,webReads)
+     if(!inheritedSourceOnly)throw workflowError('基稿的原件研究模式未核实，不能承接该版表格草稿。')
+    }
+    const issues=caseStudyIssues(blocks,evidence,undefined,{researchPlan:publicPlan,sourceOnly:inheritedSourceOnly})
     if(issues.length)throw workflowError(issues[0].instruction)
    }
    if(job.payload.noteTargets&&!blocks.some(block=>workflowBlockItems(block).length))throw workflowError('批注修订后没有可展示的页面，已保留当前成果。')
