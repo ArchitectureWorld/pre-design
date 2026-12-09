@@ -140,12 +140,13 @@ export async function sectionRecoverySource(db,projectId,jobId,{untouchedOnly=fa
      AND r.status IN ('partial','blocked') AND r.continuation_id IS NULL`,[projectId,jobId])
  if(untouchedOnly){
   if(rows.length!==1)return null
-  const isClosure=rows[0].payload?.sectionRecovery?.authorizedReviewRevision?.projectionKind==='deferred-aside'||!!rows[0].payload?.sectionRecovery?.compactOutputResearch
+  const closureSuccessor=rows[0].payload?.sectionRecovery?.closureFrontier?.kind==='independently-approved-pristine-frontier-v1'
+  const isClosure=closureSuccessor||rows[0].payload?.sectionRecovery?.authorizedReviewRevision?.projectionKind==='deferred-aside'||!!rows[0].payload?.sectionRecovery?.compactOutputResearch
   const closureFrontier=isClosure?await readPristineClosurePlan(db,projectId,jobId):null
   if(isClosure?!closureFrontier:!(await readyUntouchedDependencies(db,projectId,jobId)).length)return null
   const {rows:[frozen]}=await db.query('SELECT policy_snapshot FROM jobs WHERE project_id=$1 AND id=$2',[projectId,jobId])
   return frozen?.policy_snapshot?.revision===Number(rows[0].revision)?
-    {...rows[0],policySnapshot:frozen.policy_snapshot,...(closureFrontier?{closureFrontier}:{})}:null
+    {...rows[0],policySnapshot:frozen.policy_snapshot,...(closureFrontier?{closureFrontier}:{}) ,...(closureSuccessor?{closureSuccessor:true}:{})}:null
  }
  if(!rows.length){
   const {rows:[report]}=await db.query(`SELECT j.id,j.payload,j.policy_snapshot->>'revision' AS revision

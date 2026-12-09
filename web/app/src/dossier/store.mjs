@@ -1,5 +1,6 @@
 import {proveArchiveCopyTaskInputs,proveArchiveCopySuccessor} from './archived-copy-task-inputs.mjs';
 import {copyEnvelopeReceipt} from '../recovered-copy-preview.mjs';
+import {proveResearchEditorialScope} from './research-editorial-scope.mjs';
 import {omitRejectedCopyInstruction} from './failed-copy-dossier.mjs';
 /** PostgreSQL adapter. All new tables are additive. Sources remain in existing materials/jobs. */
 import {randomUUID} from 'node:crypto';
@@ -322,16 +323,20 @@ async function taskDossier(c,p,job){
  return {snapshot,inputs,discussionJobId,annotationIds,publishedImageSource,publishedWritingSource,archivedWritingSource,
   stale:!normalCurrent&&!archivedWritingSource}
 }
-async function currentFrozenWorkflow(c,p,sourceJobId,snapshot,inputs){
+async function currentFrozenWorkflow(c,p,sourceJobId,snapshot,inputs,allowResearchEditorialScope=false){
  const [source]=await rows(c,'SELECT id,payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,sourceJobId])
  if(!snapshot&&!source)return
  const archived=source?.payload
  if(archived?.sourceTaskId)await recoveryPair(c,p.id,sourceJobId,archived.recoveryOfJobId)
  requireThat(snapshot&&archived&&snapshot.snapshotHash===archived.snapshotHash,'TASK_STALE','项目总档已变化，请按当前资料重新生成汇报。')
  const currentInputs=inputs??await readInputs(c,p)
- requireThat(taskInputHash(currentInputs,snapshot,archived.sourceJobId??sourceJobId,archived.discussionJobId,archived.annotationIds,archived.publishedWritingSource)===archived.inputHash,
-  'TASK_STALE','出现新的资料或用户决定，请按当前资料重新生成汇报。')
- return source
+ const inputHash=data=>taskInputHash(data,snapshot,archived.sourceJobId??sourceJobId,archived.discussionJobId,archived.annotationIds,archived.publishedWritingSource)
+ if(inputHash(currentInputs)===archived.inputHash)return source
+ if(allowResearchEditorialScope===true){
+  const editorial=await proveResearchEditorialScope(c,p,sourceJobId,snapshot,currentInputs)
+  if(editorial&&inputHash(editorial.projectedInputs)===archived.inputHash)return {...source,editorialScope:editorial.binding}
+ }
+ throw problem('TASK_STALE','出现新的资料或用户决定，请按当前资料重新生成汇报。')
 }
 export const workflowPendingMessage='资料或对话有新变化，请先更新项目总档，再生成正式阶段稿。'
 async function archiveSources(c,pid,sources){for(const s of sources)await c.query('INSERT INTO pd_dossier_sources(project_id,source_id,source_hash,payload) VALUES($1,$2,$3,$4) ON CONFLICT(project_id,source_id,source_hash) DO NOTHING',[pid,s.sourceId,s.sha256,s]);}
@@ -509,6 +514,12 @@ export async function createDossierStore(db){
     return {payload:task.payload,status:valid?'current':'stale',
       ...(valid?{}:{reason:'归档正文校订的原任务或资料边界已变化。'}),currentRevision:snapshot?.revision??0}
    }
+   if(task.payload.researchEditorialScope){
+    const proof=await proveResearchEditorialScope(c,p,task.payload.recoveryOfJobId,snapshot,inputs)
+    if(!proof||digest(proof.binding)!==digest(task.payload.researchEditorialScope))
+     return {payload:task.payload,status:'stale',reason:'原资料或待审排版已变化，研究接续停止。'}
+    return {payload:task.payload,...storedTaskState(task,snapshot,proof.projectedInputs)}
+   }
    return {payload:task.payload,...storedTaskState(task,snapshot,inputs)};
   });},
   async assertTaskCurrent(p,taskId){const task=await store.task(p,taskId);requireThat(task.status==='current','TASK_STALE',task.reason);return task;},
@@ -541,7 +552,7 @@ export async function createDossierStore(db){
    }
    throw problem('PENDING_INPUTS',workflowPendingMessage)
   },
-  async assertLayoutSourceCurrent(p,sourceJobId,c=db,{copyEnvelope=false,copyEnvelopeHeadId=null}={}){
+  async assertLayoutSourceCurrent(p,sourceJobId,c=db,{copyEnvelope=false,copyEnvelopeHeadId=null,allowResearchEditorialScope=false}={}){
    const snapshot=await head(c,p.id)
    if(copyEnvelope){
     const [frozen]=await rows(c,'SELECT payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,sourceJobId])
@@ -550,7 +561,7 @@ export async function createDossierStore(db){
       'TASK_STALE','原校订的冻结资料、任务或稿件已变化。')
     return
    }
-   await currentFrozenWorkflow(c,p,sourceJobId,snapshot)
+   return currentFrozenWorkflow(c,p,sourceJobId,snapshot,null,allowResearchEditorialScope)
   },
   async freezeForJob(p,job){
    if(!['chat','outline','workflow'].includes(job.kind))return null;
@@ -558,15 +569,17 @@ export async function createDossierStore(db){
     const sourceId=job.payload.sectionRecovery.jobId
     const {source}=await recoveryPair(c,p.id,job.id,sourceId)
     requireThat(repeatsSectionInstruction(job,source),'TASK_STALE','运行中的恢复请求与已保存指令不符。')
-    await store.assertLayoutSourceCurrent(p,sourceId,c)
+    const allowResearchEditorialScope=job.payload.researchEditorialScope===true&&job.payload.continueUntouchedDependencies===true&&
+       job.payload.projectSourceOnly===true&&job.payload.sectionResearchOnly===true&&!job.payload.generatePresentation&&!!job.payload.sectionRecovery.closureFrontier
+    const frozen=await store.assertLayoutSourceCurrent(p,sourceId,c,{allowResearchEditorialScope})
     const [prior]=await rows(c,'SELECT * FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,sourceId])
     if(!prior)return null // Both the original job and current project have no dossier.
     requireThat(prior.payload.projectId===p.id&&prior.id===prior.payload.taskId,'TASK_STALE','原作业的冻结资料包身份不一致。')
     const sourceTaskId=prior.payload.sourceTaskId??prior.id,sourceJobId=prior.payload.sourceJobId??sourceId
-    const fingerprint=digest({jobId:job.id,recoveryOfJobId:sourceId,sourceTaskId,sourceJobId,snapshotHash:prior.payload.snapshotHash,inputFingerprint:source.payload.inputFingerprint})
+    const fingerprint=digest({jobId:job.id,recoveryOfJobId:sourceId,sourceTaskId,sourceJobId,snapshotHash:prior.payload.snapshotHash,inputFingerprint:source.payload.inputFingerprint,...(frozen?.editorialScope?{researchEditorialScope:frozen.editorialScope}:{})})
     const [link]=await rows(c,'SELECT fingerprint,payload FROM pd_dossier_tasks WHERE project_id=$1 AND job_id=$2',[p.id,job.id])
     if(link){requireThat(link.fingerprint===fingerprint,'TASK_STALE','该恢复作业已关联不同的原任务。');return link.payload}
-    const taskId=randomUUID(),payload={...prior.payload,taskId,sourceTaskId,sourceJobId,recoveryOfJobId:sourceId}
+    const taskId=randomUUID(),payload={...prior.payload,taskId,sourceTaskId,sourceJobId,recoveryOfJobId:sourceId,...(frozen?.editorialScope?{researchEditorialScope:frozen.editorialScope}:{})}
     await c.query('INSERT INTO pd_dossier_tasks(id,project_id,request_id,fingerprint,job_id,query,payload) VALUES($1,$2,$3,$4,$5,$6,$7)',
      [taskId,p.id,'job-'+job.id,fingerprint,job.id,prior.query,payload])
     return payload

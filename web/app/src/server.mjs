@@ -2099,6 +2099,19 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           const scopedAnswerOnly=sourceOnlyGapRepair&&(exactGapRepair||body.consistencyRevision===true&&allowsFrozenSourceAnswerAmendment(prior,source?.authorizedReviewRevision,sectionContractHash))
           if(sourceOnlyGapRepair&&body.consistencyRevision===true&&!scopedAnswerOnly)
             throw Object.assign(fail(409,'限定答句返修须绑定只有原资料、完整原审核及冻结版本。'),{code:'SECTION_RECOVERY_MISMATCH'})
+          if(source?.closureSuccessor===true){
+            if(current.owner_id!==req.user.id||body.continueUntouchedDependencies!==true||body.sectionResearchOnly!==true||
+               body.projectSourceOnly!==true||body.generatePresentation||body.publicResearch||body.automaticPublicResearch||
+               body.policyResearch||(body.publicEvidence??[]).length||!source.closureFrontier||
+               !/^[a-f0-9]{64}$/u.test(prior.reportSkillHash??'')||prior.inputFingerprint!==body.inputFingerprint||
+               prior.outlineInputHash!==outline.currentInputHash||prior.sectionContractHash!==sectionContractHash||
+               Number(source.revision)!==(await platform.getPolicy()).revision)
+              throw Object.assign(fail(409,'仅可接续同一审核链的原件研究。'),{code:'SECTION_RECOVERY_MISMATCH'})
+            // Carried only as archived provenance for research; this path exits
+            // before report writing and does not select a writer or change its skill.
+            body.reportSkillHash=prior.reportSkillHash
+            body.researchEditorialScope=true
+          }
           if((scopedAnswerOnly||source?.closureFrontier||source?.conditionalOptions)&&prior.baseDraftId!==body.baseDraftId){
             // The section-only continuation does not publish. Keep an already
             // rendered newer preview intact, but validate the old draft as part
@@ -2602,7 +2615,7 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
             [current.id,body.archivedCarry.sourceJobId],conn)
           if(prior.length)throw fail(409,'原标题回执已有一次恢复记录。')
         }
-        else if(body.archivedCarry||body.resumeLayoutJobId||body.sectionRecovery)await dossierIntegration.store.assertLayoutSourceCurrent(current,body.archivedCarry?.sourceJobId??body.resumeLayoutJobId??body.sectionRecovery.jobId,conn,{copyEnvelope:body.archivedCarry?.mode==='copy-only-envelope'})
+        else if(body.archivedCarry||body.resumeLayoutJobId||body.sectionRecovery)await dossierIntegration.store.assertLayoutSourceCurrent(current,body.archivedCarry?.sourceJobId??body.resumeLayoutJobId??body.sectionRecovery.jobId,conn,{copyEnvelope:body.archivedCarry?.mode==='copy-only-envelope',allowResearchEditorialScope:body.researchEditorialScope===true})
         else if(kind==='workflow'){
           const retry=await dossierIntegration.store.assertWorkflowInputsCurrent(current,body,conn,
             ()=>matchingSectionInstructionRetry(conn,current.id,body,policy))
