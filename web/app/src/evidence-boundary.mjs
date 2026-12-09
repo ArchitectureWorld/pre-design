@@ -4,6 +4,10 @@ const uncertain=/(?:暂无依据认定|不能认定|不宜判断|无法确认|�
 const edge=/(?:沿|贴近|邻接|毗邻|紧邻)[^。；，]{0,14}(?:边缘|边界|北侧|南侧|东侧|西侧|一侧|北缘|南缘|东缘|西缘)/u
 const deduction=/可(?:落位|使用|利用|建设|布置)(?:空间|范围|面积)[^。；，]{0,9}(?:小于|少于|不足|减少|缩减|扣除)/gu
 const overlap=/(?:测量|测绘|叠合|套合|实测|坐标|相交|重叠|占用)[^。；，]{0,16}(?:重叠|相交|占用|扣减|核减|平方米)/u
+// Non-operating or low-impact design choices do not establish a regulatory exemption.
+const permitExemption=/(?:不依赖|无需|无须|不用|不必|免于|免办|不需要)(?:(?:再行|另行|事先|办理|申请|取得|经过|履行|比照)\s*){0,3}[\p{Script=Han}]{0,10}?(?:许可证|审批|许可|备案|报批|审查|环评)(?![\p{Script=Han}]*(?:待核|待确认|是否适用))/gu
+const tiedToAuthority=/(?:待主管部门确认是否|须由有权机关确认是否|仅在[^。；，]{0,28}(?:主管部门|有权机关)[^。；，]{0,9}(?:确认|认定|明确)可?|能否|是否)$/u
+const permitQuestion='运营范围不等于许可豁免。核对该项手续的名称、具体行为、主体、地域及适用时点；仅有治理目标、原则、资金或较小扰动不能证明无需手续。适用原件明确且对象、范围及时点一致则照常通过。可保留不开展某类运营的条件性方案，将未核的程序留作前提，不因缺许可否决概念。';
 const signal=(raw,cites)=>raw.filter(i=>Number.isInteger(i)&&i>=0&&cites[i]?.kind==='content'&&typeof cites[i].quote==='string').slice(0,24);
 const contexts=(text,pattern)=>[...text.matchAll(pattern)].map(m=>({match:m[0],prefix:text.slice(0,m.index).split(/[。；;，]/u).at(-1)}));
 export function evidenceBoundaryHints(finding,cites){
@@ -21,6 +25,13 @@ export function evidenceBoundaryHints(finding,cites){
   for(const h of contexts(f.text,deduction)){
    const index=available.filter(i=>edge.test(cites[i].quote));
    if(!uncertain.test(h.prefix)&&index.length&&!available.some(i=>overlap.test(cites[i].quote)))out.push({target:f.target,original:h.match,evidenceIndexes:index.slice(0,4),reason:'adjacency-is-not-footprint-loss'});
+  }
+  for(const h of contexts(f.text,permitExemption)){
+   if(!uncertain.test(h.prefix)&&!tiedToAuthority.test(h.prefix)){
+    const sameClause=f.target==='finding.answer'?fields.filter(other=>other!==f&&other.text.includes(h.match)):[f];
+    const exact=sameClause.length===1?signal(sameClause[0].evidenceIndexes,cites).slice(0,4):[];
+    out.push({target:f.target,original:h.match,evidenceIndexes:exact,reason:'activity-scope-is-not-permission',reviewQuestion:permitQuestion});
+   }
   }
   if(out.length>=8)return out.slice(0,8)
  }

@@ -651,3 +651,8 @@ An explicit administrator-only route may continue one unattempted registered dir
 ## Avoid treating draft agenda count as a project quantity
 - A copy-only title edit may remove the count in an entire recognized drafting-agenda title, such as a count of the questions a document will answer. The replacement must add no quantity. Real counts, qualifications, body claims, figures, table cells and evidence remain protected.
 - Explicit Chinese counts of items, types, locations, structures and sets retain the ordinary quantity safeguards. Verified against 97 regression tests and the previously rejected synthetic single-page archive. The archived check itself does not save or publish a report.
+
+## Reviewer advisory: an activity scope does not establish an exemption
+- Flag clear claims that a permit, approval or filing is unnecessary, with exact candidate wording and bound local evidence. When the answer repeats one uniquely matched conclusion, use that conclusion's evidence; if ambiguous, do not invent a citation.
+- The reviewer still makes the decision. Comparable, effective evidence may support the claim. Do not suppress creative options merely because applicability or approvals are unknown; describe the non-operating alternative and keep the unanswered condition. No reinterpretation of already published documents.
+- Host regression: 32 tests passed. The previously missed line in a saved real candidate was surfaced in both the answer and proposal once, without modifying either.
