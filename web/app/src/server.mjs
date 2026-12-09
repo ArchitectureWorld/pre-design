@@ -113,6 +113,7 @@ import {reframeArchivedClientPage} from './stage-batched-editorial/client-refram
 import {prepareClientChronology} from './stage-batched-editorial/client-chronology.mjs'
 import {bindArchivedReply} from './stage-batched-editorial/archive-only-reply.mjs'
 import {splitBoundCopyArchive,residualCopyPrompt,mergeResidualCopy} from './stage-batched-editorial/residual.mjs'
+import {recoverArchivedCopy} from './field-archive-copy.mjs'
 import {prepareResidual,mergeResidual} from './field-residual.mjs'
 import {authorizeFieldRetry,compileFieldPatch,applyFieldPatch} from './field-patch.mjs'
 import {scopedEditorialPlan,applyScopedEditorial,recoverDuplicateEditorialPage,tableRepairIssues} from './source-only-editorial.mjs'
@@ -1270,9 +1271,18 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                 JSON.stringify({slots,feedback:remainingFeedback,findings})
               workflowStructurePhase='editorial_revision'
               await dossierIntegration.store.assertJobCurrent(p,job.dossierTask)
+              if(job.payload.stageFieldFinalReplayOf){
+                if(!remainder)throw fail(409,'终轮归档缺少原定点校验。')
+                const items=await workers.replayWorkflowRepairs(p,job.payload.stageFieldFinalReplayOf,controller.signal)
+                if(!Array.isArray(items)||items.length!==1||!Array.isArray(items[0].webReads)||items[0].webReads.length||
+                   createHash('sha256').update(items[0].response).digest('hex')!==job.payload.stageFieldFinalReplayHash)
+                  throw fail(409,'终轮逐字段归档不匹配。')
+                result={response:recoverArchivedCopy(remainder.plan,items[0].response),eventCount:0,modelCalls:0,webReads:[]}
+              }else{
               const repair=await runText('report',p,prompt,{structuredWorkflow:true})
               if(!Array.isArray(repair.webReads)||repair.webReads.length)throw fail(409,'修订尝试引入了外部来源，原稿保留。')
               result={...repair,response:remainder?mergeResidual(remainder,repair.response):applyFieldPatch(plan,repair.response)}
+              }
             }else{
             if(job.payload.resumeEditorialJobId){
               if(!feedback?.length)throw Object.assign(fail(409,'该原稿已通过，不再加载返修稿。'),{code:'SOURCE_ONLY_EDITORIAL'})
@@ -2205,12 +2215,12 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
           throw fail(409,'原稿或当前模型策略版本不同，不能恢复。')
         sourcePolicy=source.policy_snapshot
       }
-      if(body.replayConditionArchiveJobId||body.stageBatchArchiveAfterJobId||body.finalEditorialReplayJobId){
+      if(body.replayConditionArchiveJobId||body.stageBatchArchiveAfterJobId||body.finalEditorialReplayJobId||body.stageFieldFinalReplayOf){
         requireAdmin(req)
         sourcePolicy=await platform.snapshotPolicy(['parent','text','vision'])
       }
       if(body.sourceTimelineArchiveHash)sourcePolicy=await platform.snapshotPolicy(['parent','text','vision'])
-      const paid = kind !== 'confirm' && !thresholdQualification(body) && !body.qualificationHistoryCarryOf && !body.qualificationRecovery && !body.qualificationScopeArchiveOf && !body.finalEditorialReplayJobId && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.sourceTimelineArchiveHash && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
+      const paid = kind !== 'confirm' && !body.stageFieldFinalReplayOf && !thresholdQualification(body) && !body.qualificationHistoryCarryOf && !body.qualificationRecovery && !body.qualificationScopeArchiveOf && !body.finalEditorialReplayJobId && !body.retainedChronologyRepairJobId && !body.stageBatchArchiveAfterJobId && !body.replayConditionArchiveJobId && !body.restoreEditorialMediaJobId && !body.sourceTimelineArchiveHash && !body.archivedCarry && !body.sectionRecovery?.savedTechnicalReview && !body.sectionRecovery?.archivedReviewEnvelope && !body.sectionRecovery?.archivedResearchEnvelope && !body.resumeLayoutJobId && !body.resumeDossierJobId && !(kind==='outline'&&body.resumeOutlineJobId) && !(kind === 'report' && body.mode === 'research-summary')
       const required = kind===SOURCE_PHOTO_JOB ? ['vision'] : kind==='workflow'&&body.sectionAgents ? (body.sectionResearchOnly?['text','vision']:['parent','text','vision']) : kind === 'page-image-design'||kind==='workflow'&&body.sitePlan?.some(point=>point.references?.length&&!point.observation) ? ['parent','vision'] : kind === 'research' ? ['parent', 'text', 'web'] : kind === 'report' ? reportModelRoles(reportSelection) : ['parent']
       // A zero-model qualification replay still verifies the same configured policy identity.
       const policy = paid||thresholdQualification(body)||body.qualificationHistoryCarryOf||body.qualificationRecovery||body.qualificationScopeArchiveOf ? await platform.snapshotPolicy(required) : sourcePolicy??null
@@ -2458,12 +2468,12 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               const attempts=await query(`SELECT j.id,COALESCE(j.owner_id,p.owner_id) AS owner_id,j.status,j.error,j.payload,j.policy_snapshot,
                 EXISTS(SELECT 1 FROM workflow_drafts d WHERE d.job_id=j.id) AS saved
                 FROM jobs j JOIN projects p ON p.id=j.project_id
-                WHERE j.project_id=$1 AND j.kind='workflow' AND j.payload->>'repairSourceDraftJobId'=$2 LIMIT 3`,
+                WHERE j.project_id=$1 AND j.kind='workflow' AND j.payload->>'repairSourceDraftJobId'=$2 LIMIT 4`,
                 [current.id,body.repairSourceDraftJobId],conn)
-              const earlier=attempts.filter(a=>a.id!==body.stageFieldResidualOf)
+              const earlier=attempts.filter(a=>a.id!==body.stageFieldResidualOf&&a.id!==body.stageFieldFinalReplayOf)
               if(body.stageFieldResidualOf){
                 const terminal=attempts.find(a=>a.id===body.stageFieldResidualOf),z=terminal?.payload
-                if(attempts.length!==2||!terminal||terminal.saved||terminal.status!=='failed'||terminal.owner_id!==current.owner_id||
+                if(attempts.length!==(body.stageFieldFinalReplayOf?3:2)||!terminal||terminal.saved||terminal.status!=='failed'||terminal.owner_id!==current.owner_id||
                    !isDeepStrictEqual(terminal.policy_snapshot,policy)||
                    !['项目版本已变化，请刷新后重新提交。','本次执行未完成，请查看研究状态或由管理员检查运行记录。'].includes(terminal.error)||
                    z?.stageFieldRetryOf!==body.stageFieldRetryOf||z.stageFieldResidualOf||z.stageFieldArchiveHash!==body.stageFieldArchiveHash||
@@ -2476,6 +2486,21 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                 if(!Array.isArray(old)||old.length!==1||!Array.isArray(old[0].webReads)||old[0].webReads.length||
                    createHash('sha256').update(old[0].response).digest('hex')!==body.stageFieldResidualHash)
                   throw fail(409,'首次逐字段返修的实际归档不匹配。')
+              }
+              if(body.stageFieldFinalReplayOf){
+                const terminal=attempts.find(a=>a.id===body.stageFieldFinalReplayOf),z=terminal?.payload
+                if(attempts.length!==3||!terminal||terminal.saved||terminal.status!=='failed'||terminal.owner_id!==current.owner_id||
+                   !isDeepStrictEqual(terminal.policy_snapshot,policy)||
+                   !['项目版本已变化，请刷新后重新提交。','本次执行未完成，请查看研究状态或由管理员检查运行记录。'].includes(terminal.error)||
+                   z?.stageFieldFinalReplayOf||z?.allowStageDraft!==true||z.projectSourceOnly!==true||z.generatePresentation||
+                   !['repairSourceDraftJobId','approvedSourceJobId','baseRevision','baseDraftId','inputFingerprint','outlineVersion','outlineInputHash',
+                     'stageFieldRetryOf','stageFieldArchiveHash','stageFieldResidualOf','stageFieldResidualHash'].every(k=>Object.hasOwn(z,k)&&z[k]===body[k]))
+                  throw fail(409,'仅可承接同一范围终轮未保存的逐字段归档。')
+                await dossierIntegration.store.assertLayoutSourceCurrent(current,terminal.id,conn)
+                const entries=await workers.replayWorkflowRepairs(current,terminal.id)
+                if(!Array.isArray(entries)||entries.length!==1||!Array.isArray(entries[0].webReads)||entries[0].webReads.length||
+                   createHash('sha256').update(entries[0].response).digest('hex')!==body.stageFieldFinalReplayHash)
+                  throw fail(409,'终轮逐字段归档不匹配。')
               }
               if(current.owner_id!==req.user.id||!isDeepStrictEqual(prior.policy_snapshot,policy)||
                  !authorizeFieldRetry(earlier,{...body,ownerId:current.owner_id},policy))
@@ -2714,6 +2739,16 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
     const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,repairSourceDraftJobId:idSchema,
       stageFieldRetryOf:idSchema,stageFieldArchiveHash:sha,stageFieldResidualOf:idSchema,stageFieldResidualHash:sha}).strict().parse(req.body)
     if(new Set([body.approvedSourceJobId,body.repairSourceDraftJobId,body.stageFieldRetryOf,body.stageFieldResidualOf]).size!==4)
+      throw fail(409,'各阶段必须使用独立回执。')
+    return enqueue(req,'workflow',{...body,allowStageDraft:true,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
+  })
+  app.post('/api/projects/:id/workflow/source-only-stage-field-archive-replay',req=>{
+    requireAdmin(req)
+    const sha=z.string().regex(/^[a-f0-9]{64}$/u)
+    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,repairSourceDraftJobId:idSchema,
+      stageFieldRetryOf:idSchema,stageFieldArchiveHash:sha,stageFieldResidualOf:idSchema,stageFieldResidualHash:sha,
+      stageFieldFinalReplayOf:idSchema,stageFieldFinalReplayHash:sha}).strict().parse(req.body)
+    if(new Set([body.approvedSourceJobId,body.repairSourceDraftJobId,body.stageFieldRetryOf,body.stageFieldResidualOf,body.stageFieldFinalReplayOf]).size!==5)
       throw fail(409,'各阶段必须使用独立回执。')
     return enqueue(req,'workflow',{...body,allowStageDraft:true,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
