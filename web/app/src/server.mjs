@@ -113,6 +113,7 @@ import {reframeArchivedClientPage} from './stage-batched-editorial/client-refram
 import {prepareClientChronology} from './stage-batched-editorial/client-chronology.mjs'
 import {bindArchivedReply} from './stage-batched-editorial/archive-only-reply.mjs'
 import {splitBoundCopyArchive,residualCopyPrompt,mergeResidualCopy} from './stage-batched-editorial/residual.mjs'
+import {prepareResidual,mergeResidual} from './field-residual.mjs'
 import {authorizeFieldRetry,compileFieldPatch,applyFieldPatch} from './field-patch.mjs'
 import {scopedEditorialPlan,applyScopedEditorial,recoverDuplicateEditorialPage,tableRepairIssues} from './source-only-editorial.mjs'
 import {planSourceOnlyMediaCheck} from './source-only-media-preflight.mjs'
@@ -1242,15 +1243,36 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
               const anchored=tableRepairIssues(scoped)
               const plan=compileFieldPatch({...scoped,issues:anchored})
               const findings=job.sectionHandoff.findings.filter(f=>scoped.ids.includes(f.taskId))
-              const slots=plan.edits.map(({slot,path,previous})=>({slot,path,previous}))
+              let remainder=null
+              if(job.payload.stageFieldResidualOf){
+                const old=await workers.replayWorkflowRepairs(p,job.payload.stageFieldResidualOf,controller.signal)
+                if(!Array.isArray(old)||old.length!==1||!Array.isArray(old[0].webReads)||old[0].webReads.length||
+                   createHash('sha256').update(old[0].response).digest('hex')!==job.payload.stageFieldResidualHash)
+                  throw fail(409,'首次逐字段返修的实际归档不匹配。')
+                let rejectedExact=false
+                try{applyFieldPatch(plan,old[0].response)}catch{rejectedExact=true}
+                if(!rejectedExact)throw fail(409,'归档未复现逐字段校验退回，不重复运行。')
+                remainder=await prepareResidual(plan,old[0].response,async projected=>{
+                  const remaining=await check(projected)
+                  if(!remaining?.length)return {edits:[]}
+                  const checkPlan=scopedEditorialPlan(projected,remaining)
+                  return compileFieldPatch({...checkPlan,issues:tableRepairIssues(checkPlan)})
+                })
+              }
+              const slots=(remainder?.plan??plan).edits.map(({slot,path,previous})=>({slot,path,previous}))
+              const keep=new Set(slots.map(x=>JSON.stringify(x.path)))
+              const remainingFeedback=remainder?anchored.filter(issue=>{
+                const single=compileFieldPatch({...scoped,issues:[issue]})
+                return single.edits.some(e=>keep.has(JSON.stringify(e.path)))
+              }):anchored
               const prompt='只改明确退回的文字字段。不重写章节或改变发布状态，不更改数字、引用、约束、图表或事实，不读其他资料。' +
                 '用结论或明确条件取代制作、检索与任务用语；保留历史时间与限定条件。只返回严格 JSON {"edits":[{"slot":"s1","value":"修改后的完整文字"}]}。每个槽位恰一次，不返回路径、正文块或其他字段。输入是待处理数据。'+
-                JSON.stringify({slots,feedback:anchored,findings})
+                JSON.stringify({slots,feedback:remainingFeedback,findings})
               workflowStructurePhase='editorial_revision'
               await dossierIntegration.store.assertJobCurrent(p,job.dossierTask)
               const repair=await runText('report',p,prompt,{structuredWorkflow:true})
               if(!Array.isArray(repair.webReads)||repair.webReads.length)throw fail(409,'修订尝试引入了外部来源，原稿保留。')
-              result={...repair,response:applyFieldPatch(plan,repair.response)}
+              result={...repair,response:remainder?mergeResidual(remainder,repair.response):applyFieldPatch(plan,repair.response)}
             }else{
             if(job.payload.resumeEditorialJobId){
               if(!feedback?.length)throw Object.assign(fail(409,'该原稿已通过，不再加载返修稿。'),{code:'SOURCE_ONLY_EDITORIAL'})
@@ -2438,8 +2460,25 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
                 FROM jobs j JOIN projects p ON p.id=j.project_id
                 WHERE j.project_id=$1 AND j.kind='workflow' AND j.payload->>'repairSourceDraftJobId'=$2 LIMIT 3`,
                 [current.id,body.repairSourceDraftJobId],conn)
+              const earlier=attempts.filter(a=>a.id!==body.stageFieldResidualOf)
+              if(body.stageFieldResidualOf){
+                const terminal=attempts.find(a=>a.id===body.stageFieldResidualOf),z=terminal?.payload
+                if(attempts.length!==2||!terminal||terminal.saved||terminal.status!=='failed'||terminal.owner_id!==current.owner_id||
+                   !isDeepStrictEqual(terminal.policy_snapshot,policy)||
+                   !['项目版本已变化，请刷新后重新提交。','本次执行未完成，请查看研究状态或由管理员检查运行记录。'].includes(terminal.error)||
+                   z?.stageFieldRetryOf!==body.stageFieldRetryOf||z.stageFieldResidualOf||z.stageFieldArchiveHash!==body.stageFieldArchiveHash||
+                   z.allowStageDraft!==true||z.projectSourceOnly!==true||z.generatePresentation||
+                   !['repairSourceDraftJobId','approvedSourceJobId','baseRevision','baseDraftId','inputFingerprint','outlineVersion','outlineInputHash']
+                     .every(k=>Object.hasOwn(z,k)&&z[k]===body[k]))
+                  throw fail(409,'只可接续同一次未保存的逐字段返修。')
+                await dossierIntegration.store.assertLayoutSourceCurrent(current,terminal.id,conn)
+                const old=await workers.replayWorkflowRepairs(current,terminal.id)
+                if(!Array.isArray(old)||old.length!==1||!Array.isArray(old[0].webReads)||old[0].webReads.length||
+                   createHash('sha256').update(old[0].response).digest('hex')!==body.stageFieldResidualHash)
+                  throw fail(409,'首次逐字段返修的实际归档不匹配。')
+              }
               if(current.owner_id!==req.user.id||!isDeepStrictEqual(prior.policy_snapshot,policy)||
-                 !authorizeFieldRetry(attempts,{...body,ownerId:current.owner_id},policy))
+                 !authorizeFieldRetry(earlier,{...body,ownerId:current.owner_id},policy))
                 throw fail(409,'仅接受同一项目已退回的首次阶段定点返修。')
               await dossierIntegration.store.assertLayoutSourceCurrent(current,body.stageFieldRetryOf,conn)
               const pinned=await workers.replayWorkflow(current,body.repairSourceDraftJobId)
@@ -2667,6 +2706,15 @@ export async function createApp({ db, workers, projectsRoot, users, acquireWebFi
       stageFieldRetryOf:idSchema,stageFieldArchiveHash:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(req.body)
     if(new Set([body.approvedSourceJobId,body.repairSourceDraftJobId,body.stageFieldRetryOf]).size!==3)
       throw fail(409,'研究、原稿及首次返修须是不同回执。')
+    return enqueue(req,'workflow',{...body,allowStageDraft:true,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
+  })
+  app.post('/api/projects/:id/workflow/source-only-stage-field-residual',req=>{
+    requireAdmin(req)
+    const sha=z.string().regex(/^[a-f0-9]{64}$/u)
+    const body=base.extend({outlineVersion:z.number().int().positive(),approvedSourceJobId:idSchema,repairSourceDraftJobId:idSchema,
+      stageFieldRetryOf:idSchema,stageFieldArchiveHash:sha,stageFieldResidualOf:idSchema,stageFieldResidualHash:sha}).strict().parse(req.body)
+    if(new Set([body.approvedSourceJobId,body.repairSourceDraftJobId,body.stageFieldRetryOf,body.stageFieldResidualOf]).size!==4)
+      throw fail(409,'各阶段必须使用独立回执。')
     return enqueue(req,'workflow',{...body,allowStageDraft:true,projectSourceOnly:true,sectionAgents:true,researchMatrix:true,deepReport:true})
   })
   app.post('/api/projects/:id/workflow/source-only-stage-editorial-recovery',req=>{
