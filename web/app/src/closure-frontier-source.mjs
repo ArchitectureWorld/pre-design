@@ -1,3 +1,4 @@
+import {readInheritedReviewFrontier} from './inherited-review-frontier-source.mjs'
 import {proveEmptyAnswerFrontierAnchor} from './empty-answer-frontier-anchor.mjs'
 import {readCompactResearchGrant} from './compact-research-grant.mjs'
 import {proveCompactFrontierAnchor} from './compact-frontier-anchor.mjs'
@@ -53,7 +54,7 @@ export async function readPristineClosurePlan(db,projectId,headId,successorId=nu
    WHERE a.id IN (m."candidateId",m."reviewId") OR a.id::text IN (h."grant"->>'sourceCandidateId',h."grant"->>'reviewAttemptId')) AS "anchorAttempts"
  FROM anchor h JOIN lineage l ON l.depth=1
  `,[projectId,headId,successorId])
- if(rows.length===0)return readClosureSuccessor(db,projectId,headId,successorId)
+ if(rows.length===0)return (await readClosureSuccessor(db,projectId,headId,successorId))??readInheritedReviewFrontier(db,projectId,headId,successorId)
  const r=rows[0]
  if(rows.length!==1||!r.originId||!r.grant||!isOriginalMaterialsLane(r.payload)||!Array.isArray(r.manifest)||
     !Array.isArray(r.anchorAttempts)||

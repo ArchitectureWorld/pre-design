@@ -142,7 +142,9 @@ export async function sectionRecoverySource(db,projectId,jobId,{untouchedOnly=fa
   if(rows.length!==1)return null
   const closureSuccessor=rows[0].payload?.sectionRecovery?.closureFrontier?.kind==='independently-approved-pristine-frontier-v1'||
    (rows[0].payload?.sectionRecovery?.authorizedReviewRevision?.emptyReviewAnswer===true&&
-    rows[0].payload?.consistencyRevision===true&&rows[0].payload?.researchEditorialScope===true)
+    rows[0].payload?.consistencyRevision===true&&rows[0].payload?.researchEditorialScope===true)||
+   (typeof rows[0].payload?.sectionRecovery?.outputLimitReview?.originJobId==='string'&&
+    rows[0].payload?.sectionRecovery?.outputLimitReview?.sourceOnly===true&&rows[0].payload?.researchEditorialScope===true)
   const isClosure=closureSuccessor||rows[0].payload?.sectionRecovery?.authorizedReviewRevision?.projectionKind==='deferred-aside'||!!rows[0].payload?.sectionRecovery?.compactOutputResearch
   const closureFrontier=isClosure?await readPristineClosurePlan(db,projectId,jobId):null
   if(isClosure?!closureFrontier:!(await readyUntouchedDependencies(db,projectId,jobId)).length)return null
