@@ -93,12 +93,14 @@ export async function verifySplitPreviewTables(initial,measuredError,config,comp
  throw error
 }
 
-// A newly split lead may use its own measured empty gap without moving the
+// A fresh native table or a newly split lead can use its measured empty gap without moving the
 // table or reducing reading size. This never edits authored content.
-export function fitMeasuredSplitLeadGap(page,issue,config){
+export function fitMeasuredSplitLeadGap(page,issue,config,{allowUnpartitioned=false}={}){
  const l=page.nativeLayout,part=page.tablePart
+ const eligiblePart=part?part.part===1&&part.parts>=2&&part.sourcePageId===page.id&&part.rowStart===0&&part.rowEnd===page.item?.table?.rows?.length:
+    allowUnpartitioned===true&&page.finalVisual===true&&!page.tableContinuation
  if(l?.renderer!=='pre-design-native-html-v2.0'||l.platformStructuredDefault!==true||l.layout?.kind!=='composition'||
-    !part||part.part!==1||part.parts<2||part.sourcePageId!==page.id||part.rowStart!==0||part.rowEnd!==page.item?.table?.rows?.length||
+    !eligiblePart||
     !standalone(page.item)||page.item.table.headerMerges?.length||bound(page,config)||config.mediaStyle||
     l.resourceRefs?.length||Object.keys(l.manual??{}).some(k=>k!=='theme')||Object.keys(l.manual?.theme??{}).length||
     Object.keys(page.nativeAssets??{}).length||issue.pageId!==page.id||issue.code!=='overflow'||issue.slot!=='claim'||issue.slotId||issue.binding||

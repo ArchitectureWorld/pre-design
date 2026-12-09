@@ -57,3 +57,13 @@ test('refuses outside-gap, wrong lineage or bound layout',()=>{
  assert.equal(fitMeasuredSplitLeadGap(p,gapIssue,{manual:{p:{}}}),null);
  assert.equal(fitMeasuredSplitLeadGap({...p,nativeAssets:{original:true}},gapIssue,{}),null);
 })
+test('an unpartitioned final native claim safely uses its own measured gap',()=>{
+ const source=splitLead(),{tablePart,...p}=source
+ p.finalVisual=true
+ const q=fitMeasuredSplitLeadGap(p,gapIssue,{}, {allowUnpartitioned:true})
+ assert.equal(q?.nativeLayout.layout.slots[1].rect.h*900,210)
+ assert.equal(q?.tablePart,undefined)
+ assert.equal(fitMeasuredSplitLeadGap(p,gapIssue,{}),null)
+ assert.equal(fitMeasuredSplitLeadGap({...p,finalVisual:false},gapIssue,{}, {allowUnpartitioned:true}),null)
+ assert.equal(fitMeasuredSplitLeadGap({...p,nativeAssets:{figure:true}},gapIssue,{}, {allowUnpartitioned:true}),null)
+})

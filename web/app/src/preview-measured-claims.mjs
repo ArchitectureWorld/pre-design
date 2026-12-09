@@ -132,7 +132,8 @@ export async function fitMixedSourcePreview(initial,error,config,compile,verify,
   }
   for(const i of issues.filter(i=>i.slot==='claim'&&!splitIds.has(i.pageId))){
    const page=measuredPreviewClaimFit(index.get(i.pageId),i,config)??measuredCompactClaimFit(index.get(i.pageId),i,config,splitLeads.has(i.pageId))??
-     (splitLeads.has(i.pageId)?fitMeasuredSplitLeadGap(index.get(i.pageId),i,config):null);
+     (splitLeads.has(i.pageId)?fitMeasuredSplitLeadGap(index.get(i.pageId),i,config):
+      (!index.get(i.pageId).tablePart?fitMeasuredSplitLeadGap(index.get(i.pageId),i,config,{allowUnpartitioned:true}):null));
    if(!page)throw error;
    replacements.set(i.pageId,page);fitted.add(i.pageId);
   }
