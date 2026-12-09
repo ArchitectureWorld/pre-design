@@ -11,13 +11,19 @@ export function isFirstReviewedStageWriter(body){
   body.researchContinuationVersion===1&&uuid(body.approvedSourceJobId)&&uuid(body.baseDraftId)&&
   !forbidden.some(key=>enabled(body[key]))&&!enabled(body.publicEvidence)
 }
-export function bindReviewedStageInput(body,archive,scope){
- if(!isFirstReviewedStageWriter(body)||!archive||!scope||!equalIds(body,scope)||
+export function bindReviewedStageInput(body,archive,scope,successor=null){
+ if(!isFirstReviewedStageWriter(body)||!archive||!scope||!equalIds(scope)||
     !sha(archive?.inputHash)||scope.snapshotHash!==archive.snapshotHash||
     !isDeepStrictEqual(archive.researchEditorialScope,scope))return null
- return {researchJobId:body.approvedSourceJobId,scope}
+ if(!successor)return scope.draftId===body.baseDraftId?{researchJobId:body.approvedSourceJobId,scope}:null
+ if(!exactStageBase(successor)||successor.draftId!==body.baseDraftId||successor.draftId===scope.draftId||
+    successor.visualId===scope.visualId||successor.researchJobId===body.approvedSourceJobId)return null
+ return {researchJobId:body.approvedSourceJobId,scope,base:successor}
 }
-function equalIds(body,scope){
- return scope.draftId===body.baseDraftId&&uuid(scope.copyJobId)&&uuid(scope.visualId)&&uuid(scope.researchJobId)&&
+export function exactStageBase(base){
+ return !!(base&&Object.keys(base).length===4&&uuid(base.draftId)&&uuid(base.visualId)&&uuid(base.researchJobId)&&sha(base.documentDigest))
+}
+function equalIds(scope){
+ return uuid(scope.draftId)&&uuid(scope.copyJobId)&&uuid(scope.visualId)&&uuid(scope.researchJobId)&&
   scope.sourceId==='job:'+scope.copyJobId&&sha(scope.snapshotHash)&&sha(scope.sourceHash)&&sha(scope.documentDigest)
 }

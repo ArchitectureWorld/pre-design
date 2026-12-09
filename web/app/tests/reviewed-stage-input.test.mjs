@@ -21,3 +21,16 @@ test('reject absent scope, widened evidence, another draft or a projected hash m
  a.equal(bindReviewedStageInput(body,{...archive,snapshotHash:'e'.repeat(64)},scope),null)
  a.equal(bindReviewedStageInput(body,{},scope),null)
 })
+
+const successor={draftId:'00000000-0000-4000-8000-000000000006',visualId:'00000000-0000-4000-8000-000000000007',
+ researchJobId:'00000000-0000-4000-8000-000000000008',documentDigest:'1'.repeat(64)}
+test('refresh uses the verified current stage as base but preserves the immutable original dossier scope',()=>{
+ a.deepEqual(bindReviewedStageInput({...body,baseDraftId:successor.draftId},archive,scope,successor),{researchJobId:id,scope,base:successor})
+ a.equal(bindReviewedStageInput(body,archive,scope,successor),null)
+ a.equal(bindReviewedStageInput({...body,baseDraftId:successor.draftId},archive,scope,null),null)
+})
+test('refresh denies malformed stage receipts, self refresh, and reusing the original visual',()=>{
+ for(const bad of [{...successor,documentDigest:'corrupt'},{...successor,researchJobId:id},{...successor,visualId:scope.visualId},{...successor,extra:true}]){
+  a.equal(bindReviewedStageInput({...body,baseDraftId:bad.draftId},archive,scope,bad),null)
+ }
+})

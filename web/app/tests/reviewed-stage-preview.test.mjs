@@ -29,3 +29,15 @@ for(const [name,mutation] of Object.entries({
  'unknown task state':o=>o.tasks[2].state='running',
  'frozen receipt diverged':o=>o.row.frozen.reviewedStageInput={...o.row.frozen.reviewedStageInput,researchJobId:'other'}
 }))test('reject '+name,()=>{const x=fixture();mutation(x);a.equal(checkedStagePreview(x),false)})
+
+test('a refreshed draft renders against the immediately prior reviewed preview, not the initial copy',()=>{
+ const x=fixture(), {row}=x;
+ const base={draftId:'00000000-0000-4000-8000-000000000006',visualId:'00000000-0000-4000-8000-000000000007',
+  researchJobId:'00000000-0000-4000-8000-000000000008',documentDigest:'1'.repeat(64)}
+ const g=row.payload.reviewedStageInput;
+ g.base=base;
+ row.payload.baseDraftId=row.document.sourceDraftId=base.draftId;
+ a.equal(checkedStagePreview(x),true);
+ row.document.sourceDraftId=old;
+ a.equal(checkedStagePreview(x),false);
+})

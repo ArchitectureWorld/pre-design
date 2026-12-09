@@ -1,4 +1,5 @@
 import {isDeepStrictEqual as equal} from 'node:util'
+import {exactStageBase} from './reviewed-stage-input.mjs'
 function texts(value){
  return typeof value==='string'?value.trim().length>0:Array.isArray(value)?value.some(texts):false
 }
@@ -9,7 +10,8 @@ export function checkedStagePreview({projectId,draftId,row,tasks}={}){
   row.jobStatus!=='partial'||r?.workflowDraftId!==draftId||r.researchCompletion!=='partial'||
   row.version!==row.baseVersion+1||f?.projectId!==projectId||f.snapshotHash!==s.snapshotHash||
   !equal(f.reviewedStageInput,g)||row.outlineVersion!==b.outlineVersion||row.inputHash!==b.outlineInputHash||
-  d?.id!==draftId||d.jobId!==row.jobId||d.sourceDraftId!==s.draftId||s.draftId!==b.baseDraftId||
+  d?.id!==draftId||d.jobId!==row.jobId||d.sourceDraftId!==b.baseDraftId||
+  (g.base?(!exactStageBase(g.base)||g.base.draftId!==b.baseDraftId||g.base.draftId===s.draftId||g.base.visualId===s.visualId||g.base.researchJobId===g.researchJobId):s.draftId!==b.baseDraftId)||
   b.approvedSourceJobId!==g.researchJobId||d.sourceOnlyResearchJobId!==g.researchJobId||research?.jobId!==g.researchJobId||
   d.formatVersion!==2||research.completion!=='partial'||research.reviewStatus!=='approved'||
   !Array.isArray(d.blocks)||!d.blocks.length||!Array.isArray(tasks)||!tasks.length||!Array.isArray(research.deferredTasks))return false

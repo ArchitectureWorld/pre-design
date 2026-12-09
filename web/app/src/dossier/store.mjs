@@ -365,11 +365,16 @@ async function reviewedStageContext(c,p,body,snapshot,inputs,verifiedStageDraft=
   [p.id,body.approvedSourceJobId,body.outlineVersion,body.inputFingerprint,body.outlineInputHash]);
  if(!headRun)return null;
  const live=await currentFrozenWorkflow(c,p,headRun.id,snapshot,inputs,true,verifiedStageDraft);
- const binding=bindReviewedStageInput(body,live?.payload,live?.editorialScope);
+ if(!live?.editorialScope)return null;
+ const proof=await proveResearchEditorialScope(c,p,live.editorialScope.researchJobId,snapshot,inputs,verifiedStageDraft)
+ if(!proof||digest(proof.binding)!==digest(live.editorialScope)||inputFingerprint(proof.projectedInputs)!==snapshot.inputHash)return null;
+ const binding=bindReviewedStageInput(body,live.payload,proof.binding,proof.successor)
  if(!binding)return null;
- const proof=await proveResearchEditorialScope(c,p,binding.scope.researchJobId,snapshot,inputs,verifiedStageDraft)
- if(!proof||digest(proof.binding)!==digest(binding.scope)||inputFingerprint(proof.projectedInputs)!==snapshot.inputHash)
-  return null;
+ if(proof.successor){
+  const tasks=await rows(c,"SELECT task_id AS \"taskId\" FROM pd_section_agent_tasks WHERE job_id=$1 AND state='approved'",[headRun.id]);
+  const approved=new Set(tasks.map(t=>t.taskId));
+  if(approved.size<=proof.approvedTaskIds.length||proof.approvedTaskIds.some(id=>!approved.has(id)))return null;
+ }
  return {binding,projectedInputs:proof.projectedInputs};
 }
 export const workflowPendingMessage='资料或对话有新变化，请先更新项目总档，再生成正式阶段稿。'
