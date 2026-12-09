@@ -140,7 +140,7 @@ export async function sectionRecoverySource(db,projectId,jobId,{untouchedOnly=fa
      AND r.status IN ('partial','blocked') AND r.continuation_id IS NULL`,[projectId,jobId])
  if(untouchedOnly){
   if(rows.length!==1)return null
-  const isClosure=rows[0].payload?.sectionRecovery?.authorizedReviewRevision?.projectionKind==='deferred-aside'
+  const isClosure=rows[0].payload?.sectionRecovery?.authorizedReviewRevision?.projectionKind==='deferred-aside'||!!rows[0].payload?.sectionRecovery?.compactOutputResearch
   const closureFrontier=isClosure?await readPristineClosurePlan(db,projectId,jobId):null
   if(isClosure?!closureFrontier:!(await readyUntouchedDependencies(db,projectId,jobId)).length)return null
   const {rows:[frozen]}=await db.query('SELECT policy_snapshot FROM jobs WHERE project_id=$1 AND id=$2',[projectId,jobId])

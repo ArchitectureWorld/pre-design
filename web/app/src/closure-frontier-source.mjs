@@ -1,3 +1,5 @@
+import {readCompactResearchGrant} from './compact-research-grant.mjs'
+import {proveCompactFrontierAnchor} from './compact-frontier-anchor.mjs'
 import {checkArchivedResearchLineage} from './archived-research-lineage.mjs'
 import {isOriginalMaterialsLane} from './inline-citation-authority.mjs'
 import {digest} from './dossier/contract.mjs'
@@ -8,8 +10,10 @@ export async function readPristineClosurePlan(db,projectId,headId,successorId=nu
  const {rows}=await db.query(`WITH RECURSIVE lineage AS (
   SELECT r.*,0 depth,ARRAY[r.job_id] seen FROM pd_section_agent_runs r JOIN jobs j ON j.id=r.job_id AND j.project_id=r.project_id
    WHERE r.job_id=$2 AND r.project_id=$1 AND r.continuation_id IS NULL AND r.status='partial' AND j.status='partial' AND j.kind='workflow'
-   AND j.payload#>>'{sectionRecovery,authorizedReviewRevision,projectionKind}'='deferred-aside'
-   AND j.id=(SELECT id FROM jobs WHERE project_id=$1 AND kind='workflow' AND id IS DISTINCT FROM $3::uuid ORDER BY created_at DESC,id DESC LIMIT 1)
+   AND (j.payload#>>'{sectionRecovery,authorizedReviewRevision,projectionKind}'='deferred-aside' OR j.payload#>'{sectionRecovery,compactOutputResearch}' IS NOT NULL)
+   AND j.id=(SELECT x.id FROM jobs x WHERE x.project_id=$1 AND x.kind='workflow' AND x.id IS DISTINCT FROM $3::uuid
+     AND (j.payload#>'{sectionRecovery,compactOutputResearch}' IS NULL OR EXISTS(SELECT 1 FROM pd_section_agent_runs rx WHERE rx.job_id=x.id AND rx.project_id=x.project_id))
+     ORDER BY x.created_at DESC,x.id DESC LIMIT 1)
    AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM jobs WHERE id=$3 AND project_id=$1 AND kind='workflow' AND status='running'
     AND payload->>'continueUntouchedDependencies'='true' AND payload->>'recoverSectionRunJobId'=$2::uuid::text))
   UNION ALL
@@ -18,7 +22,8 @@ export async function readPristineClosurePlan(db,projectId,headId,successorId=nu
  ), attempts AS (
   SELECT a.* FROM pd_section_agent_attempts a JOIN lineage l ON l.job_id=a.job_id
  ), anchor AS (
-  SELECT h.job_id,h.resume_from,h.policy_revision,j.payload,j.payload#>'{sectionRecovery,authorizedReviewRevision}' AS "grant"
+  SELECT h.job_id,h.resume_from,h.policy_revision,h.owner_id,j.payload,
+    coalesce(j.payload#>'{sectionRecovery,compactOutputResearch}',j.payload#>'{sectionRecovery,authorizedReviewRevision}') AS "grant"
    FROM lineage h JOIN jobs j ON j.id=h.job_id WHERE h.depth=0
  ), manifest AS (
   SELECT t.task_id "taskId",t.position,t.dependencies,t.state,t.block_reason AS reason,t.spec,t.revision,t.research_count AS "researchCount",
@@ -33,7 +38,7 @@ export async function readPristineClosurePlan(db,projectId,headId,successorId=nu
   FROM anchor h JOIN pd_section_agent_tasks t ON t.job_id=h.job_id
   LEFT JOIN attempts ca ON ca.id=t.candidate_id LEFT JOIN attempts va ON va.id=t.review_id
  )
- SELECT h.job_id AS "headId",h.resume_from AS "parentId",h.policy_revision AS policy,h.payload,h."grant",l.continuation_id AS "parentContinuation",
+ SELECT h.job_id AS "headId",h.resume_from AS "parentId",h.policy_revision AS policy,h.owner_id AS "ownerId",h.payload,h."grant",l.continuation_id AS "parentContinuation",
   (SELECT job_id FROM lineage WHERE resume_from IS NULL) AS "originId",
   (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.position) FROM manifest m) AS manifest,
   (SELECT jsonb_agg(DISTINCT a.task_id) FROM attempts a) AS "priorAttemptTaskIds",
@@ -45,10 +50,18 @@ export async function readPristineClosurePlan(db,projectId,headId,successorId=nu
  `,[projectId,headId,successorId])
  const r=rows[0]
  if(rows.length!==1||!r.originId||!r.grant||!isOriginalMaterialsLane(r.payload)||!Array.isArray(r.manifest)||
-    !Array.isArray(r.anchorAttempts)||r.anchorAttempts.length!==4||
+    !Array.isArray(r.anchorAttempts)||
     !await checkArchivedResearchLineage(db,projectId,headId,r.originId))return null
  const t=r.manifest.find(t=>t.taskId===r.grant.taskId),get=id=>r.anchorAttempts.find(a=>a.id===id)
  if(!t)return null
+ if(r.payload.sectionRecovery?.compactOutputResearch){
+  if(r.parentContinuation!==headId||r.payload.compactOutputResearchTask!==t.taskId||r.anchorAttempts.length!==2||r.grant.ownerId!==r.ownerId)return null
+  const prior=await readCompactResearchGrant(db,{projectId,ownerId:r.ownerId,headJobId:r.parentId,taskId:t.taskId},headId)
+  const anchor=proveCompactFrontierAnchor({grant:r.grant,prior,task:t,policy:r.policy,headId,parentId:r.parentId,
+     attempts:r.anchorAttempts,localAttemptIds:r.localAttemptIds})
+  return anchor?planPristineAfterApproval({rows:r.manifest,anchor,priorAttemptTaskIds:r.priorAttemptTaskIds}):null
+ }
+ if(r.anchorAttempts.length!==4)return null
  const anchor=proveClosureAnchor({verifiedLineage:true,sourceOnly:true,policy:r.policy,task:{...t,blockReason:t.reason},grant:r.grant,
   current:{jobId:r.headId,resumeFrom:r.parentId},prior:{jobId:r.parentId,continuationId:r.parentContinuation},
   candidate:get(t.candidateId),review:get(t.reviewId),priorCandidate:get(r.grant.sourceCandidateId),priorReview:get(r.grant.reviewAttemptId),
