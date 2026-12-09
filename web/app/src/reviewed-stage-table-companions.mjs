@@ -1,0 +1,50 @@
+const plain=v=>!v||typeof v==='object'&&!Array.isArray(v)&&!Object.keys(v).length
+function eligible(page,config){
+ const i=page.item,l=page.nativeLayout
+ return ((l?.renderer==='pre-design-native-html-v1.0'&&l.layout?.kind==='table')||
+        (l?.renderer==='pre-design-native-html-v2.0'&&l.platformStructuredDefault===true&&l.layout?.kind==='composition'))&&
+  i?.title&&Array.isArray(i.evidenceIndexes)&&i.evidenceIndexes.length>0&&Array.isArray(i.table?.columns)&&i.table.columns.length>0&&
+  Array.isArray(i.table?.rows)&&i.table.rows.length>=2&&
+  !i.table.merges?.length&&!i.table.headerMerges?.length&&
+  Array.isArray(i.paragraphs)&&i.paragraphs.some(p=>typeof p==='string'&&p.trim())&&
+  i.paragraphs.every(p=>typeof p==='string')&&Array.isArray(i.points)&&i.points.every(p=>typeof p==='string')&&
+  !i.textBlocks?.length&&!i.caseStudy&&!i.figure&&!i.figures?.length&&!i.chart&&!i.diagram&&!i.timeline&&!i.illustration&&!i.illustrations?.length&&
+  !l.resourceRefs?.length&&Object.keys(l.manual??{}).every(k=>k==='theme')&&plain(l.manual?.theme)&&!config.global&&plain(config.globalOverrides)&&
+  !config.local?.[page.id]&&!config.manual?.[page.id]&&!config.contentMappings?.[page.id]&&!config.mediaStyle&&
+  !page.protectedLayout&&!page.contentMappingSource&&!page.illustrationPlan&&!page.tablePart&&!page.stageTableCompanion&&plain(page.nativeAssets)
+}
+
+// Split geometry only; preserve exact approved paragraphs, table rows and
+// evidence on adjacent pages. The calling browser gate verifies both pages.
+export function fitReviewedStageTableCompanions(pages,error,config,compile){
+ if(error?.code!=='LAYOUT_PAGE_UNFIT'||!Array.isArray(error.pageIssues)||!error.pageIssues.length||
+  error.pageIssues.length>8||!Array.isArray(pages)||typeof compile!=='function')return null
+ const groups=new Map(),known=new Set(pages.map(p=>p.id));
+ if(known.size!==pages.length)return null
+ for(const issue of error.pageIssues){
+  if(!known.has(issue.pageId)||issue.code!=='overflow'||!['claim','table'].includes(issue.slot)||issue.slotId||issue.binding||
+   ![issue.clientHeight,issue.scrollHeight,issue.clientWidth,issue.scrollWidth].every(Number.isFinite)||
+   issue.clientHeight<=0||issue.clientWidth<=0||issue.scrollHeight<=issue.clientHeight+2||
+   issue.scrollWidth>issue.clientWidth+2||issue.slot==='claim'&&issue.scrollHeight<1.7*issue.clientHeight)return null
+  const roles=groups.get(issue.pageId)??new Set()
+  if(roles.has(issue.slot))return null
+  roles.add(issue.slot);groups.set(issue.pageId,roles)
+ }
+ const result=[]
+ for(const page of pages){
+  if(!groups.has(page.id)){result.push(page);continue}
+  const id=page.id+'-data-table'
+  if(!eligible(page,config)||known.has(id))return null
+  const {nativeLayout,nativeAssets,...plainPage}=page, {table,...narrative}=page.item
+  const copy=part=>({sourcePageId:page.id,part})
+  const lead={...plainPage,layout:'points',stageTableCompanion:copy('analysis'),
+   item:{...narrative,presentation:{...narrative.presentation,layout:'points'}}}
+  const grid={...plainPage,id,layout:'table',stageTableCompanion:copy('table'),
+   item:{...page.item,title:page.item.title+'（数据表）',paragraphs:[],points:[]}}
+  let out
+  try{out=compile([lead,grid],config)}catch{return null}
+  if(out?.length!==2||out[0].id!==lead.id||out[1].id!==grid.id)return null
+  result.push(...out)
+ }
+ return result.map((page,index)=>({...page,number:index+1}))
+}
