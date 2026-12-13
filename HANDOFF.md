@@ -1,3 +1,7 @@
+## 2026-12-13：前期策划（pre-design）平台边界
+
+[平台边界与验收](docs/architecture/PLATFORM_BOUNDARIES.md)：前策负责项目资料、流程、独立审核和正式成果。Family AI Work / Manager 关联仍为 provisional。实案只走现场指定的前策 Web 4320 和已配置的本地 DSH。接手时分别核对 `main`、试验分支与现场运行版本；本次仅更新文档，未部署、未重跑、未改变任何审核结论。下文按各自日期和范围查阅。
+
 ## 2026-12-07: First-review deadline receipts can qualify for a single explicit retry
 
 A separate administrator-only recovery endpoint recognizes a first deadline-aborted independent review, not an adverse decision or repeated timeout. It binds the same project, policy, candidate and signed archive with no verdict, requires explicit acknowledgement that earlier billing may be unknown, and keeps all unrelated checkpoint states unchanged. The old cancellation path is unchanged. A real read-only source qualified; unrelated attempts and projects did not. Copy and admission fixtures passed with no real calls. Deployment itself never launches a retry.

@@ -1,21 +1,31 @@
-> **v2.1.0 development / milestone3:** `/preplan-research-peers --input=research/peers.request.json` captures explicitly supplied workspace sources and produces auditable peer/product/audience tables. [Handoff](docs/pre-v2.1.0-milestone3-handoff.md). Not autonomous all62 research or a production release.
+# 前期策划（pre-design）
 
-> **v2.1.0 milestone 2:** full approved62 research dictionary + source-bound regional OD/SVG/table/audit bundles. See [usage and boundaries](docs/pre-v2.1.0-milestone2-handoff.md). This is not full62 automatic research completion.
+前期策划是**独立专业业务平台**。从资料导入、流程确认、逐节研究与审核到成果发布，以本平台保存的项目版本和证据为准。Web 是实案入口，DSH 是执行环境，插件是平台的组成部分。Family AI Work 与 Manager 的跨系统关联仍是候选方案（provisional），不是已上线功能。
 
-# Pre-design 2.1.0 — 开发中
+[平台边界与验收](docs/architecture/PLATFORM_BOUNDARIES.md) · [Web 入口](web/app/README.md) · [当前交接](HANDOFF.md) · [版本矩阵](docs/version-matrix.json)
 
-基于已经合并的 `main@a1c1ad12b469d086037ec66e4bd89c7c0e4ac422`（Pre 2.0.2），在 `v2.1.0` 开发支线实现已确认的研究与成果统一规格 v1.2。
+**实案只走现场指定的前策 Web 4320。** 由后台调用已配置的本地 DSH；下文的插件命令和开发检查不是实案替代路径。
+
+## 代码基线与插件版本
+
+`main` 是源码基线。Pre 2.1.0 的研究与成果统一规格 v1.2 以已合入的 Pre 2.0.2 为基础。试验分支、现场运行版本和正式发布需分别核对。
 
 | 当前对象 | 状态 |
 |---|---|
-| Pre 产品 / 插件 / 包版本 | `2.1.0`，开发阶段，未合并、未发布 |
+| Pre 产品 / 插件 / 包版本 | `2.1.0`，开发代码已合入 main；版本矩阵未登记发布标签 |
 | 新研究架构 | 8章62项，目录、条件依赖、类型化输入门槛和候选成果计划 |
 | DSH 新入口 | `/preplan-research-plan`，只读，无取数或模型调用 |
 | 现有执行器 | 旧57项继续保留；尚未切换为62项自动执行 |
-| DSH / Node / pnpm | `0.1.5-rc.1` / `>=24.11.0` / `10.15.1` |
+| DSH / Node / pnpm | `0.2.1-rc.5` / `>=24.11.0` / `10.15.1` |
 | Presentation 项目格式 | 标准 `0.1.0`，依赖包 `0.1.1`，保持不变 |
 
-[当前交接](docs/pre-v2.1.0-handoff.md) · [版本矩阵](docs/version-matrix.json) · [开发计划](docs/superpowers/plans/2026-09-24-pre-v2.1.0-foundation.md) · [目录与来源锁](research/planning-v1.2/README.md)
+[2.1.0 初期交接](docs/pre-v2.1.0-handoff.md) · [开发计划](docs/superpowers/plans/2026-09-24-pre-v2.1.0-foundation.md) · [目录与来源锁](research/planning-v1.2/README.md)
+
+## 插件开发里程碑与命令示例
+
+> **v2.1.0 development / milestone3:** `/preplan-research-peers --input=research/peers.request.json` captures explicitly supplied workspace sources and produces auditable peer/product/audience tables. [Handoff](docs/pre-v2.1.0-milestone3-handoff.md). Not autonomous all62 research or a production release.
+
+> **v2.1.0 milestone 2:** full approved62 research dictionary + source-bound regional OD/SVG/table/audit bundles. See [usage and boundaries](docs/pre-v2.1.0-milestone2-handoff.md). This is not full62 automatic research completion.
 
 ```text
 /preplan-research-plan
@@ -25,17 +35,17 @@
 
 不填的条件保持待判定，不能被当作不适用。计划有依赖层级不代表研究已经执行；候选图件没有实际文件或输出hash。该入口不修改任何已有项目。
 
-以下Workspace、UI与导出能力继承Pre 2.0.2；历史验收记录见 [2.0.2交接](docs/pre-v2.0.2-ui-handoff.md)。新62项的专业字段编译、执行调度、同源成果发布和双制式版式接入尚在后续开发范围内。
+以下Workspace、UI与导出能力继承Pre 2.0.2；历史验收记录见 [2.0.2交接](docs/pre-v2.0.2-ui-handoff.md)。62 项研究模块按显式选择执行；不能据此认定全量自动研究、正式发布或现场验收已完成。
 
-## 产品定位
+## 插件职责
 
-- Pre-design 是独立、可执行的 DSH 插件。
+- `@architectureworld/dsh-preplanning-agent` 是平台的 DSH 插件；包名、命令名与产品名分开维护。
 - 插件内部包含前期策划 Skill、8 章 57 项专业工作流、Tools、Commands、状态、Gate、Revision、资料处理和成果生成能力。
 - DSH Harness 负责 Agent、模型、Workspace、Session 和工具执行。
 - `presentation-tools` 保持可视化交互、展示和导出工具属性；排版决策属于 Pre / DSH Skill。
 - 两个项目通过 `Presentation Standard Project Directory 0.1.0` 解耦，产品版本彼此独立。
 
-## 默认使用模型
+## DSH 插件的 Workspace 模型
 
 ```text
 一个 DSH Workspace
@@ -243,7 +253,9 @@ Run: 33835245301
 Conclusion: success
 ```
 
-## DSH 部署验证
+## 历史记录：Pre 2.0.2 插件部署验证
+
+> 下列命令仅记录旧版插件流程，不用于安装当前 Web、升级在测实例或验收实案。
 
 部署前备份 Web profile 与 storages，检查没有正在运行的任务，并记录候选包 SHA-256。安装后重启 Web profile，验证真实页面和当前项目状态。
 
