@@ -1,3 +1,4 @@
+import {firstOrdinaryReview} from './first-review-time-window.mjs'
 import {isScopedConflict,readScopedConflictCheckpoint} from './scoped-conflict-retry-source.mjs'
 import {readyUntouchedDependencies} from './section-dependency-continuation.mjs'
 import {frozenCitationAmendment} from './inline-citation-source.mjs'
@@ -1207,6 +1208,7 @@ export async function createSectionAgentStore(db, { getInstanceLimits = async ()
       const dependencies=await frozenDependencies(c,jobId,task.dependencies)
       const [reviewSourceJob]=role==='review'&&task.failed_review_job?await rows(c,"SELECT payload FROM jobs WHERE id=$1 AND project_id=$2 AND kind='workflow'",[task.failed_review_job,run.project_id]):[]
       return { ...identity,attemptId, taskId: task.task_id, role, spec: task.spec, candidate: task.candidate, feedback: task.feedback, dependencies,
+        ...(firstOrdinaryReview(role,task,run)?{initialIndependentReview:true}:{}),
         ...(citationSource?{publicEvidenceRetry:{grant:citation,source:{attemptId:citationSource.id,jobId:citationSource.jobId,execution:citationSource.receipt,error:citationSource.failure}}}:{}),
         ...(outputLimit?{outputLimitReview:outputLimit}:{}),
         ...(restored?{restoredIndependentReview:restored,candidateId:task.candidate_id,revision:task.revision,researchCount:task.research_count,reviewCount:task.review_count+1}:{}),

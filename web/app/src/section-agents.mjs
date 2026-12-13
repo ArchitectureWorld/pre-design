@@ -1,3 +1,4 @@
+import {addTimeWindowReviewInstructions} from './first-review-time-window.mjs'
 import {ARCHIVED_IDENTITY_REVISION,bindArchivedReviewIssues,unchangedArchivedReviewPositions} from './archived-revise-positions.mjs'
 import {citationRepairMode,isOriginalMaterialsLane} from './inline-citation-authority.mjs'
 import {prepareInlineCitationEditorial} from './inline-citation-editorial.mjs'
@@ -1884,6 +1885,7 @@ export async function runSectionAgents({store,workers,project,outline,job,materi
        throw failure('补审的输出限额回执未绑定原候选。','SECTION_REVIEW_REPLAY_SOURCE')
      prompt=compactOutputLimitedReview(prompt,claim.outputLimitReview.variant)
     }
+    prompt=addTimeWindowReviewInstructions(prompt,claim,job.payload)
     result=await invoke(prompt,allowWebRead,role==='research'?calculationContext(claim.spec,materials,context.baseEvidence):null,!claim.outputLimitReview)
     accepted=role==='review'?sectionReview(result.response,claim.spec,claim.candidate,sectionReviewEvidence(claim.candidate,claim.dependencies),sectionReviewEcho(claim.candidate,claim.dependencies,claim.feedback)):candidate(scoped?JSON.stringify(checkedScopeFinding(decodeSectionResearchResponse(result.response),scoped)):result.response,result,execution.calculations)
    }
